@@ -115,8 +115,9 @@ def a10(cfg):
 
 
 def gate_report(cfg):
+    frozen = P.get(cfg, "frozen_on", None)
     L = [f"# Stage 1 gate report, Person A ({date.today().isoformat()})", "",
-         f"Protocol SHA-256 (draft, not frozen): `{P.sha256()}`", "",
+         f"Protocol SHA-256 ({f'frozen on {frozen}' if frozen else 'draft, not frozen'}): `{P.sha256()}`", "",
          "B closes items 1-5 by re-running `pytest -m gate tests/gates -v` on their machine "
          "after rebuilding the artefacts (see RUNBOOK.md).", "", "| Item | Result | Key numbers |", "|---|---|---|"]
 
@@ -156,6 +157,16 @@ def gate_report(cfg):
                          f"failed {d['failed'] or 'none'}; inconclusive {d['inconclusive'] or 'none'}); "
                          f"pooled calibrated ratio {c['ratio']:.2f} with broker, {ca['ratio']:.2f} without; "
                          f"theory-threshold ARL {t['measured_arl_blocks']:.0f} vs nominal {t['nominal_arl_blocks']:.0f} blocks (reported only)")
+    st = _load(STAGE1 / "gate5_calibration_study.json")
+    am = ai.get("amended_gate3")
+    L += ["", "Recorded failures stay on record: the gate 3 test `test_enough_non_flood_classes` (recorded class "
+              "count, changelog A1) and the gate 4 test `test_block_size_below_threshold_on_every_device` "
+              "(ACF, changelog A2) are expected to fail.", "",
+          (f"Amended gate 3 count (changelog A1, {am['status']}): {am['n_families_with_enough']} families with "
+           f"enough attacks ({am['recorded_families_enough']} recorded; ramp attacks {am['ramp_attacks']}) -> "
+           f"{'PASS' if am['passes'] else 'FAIL'}." if am else f"Amended gate 3 count: none. {ai['flood_pairs_note']}"), "",
+          f"Calibration study (tuning split): the audited devices choose {st['chosen_label']}; the pool of all "
+          f"devices, as a sensitivity result, would choose {st['pooled_all_devices']['would_choose_label']}."]
     acf = pd.read_csv(AGG / "run_length.csv").drop_duplicates("device_id").set_index("device_id")["score_block_acf1_audit"]
     fmt = lambda x: "-" if pd.isna(x) else f"{x:.2f}"
     L += ["", "## Autocorrelation per device", "",
@@ -164,17 +175,20 @@ def gate_report(cfg):
     L += [f"| {dev} | {fmt(v['mean_abs_acf_lag1'].get('1'))} | {fmt(bs['mean_abs_acf_at_block'].get(dev))} | "
           f"{fmt(acf.get(dev))} |" for dev, v in bs["per_device"].items()]
     L += ["", "Item 6 (phase separation) is B's; A reviews and closes it once B submits it.", "",
+          "### Item 2: excluded features", "",
+          "IAT and Rate are left out of the item 2 re-extraction check. Re-extracted values differ from the "
+          "released CSVs by 3% (IAT) and 10% (Rate), above the check's tolerance. Both features are still "
+          "produced and available to feature selection.", "",
+          "If either ranks in the top k for any selector, we run a sensitivity check with that feature removed "
+          "and report both results.", "",
+          "## Closer review (B, 26 Oct 2026)", "",
+          "B rebuilt from raw pcaps and reproduced every number of the 24 Oct report. Items 1, 2 and 5a passed; "
+          "3, 4 and 5b failed on data properties. These failures stay on record. The amendments are in "
+          "protocol/CHANGELOG.md.", "",
           "## Handoffs to B", "", "- A1: `results/handoff/A1_devices.csv`, `A1_attack_classes.csv`, `A1_features.json`",
-          "- A10: `results/handoff/A10_benign_windows_index.csv` + the `benign__*.parquet` files it lists",
-          "", "## For the protocol freeze", "",
-          "- Every value marked `PROPOSED (A)` in protocol/protocol.yaml.",
-          "- Feature set: ciciomt39 (proposed) vs cic45; the k grid tops out at the set size.",
-          "- Attacks whose first attacker packet arrives long after the capture starts (see "
-          "`first_attacker_packet_after_capture_start_s` in results/stage1/attacks.csv): onset at the capture boundary "
-          "would add that time to every delay.",
-          "- Gate 5 calibration study: results/stage1/gate5_calibration_study.json (method choice and the "
-          "fixed-threshold marginal-shift diagnostic).",
-          "- CODEOWNERS: updated to the 21 Oct split on branch a/stage1-gates (B reviews)."]
+          "- A10: `results/handoff/A10_benign_windows_index.csv` + the `benign__*.parquet` files it lists. "
+          "`usable_windows` is the number of windows `benign_segments` keeps; the last 3,600 windows of each "
+          "Benign_train stream are the ramp base. Use only the first `usable_windows` rows of a stream."]
     with open(STAGE1 / "GATE_REPORT.md", "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
     print("\n".join(L))

@@ -41,3 +41,13 @@ def test_excluded_mac_is_not_usable(tmp_path, monkeypatch):
     host = {h["mac"]: h for h in inv["hosts"]}
     assert inv["n_usable_streams"] == 1 and host[A]["usable"] and not host[B]["usable"]
     assert host[B]["unusable_reasons"] == ["excluded by gate.usable_stream.excluded_macs"]
+
+
+def test_flood_captures_are_not_read_by_device_map(tmp_path, monkeypatch):
+    save(tmp_path, "attacks/train/Benign_train", [(1000.0, A, A_IP, 0xC0A88901)], "benign", "benign")
+    save(tmp_path, "attacks/train/TCP_IP-DDoS-SYN1_train", [(1000.0, ATT, ATT_IP, A_IP)], "flood", "syn_flood")
+    caps = [Capture("attacks/train/Benign_train", "", "benign", "benign", "benign", "train", "Benign", 0),
+            Capture("attacks/train/TCP_IP-DDoS-SYN1_train", "", "attack", "syn_flood", "flood", "train",
+                    "TCP_IP-DDoS-SYN", 0)]
+    monkeypatch.setattr(device_map, "list_captures", lambda: caps)
+    assert [c.capture_id for c in device_map.parsed_captures(tmp_path)] == ["attacks/train/Benign_train"]

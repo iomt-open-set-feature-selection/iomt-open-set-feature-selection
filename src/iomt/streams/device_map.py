@@ -74,7 +74,7 @@ def _is_unicast_mac(m: int) -> bool:
 
 def parsed_captures(interim: Path, kinds=None):
     for c in list_captures():
-        if kinds and c.kind not in kinds:
+        if (kinds and c.kind not in kinds) or c.kind == "flood":   # floods are read by attack_inventory only
             continue
         if out_path(interim, c.capture_id).exists():
             yield c

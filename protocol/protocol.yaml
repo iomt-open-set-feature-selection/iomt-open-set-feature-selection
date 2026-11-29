@@ -1,28 +1,27 @@
 # Protocol v2: onset-delay study.
-# Frozen together, in one sitting, before any detector sees attack traffic.
-# Every `null` must be filled at the freeze. Do not hash the file
-# while any `null` remains.
-#
-# STAGE 1 DRAFT (Person A, 2026-10-23). Values marked "PROPOSED (A)" are what
-# the Stage 1 gate code runs with. They are proposals for the joint freeze,
-# not decisions. B: change any of them at the freeze and re-run the gates.
+# Frozen on 2026-11-29 (frozen_on), before any detector sees attack traffic.
+# The file is hashed with SHA-256 and every artefact records the hash it was
+# built under. A change after the freeze needs a row in protocol/CHANGELOG.md.
+# Values that were proposals during Stage 1 are decisions now. The amendments
+# that changed them are A1 to A7 in the changelog. The gate6 block at the end
+# is Person B's rule for gate item 6, copied unchanged.
 
 version: 2
 title: "Before the Device Goes Dark: feature compression and detection delay"
-frozen_on: null            # YYYY-MM-DD, at the freeze
+frozen_on: 2026-11-29      # YYYY-MM-DD
 
 datasets:
   primary: CICIoMT2024
   slow_source: IoMT-TrafficData
   cross_capture: none      # CICIoT2023 dropped 2026-10-20; no cross-capture test (B and A, 11 Nov)
 
-# Feature set. PROPOSED (A): ciciomt39, the 2024 README table and the
+# Feature set: ciciomt39, the 2024 README table and the
 # profiling-CSV header (profiling/CSV/*.pcap.csv). Every feature is defined over
 # the window's own packets. The alternative, cic45, is the attack-CSV header
 # (CICIoT2023 style): it adds Srate (== Rate), Drate (always 0), Magnitue,
 # Radius, Covariance and Weight, names TTL "Duration", and several of its
-# features are flow-cumulative. Decide at the freeze; the k grid tops out at
-# the set size (39 or 45). Gate 2 checks this list against the CSV header.
+# features are flow-cumulative. The k grid tops out at the set size (39 or
+# 45). Gate 2 checks this list against the CSV header.
 feature_set: ciciomt39
 features:
   - Header_Length
@@ -69,12 +68,12 @@ features:
 attack_set:
   non_flood:
     - id: recon
-      captures: [Recon-Ping_Sweep, Recon-VulScan, Recon-OS_Scan, Recon-Port_Scan]   # PROPOSED (A)
+      captures: [Recon-Ping_Sweep, Recon-VulScan, Recon-OS_Scan, Recon-Port_Scan]
     - id: malformed_mqtt
-      captures: [MQTT-Malformed_Data]                                                # PROPOSED (A)
+      captures: [MQTT-Malformed_Data]
     - id: arp_spoofing
-      captures: [ARP_Spoofing]                                                       # PROPOSED (A)
-  # PROPOSED (A), changelog A1. base_capture lists the flood capture subtypes
+      captures: [ARP_Spoofing]
+  # Changelog A1. base_capture lists the flood capture subtypes
   # (name prefixes, as in non_flood) whose files make up one ramp family.
   ramps:
     - id: ramp_syn_flood
@@ -83,7 +82,7 @@ attack_set:
     - id: ramp_mqtt_publish_flood
       base_capture: [MQTT-DDoS-Publish_Flood, MQTT-DoS-Publish_Flood]
       ramp_seconds: [60, 300, 900]
-  # PROPOSED (A), changelog A1: the last this-many seconds of each device's
+  # Changelog A1: the last this-many seconds of each device's
   # attacks/train/Benign_train stream are the ramp base and are removed from
   # the benign streams before validity.benign_split is applied.
   ramp_reserved_seconds: 3600
@@ -99,9 +98,9 @@ attack_set:
     captures: [syn_flood, tcp_flood, udp_flood, icmp_flood, mqtt_publish_flood, mqtt_connect_flood]
 
 streams:
-  window_seconds: 1.0      # PROPOSED (A): one uniform time window for every class
-  length_field: frame      # PROPOSED (A): packet length = frame length (gate 2 checks frame vs IP length)
-  # PROPOSED (A): divisor for Std and Variance. 1 = sample formula (n-1), which
+  window_seconds: 1.0      # one uniform time window for every class
+  length_field: frame      # packet length = frame length (gate 2 checks frame vs IP length)
+  # Divisor for Std and Variance. 1 = sample formula (n-1), which
   # is what the released CSVs use: at ddof 0 our Std sits 5.1% off the release
   # and Variance 9.9%, exactly sqrt(10/9)-1 and 10/9-1 for 10-packet chunks; at
   # ddof 1 both drop to 0.0009 and 0.0018. Gate 2 sweeps both and reports which wins.
@@ -109,7 +108,7 @@ streams:
   flow_idle_timeout_s: 60      # cic45 only: flow ends after this much silence
   flow_active_timeout_s: 300   # cic45 only: long flows split so cumulative features stay bounded
   splice_at: natural_capture_boundaries
-  # PROPOSED (A): a capture is cut into recording sessions wherever every device
+  # A capture is cut into recording sessions wherever every device
   # went silent for this long. profiling/Active spans 435 h of wall clock but
   # only ~29 h of recording in 9 sessions; without the cut those 406 idle hours
   # would enter the run-length audit as observed benign time. The captures have
@@ -121,35 +120,40 @@ streams:
     effect: 0.1            # smallest AUC departure we must be able to see (AUC 0.6); round value, no power calculation, set after the Stage 1 results (post-hoc)
 
 selection:
-  selectors: [mi, lgbm_importance, binary_mi, random]   # random = ranking drawn at random, the null
+  # benign_variance is label-free: features are robust-scaled by median and IQR on the Benign_train
+  # usable_windows and ranked by variance; no labels, no attack data, no seed (B, 11 Nov).
+  # random is a ranking drawn at random, the chance baseline.
+  selectors: [mi, lgbm_importance, binary_mi, benign_variance, random]
   k_grid: [39, 30, 24, 18, 12, 9, 6]
   held_out_rule: leave_one_family_out
   seeds: [0, 1, 2, 3, 4]
 
 score:
   trained_on: benign_only
-  model: isolation_forest  # PROPOSED (A); per device, on log1p-scaled window features
+  model: isolation_forest  # per device, on log1p-scaled window features
 
 detectors:
   names: [conformal_e, cusum, threshold]
-  nominal_arl_windows: 1800        # PROPOSED (A): 30 min between false alarms at 1 s windows
+  nominal_arl_windows: 1800        # 30 min between false alarms at 1 s windows
   calibration_split: held_out_benign
   detection_horizon_seconds: 1800  # misses beyond this count as misses
-  conformal_e:                     # PROPOSED (A), Bhattacharyya & Ramdas (2026) sum detector
+  conformal_e:                     # Bhattacharyya & Ramdas (2026) sum detector
     thetas: [0.15, 0.30, 0.50, 0.75, 1.0]   # betting grid f(p) = theta * p^(theta-1), uniform prior
     rho: 0.5                                 # shift; theory gives gamma <= ARL <= gamma / rho
   cusum:
-    drift_k: 0.5                   # PROPOSED (A), in standardised score units
-  # PROPOSED (A), 2026-10-24, gate 5 adjust loop. How every detector's threshold
+    drift_k: 0.5                   # in standardised score units
+  # 2026-10-24, gate 5 adjust loop. How every detector's threshold
   # is calibrated to the nominal ARL on the tuning blocks. mbb = moving-block
   # bootstrap with resamples of mbb_len_blocks consecutive block scores (the
   # 2026-10-23 run used mbb, 10). contiguous = the tuning blocks in real order.
   # validity/calibration_study.py picks one on the tuning split alone: each
   # tuning segment is cut by inner_split into a calibrate part and a check part;
-  # among candidates that run on every device and give at least
-  # validity.min_alarms_for_audit pooled check alarms, the conformal e-detector
-  # ratio closest to 1 (smallest |log ratio|) wins, ties to the earlier entry.
-  # The audit split is never read by the study.
+  # among candidates that run on every audited device (role not in
+  # validity.audit_excluded_roles) and give at least validity.min_alarms_for_audit
+  # pooled check alarms, the conformal e-detector ratio closest to 1 (smallest
+  # |log ratio|) wins, ties to the earlier entry. The pool of all devices is
+  # reported beside it (pooled_all_devices) as a sensitivity result. The audit
+  # split is never read by the study.
   calibration:
     candidates:
       - {method: mbb, mbb_len_blocks: 10}
@@ -159,13 +163,13 @@ detectors:
     inner_split: [0.5, 0.5]
 
 validity:
-  acf_threshold: 0.1       # PROPOSED (A): mean |ACF| at the block lag, every device
-  run_length_tolerance: 0.2        # PROPOSED (A): measured/nominal within [0.8, 1.2]
-  block_grid_windows: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60]   # PROPOSED (A)
-  block_windows: 10                # PROPOSED (A), changelog A2: b = 10 is fixed; autocorr.py reports the ACF at it and no longer selects it
-  min_alarms_for_audit: 30         # PROPOSED (A): fewer expected audit alarms (E in changelog A3) = inconclusive
-  audit_excluded_roles: [broker]   # PROPOSED (A), changelog A3: devices with these roles are not audited; rows are kept and marked
-  benign_split: [0.4, 0.2, 0.2, 0.2]   # PROPOSED (A): score fit / conformal reference / threshold tuning / audit, chronological within each capture
+  acf_threshold: 0.1       # mean |ACF| at the block lag, every device
+  run_length_tolerance: 0.2        # measured/nominal within [0.8, 1.2]
+  block_grid_windows: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60]
+  block_windows: 10                # changelog A2: b = 10 is fixed; autocorr.py reports the ACF at it and no longer selects it
+  min_alarms_for_audit: 30         # fewer expected audit alarms (E in changelog A3) = inconclusive
+  audit_excluded_roles: [broker]   # changelog A3: devices with these roles are not audited; rows are kept and marked
+  benign_split: [0.4, 0.2, 0.2, 0.2]   # score fit / conformal reference / threshold tuning / audit, chronological within each capture
 
 statistics:
   alpha: 0.05
@@ -176,8 +180,8 @@ statistics:
 gate:
   min_streams: 10
   min_non_flood_classes: 3
-  min_attacks_per_class: 5          # PROPOSED (A): fewer than 5 attacks makes a per-family Wilcoxon meaningless
-  # Usable per-device IP stream (gate item 1). PROPOSED (A).
+  min_attacks_per_class: 5          # fewer than 5 attacks makes a per-family Wilcoxon meaningless
+  # Usable per-device IP stream (gate item 1).
   usable_stream:
     min_benign_active_windows: 600     # windows with >= 1 packet, summed over benign captures
     min_benign_span_seconds: 1800
@@ -188,7 +192,7 @@ gate:
     # the controlling phone (B, PR #2, finding 2).
     excluded_macs: ["e6:aa:e4:09:fc:8a"]
   # Gate item 2: re-extracted vs released CSV, on deterministic per-packet features.
-  # PROPOSED (A), CHANGED 2026-10-23 and needs B's agreement at the freeze.
+  # Changed 2026-10-23 (changelog A7).
   # csv_match_min_fraction was a row-by-row match. It is not obtainable: the
   # released row order cannot be reproduced from the pcap (see csv_match.py), so
   # that number sits near zero however the features are defined. The distributions
@@ -197,17 +201,16 @@ gate:
   # csv_match_max_quantile_diff. Up to half of the quantiles can differ by more.
   # The row fraction is still recorded.
   csv_match_min_fraction: 0.95         # evidence only; no longer gated
-  csv_match_max_quantile_diff: 0.01    # PROPOSED (A): 1% on the median quantile gap
+  csv_match_max_quantile_diff: 0.01    # 1% on the median quantile gap
   # Gate item 3: an attack is (capture, target device) with at least this many attacker packets.
-  min_attacker_packets_per_attack: 20  # PROPOSED (A)
+  min_attacker_packets_per_attack: 20
 
-# Network layout seen in the CICIoMT2024 Wi-Fi/MQTT captures. PROPOSED (A);
-# confirm against the device inventory before the freeze.
+# Network layout seen in the CICIoMT2024 Wi-Fi/MQTT captures, checked against the device inventory.
 network:
   lan_subnets: ["192.168.137.0/24"]   # real Wi-Fi devices behind the capture hotspot
   sim_subnets: ["10.0.0.0/24"]        # simulated MQTT fleet; never a monitored device
   mqtt_ports: [1883, 8883]
-  # PROPOSED (A): the attack host, pinned rather than inferred. It sends the bulk
+  # The attack host, pinned rather than inferred. It sends the bulk
   # of every non-flood attack capture (385k packets in Recon-Port_Scan_train, the
   # ARP frames claiming 192.168.137.1 in ARP_Spoofing_train) but also ~98 benign
   # packets, so "absent from benign captures" misidentifies it. The inferred set
