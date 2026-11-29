@@ -3,6 +3,8 @@
   python -m iomt.streams.build benign   one benign stream per (usable device,
                                         benign or profiling capture). These are
                                         handoff A10 and feed gates 4 and 5.
+  python -m iomt.streams.build attacks  one attack stream per counted attack (handoff A2):
+                                        the device's windows over the whole attack capture.
   python -m iomt.streams.build gate2    one onset stream: the tail of a benign
                                         capture spliced to the ARP spoofing
                                         capture at the capture boundary, with
@@ -19,13 +21,14 @@ import hashlib
 import json
 import math
 import re
+from collections import defaultdict
 
 import numpy as np
 import pandas as pd
 
 from iomt import protocol as P
 from iomt.contracts import STREAM_META, check_stream_frame, features_for
-from iomt.paths import INTERIM, MANIFEST, STREAMS, ensure
+from iomt.paths import INTERIM, MANIFEST, STAGE1, STREAMS, ensure
 from iomt.streams.captures import by_id, list_captures
 from iomt.streams.device_map import (attacker_macs, device_ips_in, device_mask, load_inventory,
                                      outbound_mask, sessions, usable_devices)
@@ -90,6 +93,8 @@ def _frame(win: pd.DataFrame, features, **meta) -> pd.DataFrame:
 
 
 def _write(df: pd.DataFrame, stream_id: str, manifest: dict, info: dict, features):
+    if not re.fullmatch(r"[A-Za-z0-9_.~-]+", stream_id) or ".." in stream_id:
+        raise ValueError(f"unsafe stream id {stream_id!r}")
     probs = check_stream_frame(df, features)
     if probs:
         raise ValueError(f"{stream_id}: schema problems {probs}")
@@ -220,9 +225,69 @@ def build_onset(cfg, benign_capture, attack_capture, family, device=None, pre_on
     return sid
 
 
+def attack_windows(cfg, inv, host, capture_id, pk, family, attack_id):
+    """The device's windows over a whole attack capture, as build_onset windows its attack part.
+
+    Returns (frame, info). The delay origin is the start of the window holding the first attacker
+    frame (changelog A8: source MAC in network.attacker_macs, not sent by the device), in seconds
+    from the capture's first packet."""
+    st = _settings(cfg)
+    W = st["window_seconds"]
+    a_first, a_last = float(pk["ts"][0]), float(pk["ts"][-1])
+    sub, ob = device_packets(pk, inv, host, capture_id)
+    win = stream_windows(sub, ob, a_first, a_last + 1e-6, **st)
+    sid = f"attack__{attack_id}"
+    df = _frame(win, features_for(cfg), stream_id=sid, device_id=host["device_id"], segment="attack",
+                family=family, attack_id=attack_id, onset_t=0.0, splice_id="", source_capture=capture_id,
+                phase="unlabelled", phase_detail="", t_abs=a_first + win["t_start"].to_numpy())
+    # pcaps are not time-sorted: only frames inside the windowed range count, as in stream_windows
+    ts = sub["ts"][np.isin(sub["src_mac"], np.asarray(attacker_macs(inv), dtype=np.uint64)) & ~ob]
+    ts = ts[(ts >= a_first) & (ts <= a_last + 1e-6)]
+    if not len(ts):
+        raise ValueError(f"{attack_id}: no attacker packet to {host['device_id']} in {capture_id}")
+    origin = lambda t: math.floor((float(t) - a_first) / W) * W
+    return df, {"delay_origin_t": origin(ts.min()), "last_attacker_t": origin(ts.max()),
+                "n_attacker_packets": int(len(ts))}
+
+
+def build_attacks(cfg):
+    """One stream per counted attack in attack_inventory.json, one packet load per capture."""
+    st = _settings(cfg)
+    feats = features_for(cfg)
+    with open(STAGE1 / "attack_inventory.json", encoding="utf-8") as f:
+        ai = json.load(f)
+    if ai.get("protocol_sha256") != P.sha256():
+        raise SystemExit("attack_inventory.json is stale; re-run python -m iomt.streams.attack_inventory")
+    inv = load_inventory()
+    hosts = {h["device_id"]: h for h in usable_devices(inv)}
+    by_cap = defaultdict(list)
+    for a in ai["attacks"]:
+        if a["counts"]:
+            by_cap[a["capture_id"]].append(a)
+    m = load_manifest()
+    if m["streams"] and m.get("protocol_sha256") != P.sha256():
+        raise SystemExit("streams_manifest.json is stale; rebuild benign streams first")
+    m["streams"] = {k: v for k, v in m["streams"].items() if v.get("kind") != "attack"}
+    for cid, atts in by_cap.items():
+        pk, _ = load_packets(INTERIM, cid)
+        for a in atts:
+            df, info = attack_windows(cfg, inv, hosts[a["device_id"]], cid, pk, a["family"], a["attack_id"])
+            sid = f"attack__{a['attack_id']}"
+            if info["n_attacker_packets"] != a["attacker_packets"]:
+                raise SystemExit(f"{sid}: {info['n_attacker_packets']} attacker packets in the capture's time range, "
+                                 f"attack_inventory.json counts {a['attacker_packets']}; rebuild the inventory")
+            _write(df, sid, m, {"kind": "attack", "family": a["family"], "attack_id": a["attack_id"],
+                                "subtype": a["subtype"], "cic_split": a["split"], "capture_id": cid,
+                                "device_id": a["device_id"], "source_captures": [cid],
+                                "extraction": "device_packets_of_one_capture"} | info, feats)
+            print(f"{sid}: {len(df)} windows, origin +{info['delay_origin_t']:.0f}s", flush=True)
+        del pk
+    save_manifest(m, cfg, st)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build window streams")
-    ap.add_argument("what", choices=["benign", "gate2"])
+    ap.add_argument("what", choices=["benign", "attacks", "gate2"])
     ap.add_argument("--benign-capture", default="attacks/train/Benign_train")
     ap.add_argument("--attack-capture", default="attacks/train/ARP_Spoofing_train")
     ap.add_argument("--device", default=None, help="device_id (default: most-attacked usable device)")
@@ -231,6 +296,8 @@ def main(argv=None):
     cfg = P.load()
     if a.what == "benign":
         build_benign(cfg)
+    elif a.what == "attacks":
+        build_attacks(cfg)
     else:
         build_onset(cfg, a.benign_capture, a.attack_capture, "arp_spoofing", a.device,
                     a.pre_onset_seconds)

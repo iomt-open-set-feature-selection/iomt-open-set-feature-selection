@@ -6,10 +6,14 @@
   A10  results/handoff/A10_benign_windows_index.csv
        per-device benign window streams with timestamps and lifecycle metadata
        (files under data/processed/streams/, verified by SHA-256)
+  A2   results/handoff/A2_index.csv, A2_manifest.json   (python -m iomt.handoff a2)
+       training-side feature tables with family labels, for feature selection
   Gate report: results/stage1/GATE_REPORT.md
 """
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 from datetime import date
 
@@ -19,6 +23,7 @@ from iomt import protocol as P
 from iomt.contracts import features_for
 from iomt.paths import AGG, AUDIT, HANDOFF, PROCESSED, STAGE1, ensure
 from iomt.streams.load import RAMP_BASE_CAPTURE, manifest, reserved_windows
+from iomt.validity import run_length
 
 FEATURE_DEFINITIONS_39 = {
     "Header_Length": "mean transport-header length in the window (TCP data offset, UDP 8, else 0)",
@@ -114,6 +119,75 @@ def a10(cfg):
         HANDOFF / "A10_benign_windows_index.csv", index=False)
 
 
+A2_COLUMNS = ["stream_id", "kind", "device_id", "family", "attack_id", "subtype", "capture_id", "cic_split",
+              "benign_part", "file", "sha256", "row_start", "row_end", "delay_origin_t", "last_attacker_t",
+              "n_attacker_packets", "protocol_sha256"]
+
+
+def a2(cfg):
+    """Feature tables for B's selection: the fit part of every benign stream, and every counted attack
+    from the window of its first attacker packet (changelog A8) to the window of its last."""
+    m = manifest()
+    if m.get("protocol_sha256") != P.sha256():
+        raise SystemExit("streams_manifest.json is stale; rebuild the streams")
+    ai = _load(STAGE1 / "attack_inventory.json")
+    if ai.get("protocol_sha256") != P.sha256():
+        raise SystemExit("attack_inventory.json is stale; re-run python -m iomt.streams.attack_inventory")
+    counted = {a["attack_id"] for a in ai["attacks"] if a["counts"]}
+    built = {i["attack_id"] for i in m["streams"].values() if i.get("kind") == "attack"}
+    if counted != built:
+        raise SystemExit(f"attack streams differ from attack_inventory.json (missing {sorted(counted - built)[:3]}, "
+                         f"extra {sorted(built - counted)[:3]}); run python -m iomt.streams.build attacks")
+    W = float(P.require(cfg, "streams.window_seconds"))
+    b, split, n_res = run_length.block_size(), P.require(cfg, "validity.benign_split"), reserved_windows(cfg)
+    if b != P.require(cfg, "validity.block_windows"):
+        raise SystemExit(f"block_size.json says {b} windows, the protocol says {P.require(cfg, 'validity.block_windows')}")
+    rows = []
+    for sid, info in m["streams"].items():
+        base = {"stream_id": sid, "device_id": info["device_id"], "file": info["file"], "sha256": info["sha256"],
+                "protocol_sha256": m["protocol_sha256"]}
+        if info.get("kind") == "benign":
+            cap, n = info["source_captures"][0], info["n_windows"]
+            if info["source_captures"] == [RAMP_BASE_CAPTURE] and n >= n_res:
+                n -= n_res          # the ramp base, as in benign_segments
+            stop = run_length.split_blocks(n, b, split)[0].stop
+            if stop >= b:
+                rows.append(base | {"kind": "benign", "family": "benign", "capture_id": cap,
+                                    "cic_split": cap.split("/")[1] if cap.startswith("attacks/") else "profiling",
+                                    "benign_part": "fit", "row_start": 0, "row_end": stop})
+        elif info.get("kind") == "attack":
+            if round(info["last_attacker_t"] / W) + 1 > info["n_windows"]:
+                raise SystemExit(f"{sid}: last attacker window is past the stream's {info['n_windows']} windows")
+            rows.append(base | {k: info[k] for k in ("family", "attack_id", "subtype", "capture_id", "cic_split",
+                                                    "delay_origin_t", "last_attacker_t", "n_attacker_packets")}
+                        | {"kind": "attack", "row_start": round(info["delay_origin_t"] / W),
+                           "row_end": round(info["last_attacker_t"] / W) + 1})
+    df = pd.DataFrame(rows, columns=A2_COLUMNS).sort_values("stream_id")
+    df["n_attacker_packets"] = df["n_attacker_packets"].astype("Int64")
+    path = HANDOFF / "A2_index.csv"
+    df.to_csv(path, index=False, lineterminator="\n")   # git stores LF; the hash must match B's checkout
+    n_rows = (df["row_end"] - df["row_start"]).groupby(df["family"]).sum()
+    att = df[df["kind"] == "attack"]
+    out = {"protocol_sha256": P.sha256(), "frozen_on": str(P.get(cfg, "frozen_on", None)),
+           "feature_set": P.get(cfg, "feature_set", "ciciomt39"), "features": features_for(cfg),
+           "window_seconds": W, "block_windows": b, "benign_split": split, "benign_parts_included": ["fit"],
+           "families_included": sorted(att["family"].unique()),
+           "families_not_built": [r["id"] for r in P.get(cfg, "attack_set.ramps", []) or []],
+           "splits_note": "train and test CIC captures are both included and labelled cic_split; filter on "
+                          "cic_split == train for training-side selection. last_attacker_t is the start of the "
+                          "window holding the last attacker frame (row_end = that window + 1)",
+           "attack_rule": "rows row_start..row_end-1 of the attack__ file: from the window holding the first attacker "
+                          "frame (source MAC in network.attacker_macs, not sent by the device; A8) to the window "
+                          "holding the last",
+           "benign_rule": "rows 0..row_end-1 of each benign__ file: the first benign_split part (fit) of the stream "
+                          "after the last attack_set.ramp_reserved_seconds of Benign_train streams are removed",
+           "row_counts": {k: int(v) for k, v in n_rows.items()},
+           "attack_counts": {k: int(v) for k, v in att["family"].value_counts().items()},
+           "index_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    with open(HANDOFF / "A2_manifest.json", "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=1)
+
+
 def gate_report(cfg):
     frozen = P.get(cfg, "frozen_on", None)
     L = [f"# Stage 1 gate report, Person A ({date.today().isoformat()})", "",
@@ -194,9 +268,13 @@ def gate_report(cfg):
     print("\n".join(L))
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Stage 1 handoffs for B")
+    ap.add_argument("only", nargs="?", choices=["a2"], help="build only this handoff (default: A1, A10, gate report)")
     cfg = P.load()
     ensure(HANDOFF, STAGE1)
+    if ap.parse_args(argv).only == "a2":
+        return a2(cfg)
     a1(cfg)
     a10(cfg)
     gate_report(cfg)
