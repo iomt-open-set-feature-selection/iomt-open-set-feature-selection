@@ -17,8 +17,8 @@ import pandas as pd
 
 from iomt import protocol as P
 from iomt.contracts import features_for
-from iomt.paths import AUDIT, HANDOFF, PROCESSED, STAGE1, ensure
-from iomt.streams.load import manifest
+from iomt.paths import AGG, AUDIT, HANDOFF, PROCESSED, STAGE1, ensure
+from iomt.streams.load import RAMP_BASE_CAPTURE, manifest, reserved_windows
 
 FEATURE_DEFINITIONS_39 = {
     "Header_Length": "mean transport-header length in the window (TCP data offset, UDP 8, else 0)",
@@ -92,8 +92,9 @@ def a1(cfg):
         json.dump(out, f, indent=1)
 
 
-def a10():
+def a10(cfg):
     m = manifest()
+    n_res = reserved_windows(cfg)
     rows = []
     for sid, info in m["streams"].items():
         if info.get("kind") != "benign":
@@ -103,6 +104,9 @@ def a10():
                      "source_capture": info["source_captures"][0], "phase": info.get("phase"),
                      "phase_detail": info.get("phase_detail"), "file": info["file"],
                      "sha256": info["sha256"], "n_windows": info["n_windows"],
+                     # windows benign_segments keeps: the ramp base is cut from Benign_train streams
+                     "usable_windows": (info["n_windows"] - n_res if info["source_captures"][0] == RAMP_BASE_CAPTURE
+                                        and info["n_windows"] >= n_res else info["n_windows"]),
                      "n_packets": info["n_packets"],
                      "active_fraction": float((df["n_pkts"] > 0).mean()),
                      "t_abs_start": float(df["t_abs"].iloc[0]), "t_abs_end": float(df["t_abs"].iloc[-1])})
@@ -111,8 +115,9 @@ def a10():
 
 
 def gate_report(cfg):
+    frozen = P.get(cfg, "frozen_on", None)
     L = [f"# Stage 1 gate report, Person A ({date.today().isoformat()})", "",
-         f"Protocol SHA-256 (draft, not frozen): `{P.sha256()}`", "",
+         f"Protocol SHA-256 ({f'frozen on {frozen}' if frozen else 'draft, not frozen'}): `{P.sha256()}`", "",
          "B closes items 1-5 by re-running `pytest -m gate tests/gates -v` on their machine "
          "after rebuilding the artefacts (see RUNBOOK.md).", "", "| Item | Result | Key numbers |", "|---|---|---|"]
 
@@ -142,25 +147,48 @@ def gate_report(cfg):
         f"{bs['devices_above_threshold_at_block'] or 'none'}")
     g5 = _load(STAGE1 / "gate5_run_length.json")
     c = g5["pooled"]["conformal_e/calibrated"]
+    ca = g5["pooled"]["conformal_e/calibrated_audited"]
     t = g5["pooled"]["conformal_e/theory"]
+    d = g5["detectors"]["conformal_e"]
     cl = g5.get("calibration") or {}
     cl = (f"mbb{cl.get('mbb_len_blocks')}" if cl.get("method") == "mbb" else cl.get("method", "mbb10"))
     row(5, g5["passes"], f"calibration {cl} (chosen on the tuning split); "
-                         f"calibrated ratio {c['ratio']:.2f} over {c['alarms']} alarms; "
-                         f"theory-threshold ARL {t['measured_arl_blocks']:.0f} vs nominal {t['nominal_arl_blocks']:.0f} blocks"
-                         + (" (INCONCLUSIVE: too few alarms)" if g5["check_a_inconclusive_too_few_alarms"] else ""))
+                         f"conformal_e {d['verdict']} ({d['passed']}/{d['audited']} audited devices pass; "
+                         f"failed {d['failed'] or 'none'}; inconclusive {d['inconclusive'] or 'none'}); "
+                         f"pooled calibrated ratio {c['ratio']:.2f} with broker, {ca['ratio']:.2f} without; "
+                         f"theory-threshold ARL {t['measured_arl_blocks']:.0f} vs nominal {t['nominal_arl_blocks']:.0f} blocks (reported only)")
+    st = _load(STAGE1 / "gate5_calibration_study.json")
+    am = ai.get("amended_gate3")
+    L += ["", "Recorded failures stay on record: the gate 3 test `test_enough_non_flood_classes` (recorded class "
+              "count, changelog A1) and the gate 4 test `test_block_size_below_threshold_on_every_device` "
+              "(ACF, changelog A2) are expected to fail.", "",
+          (f"Amended gate 3 count (changelog A1, {am['status']}): {am['n_families_with_enough']} families with "
+           f"enough attacks ({am['recorded_families_enough']} recorded; ramp attacks {am['ramp_attacks']}) -> "
+           f"{'PASS' if am['passes'] else 'FAIL'}." if am else f"Amended gate 3 count: none. {ai['flood_pairs_note']}"), "",
+          f"Calibration study (tuning split): the audited devices choose {st['chosen_label']}; the pool of all "
+          f"devices, as a sensitivity result, would choose {st['pooled_all_devices']['would_choose_label']}."]
+    acf = pd.read_csv(AGG / "run_length.csv").drop_duplicates("device_id").set_index("device_id")["score_block_acf1_audit"]
+    fmt = lambda x: "-" if pd.isna(x) else f"{x:.2f}"
+    L += ["", "## Autocorrelation per device", "",
+          f"| Device | raw features, mean abs lag-1 ACF (b = 1) | block means, b = {bs['block_windows']} | "
+          "block scores, audit split |", "|---|---|---|---|"]
+    L += [f"| {dev} | {fmt(v['mean_abs_acf_lag1'].get('1'))} | {fmt(bs['mean_abs_acf_at_block'].get(dev))} | "
+          f"{fmt(acf.get(dev))} |" for dev, v in bs["per_device"].items()]
     L += ["", "Item 6 (phase separation) is B's; A reviews and closes it once B submits it.", "",
+          "### Item 2: excluded features", "",
+          "IAT and Rate are left out of the item 2 re-extraction check. Re-extracted values differ from the "
+          "released CSVs by 3% (IAT) and 10% (Rate), above the check's tolerance. Both features are still "
+          "produced and available to feature selection.", "",
+          "If either ranks in the top k for any selector, we run a sensitivity check with that feature removed "
+          "and report both results.", "",
+          "## Closer review (B, 26 Oct 2026)", "",
+          "B rebuilt from raw pcaps and reproduced every number of the 24 Oct report. Items 1, 2 and 5a passed; "
+          "3, 4 and 5b failed on data properties. These failures stay on record. The amendments are in "
+          "protocol/CHANGELOG.md.", "",
           "## Handoffs to B", "", "- A1: `results/handoff/A1_devices.csv`, `A1_attack_classes.csv`, `A1_features.json`",
-          "- A10: `results/handoff/A10_benign_windows_index.csv` + the `benign__*.parquet` files it lists",
-          "", "## For the protocol freeze", "",
-          "- Every value marked `PROPOSED (A)` in protocol/protocol.yaml.",
-          "- Feature set: ciciomt39 (proposed) vs cic45; the k grid tops out at the set size.",
-          "- Attacks whose first attacker packet arrives long after the capture starts (see "
-          "`first_attacker_packet_after_capture_start_s` in results/stage1/attacks.csv): onset at the capture boundary "
-          "would add that time to every delay.",
-          "- Gate 5 calibration study: results/stage1/gate5_calibration_study.json (method choice and the "
-          "fixed-threshold marginal-shift diagnostic).",
-          "- CODEOWNERS: updated to the 21 Oct split on branch a/stage1-gates (B reviews)."]
+          "- A10: `results/handoff/A10_benign_windows_index.csv` + the `benign__*.parquet` files it lists. "
+          "`usable_windows` is the number of windows `benign_segments` keeps; the last 3,600 windows of each "
+          "Benign_train stream are the ramp base. Use only the first `usable_windows` rows of a stream."]
     with open(STAGE1 / "GATE_REPORT.md", "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
     print("\n".join(L))
@@ -170,7 +198,7 @@ def main():
     cfg = P.load()
     ensure(HANDOFF, STAGE1)
     a1(cfg)
-    a10()
+    a10(cfg)
     gate_report(cfg)
 
 
