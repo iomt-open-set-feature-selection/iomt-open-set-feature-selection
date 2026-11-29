@@ -3,7 +3,7 @@
 # The file is hashed with SHA-256 and every artefact records the hash it was
 # built under. A change after the freeze needs a row in protocol/CHANGELOG.md.
 # Values that were proposals during Stage 1 are decisions now. The amendments
-# that changed them are A1 to A7 in the changelog. The gate6 block at the end
+# that changed them are A1 to A8 in the changelog. The gate6 block at the end
 # is Person B's rule for gate item 6, copied unchanged.
 
 version: 2
@@ -137,6 +137,7 @@ detectors:
   nominal_arl_windows: 1800        # 30 min between false alarms at 1 s windows
   calibration_split: held_out_benign
   detection_horizon_seconds: 1800  # misses beyond this count as misses
+  delay_origin: first_attacker_packet   # A8: delay and horizon start at the window of the first attacker packet to the device, not at the splice
   conformal_e:                     # Bhattacharyya & Ramdas (2026) sum detector
     thetas: [0.15, 0.30, 0.50, 0.75, 1.0]   # betting grid f(p) = theta * p^(theta-1), uniform prior
     rho: 0.5                                 # shift; theory gives gamma <= ARL <= gamma / rho
