@@ -1,5 +1,5 @@
 {
- "protocol_sha256": "f5db6416f5c573b457faa6abea42643c27747122c2984d6ee108f2a2f9efc324",
+ "protocol_sha256": "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9",
  "block_windows": 10,
  "nominal_arl_blocks": 180.0,
  "inner_split": [
@@ -7,7 +7,10 @@
   0.5
  ],
  "min_alarms": 30,
- "rule": "among candidates with no failed device and >= validity.min_alarms_for_audit pooled check-half alarms, smallest |log(measured/nominal)| for the conformal e-detector; ties to the earlier candidate",
+ "rule": "among candidates with no failed audited device and >= validity.min_alarms_for_audit pooled check-half alarms over the audited devices (role not in validity.audit_excluded_roles), smallest |log(measured/nominal)| for the conformal e-detector; ties to the earlier candidate",
+ "audit_excluded_roles": [
+  "broker"
+ ],
  "audit_split_read": false,
  "pooled": [
   {
@@ -17,12 +20,12 @@
     "method": "mbb",
     "mbb_len_blocks": 10
    },
-   "devices_ok": 11,
+   "devices_ok": 10,
    "devices_failed": 0,
-   "check_blocks": 28436,
-   "alarms": 218,
-   "measured_arl_blocks": 130.44036697247705,
-   "ratio": 0.7246687054026503
+   "check_blocks": 25559,
+   "alarms": 179,
+   "measured_arl_blocks": 142.7877094972067,
+   "ratio": 0.7932650527622594
   },
   {
    "order": 1,
@@ -31,12 +34,12 @@
     "method": "mbb",
     "mbb_len_blocks": 30
    },
-   "devices_ok": 11,
+   "devices_ok": 10,
    "devices_failed": 0,
-   "check_blocks": 28436,
-   "alarms": 189,
-   "measured_arl_blocks": 150.45502645502646,
-   "ratio": 0.8358612580834803
+   "check_blocks": 25559,
+   "alarms": 159,
+   "measured_arl_blocks": 160.74842767295598,
+   "ratio": 0.893046820405311
   },
   {
    "order": 2,
@@ -45,12 +48,12 @@
     "method": "mbb",
     "mbb_len_blocks": 90
    },
-   "devices_ok": 11,
+   "devices_ok": 10,
    "devices_failed": 0,
-   "check_blocks": 28436,
-   "alarms": 218,
-   "measured_arl_blocks": 130.44036697247705,
-   "ratio": 0.7246687054026503
+   "check_blocks": 25559,
+   "alarms": 183,
+   "measured_arl_blocks": 139.66666666666666,
+   "ratio": 0.7759259259259259
   },
   {
    "order": 3,
@@ -58,18 +61,82 @@
    "config": {
     "method": "contiguous"
    },
-   "devices_ok": 11,
+   "devices_ok": 10,
    "devices_failed": 0,
-   "check_blocks": 28436,
-   "alarms": 142,
-   "measured_arl_blocks": 200.25352112676057,
-   "ratio": 1.1125195618153365
+   "check_blocks": 25559,
+   "alarms": 124,
+   "measured_arl_blocks": 206.1209677419355,
+   "ratio": 1.1451164874551971
   }
  ],
  "chosen": {
-  "method": "contiguous"
+  "method": "mbb",
+  "mbb_len_blocks": 30
  },
- "chosen_label": "contiguous",
+ "chosen_label": "mbb30",
+ "pooled_all_devices": {
+  "pooled": [
+   {
+    "order": 0,
+    "candidate": "mbb10",
+    "config": {
+     "method": "mbb",
+     "mbb_len_blocks": 10
+    },
+    "devices_ok": 11,
+    "devices_failed": 0,
+    "check_blocks": 28436,
+    "alarms": 218,
+    "measured_arl_blocks": 130.44036697247705,
+    "ratio": 0.7246687054026503
+   },
+   {
+    "order": 1,
+    "candidate": "mbb30",
+    "config": {
+     "method": "mbb",
+     "mbb_len_blocks": 30
+    },
+    "devices_ok": 11,
+    "devices_failed": 0,
+    "check_blocks": 28436,
+    "alarms": 189,
+    "measured_arl_blocks": 150.45502645502646,
+    "ratio": 0.8358612580834803
+   },
+   {
+    "order": 2,
+    "candidate": "mbb90",
+    "config": {
+     "method": "mbb",
+     "mbb_len_blocks": 90
+    },
+    "devices_ok": 11,
+    "devices_failed": 0,
+    "check_blocks": 28436,
+    "alarms": 218,
+    "measured_arl_blocks": 130.44036697247705,
+    "ratio": 0.7246687054026503
+   },
+   {
+    "order": 3,
+    "candidate": "contiguous",
+    "config": {
+     "method": "contiguous"
+    },
+    "devices_ok": 11,
+    "devices_failed": 0,
+    "check_blocks": 28436,
+    "alarms": 142,
+    "measured_arl_blocks": 200.25352112676057,
+    "ratio": 1.1125195618153365
+   }
+  ],
+  "would_choose": {
+   "method": "contiguous"
+  },
+  "would_choose_label": "contiguous"
+ },
  "diagnostic_marginal_shift": {
   "detector": "threshold/contiguous",
   "check_blocks": 28436,
