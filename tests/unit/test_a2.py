@@ -72,14 +72,18 @@ def attack_info(family, n, origin, last, split="train", n_windows=3000):
 
 
 def run_a2(tmp_path, monkeypatch, sha=None, inv_sha=None, counted=("recon__c1__dev_a", "arp_spoofing__c2__dev_a"),
-           block=10, last=2500.0):
+           block=10, last=2500.0, stream_sha=None):
     streams = {"b_base": {"kind": "benign", "device_id": "dev_a", "source_captures": [BCAP], "n_windows": 5000},
                "b_prof": {"kind": "benign", "device_id": "dev_b", "source_captures": ["profiling/Active/Active"],
                           "n_windows": 4000},
                "b_tiny": {"kind": "benign", "device_id": "dev_c", "source_captures": ["attacks/test/B"], "n_windows": 12},
                "a1": attack_info("recon", 1, 1923.0, last), "a2": attack_info("arp_spoofing", 2, 0.0, 40.0, "test")}
     for sid, i in streams.items():
-        i.update({"file": f"streams/{sid}.parquet", "sha256": "x"})
+        i.update({"file": f"streams/{sid}.parquet", "sha256": "x", "protocol_sha256": P.sha256()})
+    if stream_sha == "missing":
+        del streams["a1"]["protocol_sha256"]
+    elif stream_sha:
+        streams["b_prof"]["protocol_sha256"] = stream_sha
     monkeypatch.setattr(handoff, "manifest", lambda: {"protocol_sha256": sha or P.sha256(), "streams": streams})
     (tmp_path / "attack_inventory.json").write_text(json.dumps({
         "protocol_sha256": inv_sha or P.sha256(), "attacks": [{"attack_id": i, "counts": True} for i in counted]
@@ -142,6 +146,13 @@ def test_a2_protocol_hash(tmp_path, monkeypatch):
         run_a2(tmp_path, monkeypatch, sha="stale")
 
 
+def test_a2_refuses_stale_stream_hash(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="b_prof"):
+        run_a2(tmp_path, monkeypatch, stream_sha="stale")
+    with pytest.raises(SystemExit, match="a1"):
+        run_a2(tmp_path, monkeypatch, stream_sha="missing")
+
+
 def test_a2_index_bytes(tmp_path, monkeypatch):
     _, man = run_a2(tmp_path, monkeypatch)
     raw = (tmp_path / "A2_index.csv").read_bytes()
@@ -175,7 +186,9 @@ def test_write_rejects_unsafe_stream_id(tmp_path, monkeypatch):
     for bad in ("../evil", "a/b", "a..b", "", "a b"):
         with pytest.raises(ValueError, match="unsafe"):
             build._write(df, bad, {"streams": {}}, {}, features_for(cfg))
-    build._write(df, "benign__dev_192_168_137_59__attacks~train~Benign_train__s0", {"streams": {}}, {}, features_for(cfg))
+    m = {"streams": {}}
+    build._write(df, "benign__dev_192_168_137_59__attacks~train~Benign_train__s0", m, {}, features_for(cfg))
+    assert next(iter(m["streams"].values()))["protocol_sha256"] == P.sha256()
 
 
 def test_build_attacks(tmp_path, monkeypatch):

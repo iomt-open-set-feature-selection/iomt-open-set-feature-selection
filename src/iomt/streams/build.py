@@ -103,7 +103,7 @@ def _write(df: pd.DataFrame, stream_id: str, manifest: dict, info: dict, feature
     df.to_parquet(path, index=False)
     manifest["streams"][stream_id] = info | {
         "file": f"streams/{stream_id}.parquet", "sha256": _sha256(path),
-        "n_windows": int(len(df)), "n_packets": int(df["n_pkts"].sum())}
+        "n_windows": int(len(df)), "n_packets": int(df["n_pkts"].sum()), "protocol_sha256": P.sha256()}
 
 
 def load_manifest():

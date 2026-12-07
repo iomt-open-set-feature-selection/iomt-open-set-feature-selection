@@ -144,6 +144,8 @@ def a2(cfg):
         raise SystemExit(f"block_size.json says {b} windows, the protocol says {P.require(cfg, 'validity.block_windows')}")
     rows = []
     for sid, info in m["streams"].items():
+        if info.get("kind") in ("benign", "attack") and info.get("protocol_sha256") != P.sha256():
+            raise SystemExit(f"{sid}: stream was built under a different protocol; rebuild the streams")
         base = {"stream_id": sid, "device_id": info["device_id"], "file": info["file"], "sha256": info["sha256"],
                 "protocol_sha256": m["protocol_sha256"]}
         if info.get("kind") == "benign":
@@ -173,8 +175,8 @@ def a2(cfg):
            "window_seconds": W, "block_windows": b, "benign_split": split, "benign_parts_included": ["fit"],
            "families_included": sorted(att["family"].unique()),
            "families_not_built": [r["id"] for r in P.get(cfg, "attack_set.ramps", []) or []],
-           "splits_note": "train and test CIC captures are both included and labelled cic_split; filter on "
-                          "cic_split == train for training-side selection. last_attacker_t is the start of the "
+           "splits_note": "train and test CIC captures are both included and labelled cic_split; drop rows "
+                          "with cic_split == test for training-side selection (profiling benign rows are kept). last_attacker_t is the start of the "
                           "window holding the last attacker frame (row_end = that window + 1)",
            "attack_rule": "rows row_start..row_end-1 of the attack__ file: from the window holding the first attacker "
                           "frame (source MAC in network.attacker_macs, not sent by the device; A8) to the window "

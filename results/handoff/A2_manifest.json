@@ -63,7 +63,7 @@
   "ramp_syn_flood",
   "ramp_mqtt_publish_flood"
  ],
- "splits_note": "train and test CIC captures are both included and labelled cic_split; filter on cic_split == train for training-side selection. last_attacker_t is the start of the window holding the last attacker frame (row_end = that window + 1)",
+ "splits_note": "train and test CIC captures are both included and labelled cic_split; drop rows with cic_split == test for training-side selection (profiling benign rows are kept). last_attacker_t is the start of the window holding the last attacker frame (row_end = that window + 1)",
  "attack_rule": "rows row_start..row_end-1 of the attack__ file: from the window holding the first attacker frame (source MAC in network.attacker_macs, not sent by the device; A8) to the window holding the last",
  "benign_rule": "rows 0..row_end-1 of each benign__ file: the first benign_split part (fit) of the stream after the last attack_set.ramp_reserved_seconds of Benign_train streams are removed",
  "row_counts": {
@@ -77,5 +77,5 @@
   "arp_spoofing": 7,
   "malformed_mqtt": 2
  },
- "index_sha256": "20c7d9954c8a16f2a64dcd753e5d3279c824058433244597e13b7df309dd57ce"
+ "index_sha256": "50c0b466867a6ea26c38f31594575b45f6fa591704047cefd471c57fbe52c3f2"
 }
