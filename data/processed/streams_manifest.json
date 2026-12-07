@@ -43,6 +43,806 @@
  ],
  "protocol_sha256": "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9",
  "streams": {
+  "attack__arp_spoofing__ARP_Spoofing_test__Owltron_Camera": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_test__Owltron_Camera",
+   "capture_id": "attacks/test/ARP_Spoofing_test",
+   "cic_split": "test",
+   "delay_origin_t": 1.0,
+   "device_id": "Owltron_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_test__Owltron_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 221.0,
+   "n_attacker_packets": 23,
+   "n_packets": 11711,
+   "n_windows": 230,
+   "sha256": "e01613cd3b6418e3efc19a32f0364992a869589757346b9eed9af62082ecf0c8",
+   "source_captures": [
+    "attacks/test/ARP_Spoofing_test"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__arp_spoofing__ARP_Spoofing_train__Blink_Camera": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_train__Blink_Camera",
+   "capture_id": "attacks/train/ARP_Spoofing_train",
+   "cic_split": "train",
+   "delay_origin_t": 6.0,
+   "device_id": "Blink_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_train__Blink_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 4868.0,
+   "n_attacker_packets": 44,
+   "n_packets": 3704,
+   "n_windows": 6191,
+   "sha256": "a4f8bd69f75b2dc3e573b5c0d19f0af6c1a3ebc874129715c11039c4f69bc40f",
+   "source_captures": [
+    "attacks/train/ARP_Spoofing_train"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__arp_spoofing__ARP_Spoofing_train__Ecobee_Camera": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_train__Ecobee_Camera",
+   "capture_id": "attacks/train/ARP_Spoofing_train",
+   "cic_split": "train",
+   "delay_origin_t": 4.0,
+   "device_id": "Ecobee_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_train__Ecobee_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 4869.0,
+   "n_attacker_packets": 45,
+   "n_packets": 92918,
+   "n_windows": 6191,
+   "sha256": "912e84f65e7b28641db4f921327ffb2bec1bd302856a5ba2478d9941b264b5b4",
+   "source_captures": [
+    "attacks/train/ARP_Spoofing_train"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__arp_spoofing__ARP_Spoofing_train__M1T_Camera": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_train__M1T_Camera",
+   "capture_id": "attacks/train/ARP_Spoofing_train",
+   "cic_split": "train",
+   "delay_origin_t": 6.0,
+   "device_id": "M1T_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_train__M1T_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 5155.0,
+   "n_attacker_packets": 46,
+   "n_packets": 11276,
+   "n_windows": 6191,
+   "sha256": "aeb71a802de6dfd0e732a1f68776c8a69be0683f4e90fd57a427016715d1a877",
+   "source_captures": [
+    "attacks/train/ARP_Spoofing_train"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__arp_spoofing__ARP_Spoofing_train__Multifunctional_Pager": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_train__Multifunctional_Pager",
+   "capture_id": "attacks/train/ARP_Spoofing_train",
+   "cic_split": "train",
+   "delay_origin_t": 5.0,
+   "device_id": "Multifunctional_Pager",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_train__Multifunctional_Pager.parquet",
+   "kind": "attack",
+   "last_attacker_t": 4868.0,
+   "n_attacker_packets": 41,
+   "n_packets": 640,
+   "n_windows": 6191,
+   "sha256": "9a1402aca0dd85f8aa0b025c73f691f893b6d78517e794ebc6c2029148a9d8af",
+   "source_captures": [
+    "attacks/train/ARP_Spoofing_train"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__arp_spoofing__ARP_Spoofing_train__Owltron_Camera": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_train__Owltron_Camera",
+   "capture_id": "attacks/train/ARP_Spoofing_train",
+   "cic_split": "train",
+   "delay_origin_t": 5.0,
+   "device_id": "Owltron_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_train__Owltron_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 6181.0,
+   "n_attacker_packets": 23,
+   "n_packets": 8790,
+   "n_windows": 6191,
+   "sha256": "4858b4f0ab3f1a9dd6022e2e5f41e9a3943d9164c87df22b717a12362fb76ac1",
+   "source_captures": [
+    "attacks/train/ARP_Spoofing_train"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__arp_spoofing__ARP_Spoofing_train__Singcall": {
+   "attack_id": "arp_spoofing__ARP_Spoofing_train__Singcall",
+   "capture_id": "attacks/train/ARP_Spoofing_train",
+   "cic_split": "train",
+   "delay_origin_t": 5.0,
+   "device_id": "Singcall",
+   "extraction": "device_packets_of_one_capture",
+   "family": "arp_spoofing",
+   "file": "streams/attack__arp_spoofing__ARP_Spoofing_train__Singcall.parquet",
+   "kind": "attack",
+   "last_attacker_t": 4868.0,
+   "n_attacker_packets": 40,
+   "n_packets": 378,
+   "n_windows": 6191,
+   "sha256": "9d94a164433e9b4b78ee4191909dda4709b913cda54c0837c83941518f1fe3b9",
+   "source_captures": [
+    "attacks/train/ARP_Spoofing_train"
+   ],
+   "subtype": "ARP_Spoofing"
+  },
+  "attack__malformed_mqtt__MQTT-Malformed_Data_test__broker": {
+   "attack_id": "malformed_mqtt__MQTT-Malformed_Data_test__broker",
+   "capture_id": "attacks/test/MQTT-Malformed_Data_test",
+   "cic_split": "test",
+   "delay_origin_t": 1.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "malformed_mqtt",
+   "file": "streams/attack__malformed_mqtt__MQTT-Malformed_Data_test__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 217.0,
+   "n_attacker_packets": 2351,
+   "n_packets": 5130,
+   "n_windows": 221,
+   "sha256": "82b847a5d4c48892b268b0953492cca91990a04dccf568486cd39a5bea8bfdaf",
+   "source_captures": [
+    "attacks/test/MQTT-Malformed_Data_test"
+   ],
+   "subtype": "MQTT-Malformed_Data"
+  },
+  "attack__malformed_mqtt__MQTT-Malformed_Data_train__broker": {
+   "attack_id": "malformed_mqtt__MQTT-Malformed_Data_train__broker",
+   "capture_id": "attacks/train/MQTT-Malformed_Data_train",
+   "cic_split": "train",
+   "delay_origin_t": 6.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "malformed_mqtt",
+   "file": "streams/attack__malformed_mqtt__MQTT-Malformed_Data_train__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 435.0,
+   "n_attacker_packets": 4017,
+   "n_packets": 9176,
+   "n_windows": 440,
+   "sha256": "ef6106d82cd20661d5763f05409fd9690baa3a06a7fab1f963011bda4af6e596",
+   "source_captures": [
+    "attacks/train/MQTT-Malformed_Data_train"
+   ],
+   "subtype": "MQTT-Malformed_Data"
+  },
+  "attack__recon__Recon-OS_Scan_test__Singcall": {
+   "attack_id": "recon__Recon-OS_Scan_test__Singcall",
+   "capture_id": "attacks/test/Recon-OS_Scan_test",
+   "cic_split": "test",
+   "delay_origin_t": 174.0,
+   "device_id": "Singcall",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_test__Singcall.parquet",
+   "kind": "attack",
+   "last_attacker_t": 217.0,
+   "n_attacker_packets": 1260,
+   "n_packets": 1693,
+   "n_windows": 218,
+   "sha256": "4c3e5f5ee3da8dd03ea5d9222742eeed7c3a73c0fd7c17dd272fc5c90d8db3e5",
+   "source_captures": [
+    "attacks/test/Recon-OS_Scan_test"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_test__broker": {
+   "attack_id": "recon__Recon-OS_Scan_test__broker",
+   "capture_id": "attacks/test/Recon-OS_Scan_test",
+   "cic_split": "test",
+   "delay_origin_t": 0.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_test__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 165.0,
+   "n_attacker_packets": 15892,
+   "n_packets": 31307,
+   "n_windows": 218,
+   "sha256": "22578366ff4c0cf99ba2ccb4800b462d3fd01c83d462bcba5d801d1d9f521d47",
+   "source_captures": [
+    "attacks/test/Recon-OS_Scan_test"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__Blink_Camera": {
+   "attack_id": "recon__Recon-OS_Scan_train__Blink_Camera",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 499.0,
+   "device_id": "Blink_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__Blink_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 625.0,
+   "n_attacker_packets": 11634,
+   "n_packets": 22646,
+   "n_windows": 863,
+   "sha256": "4f1deefd56393912cb72d42d7c81220febbacba278c7cede31da5e4573e8d67a",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__Ecobee_Camera": {
+   "attack_id": "recon__Recon-OS_Scan_train__Ecobee_Camera",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 392.0,
+   "device_id": "Ecobee_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__Ecobee_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 490.0,
+   "n_attacker_packets": 18237,
+   "n_packets": 37362,
+   "n_windows": 863,
+   "sha256": "f08b1641c469652be178cb9faec01cecd9f40daf74411f8e8491fbb3a5360858",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__M1T_Camera": {
+   "attack_id": "recon__Recon-OS_Scan_train__M1T_Camera",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 634.0,
+   "device_id": "M1T_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__M1T_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 728.0,
+   "n_attacker_packets": 19653,
+   "n_packets": 39058,
+   "n_windows": 863,
+   "sha256": "3140aa369e38e7423b920bdfccb190a1bffe097c57c9f5fa637e9260944e7023",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__Multifunctional_Pager": {
+   "attack_id": "recon__Recon-OS_Scan_train__Multifunctional_Pager",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 138.0,
+   "device_id": "Multifunctional_Pager",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__Multifunctional_Pager.parquet",
+   "kind": "attack",
+   "last_attacker_t": 198.0,
+   "n_attacker_packets": 2431,
+   "n_packets": 4925,
+   "n_windows": 863,
+   "sha256": "b49a544ccd7696008df327c445a2ed866a5707b0530c4b06311337b54f0fc1e1",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__Owltron_Camera": {
+   "attack_id": "recon__Recon-OS_Scan_train__Owltron_Camera",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 734.0,
+   "device_id": "Owltron_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__Owltron_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 848.0,
+   "n_attacker_packets": 13754,
+   "n_packets": 27460,
+   "n_windows": 863,
+   "sha256": "76f6c332ae31484bb11e5d3f7b07491f7dde803a2a6684763c882cc67ba74469",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__SenseU": {
+   "attack_id": "recon__Recon-OS_Scan_train__SenseU",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 4.0,
+   "device_id": "SenseU",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__SenseU.parquet",
+   "kind": "attack",
+   "last_attacker_t": 133.0,
+   "n_attacker_packets": 3318,
+   "n_packets": 6562,
+   "n_windows": 863,
+   "sha256": "99f6eb989c9c43f1cab2129bec8916eaa97f59bb8a5e2397e87b745a9be2eed7",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__Singcall": {
+   "attack_id": "recon__Recon-OS_Scan_train__Singcall",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 263.0,
+   "device_id": "Singcall",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__Singcall.parquet",
+   "kind": "attack",
+   "last_attacker_t": 386.0,
+   "n_attacker_packets": 2455,
+   "n_packets": 4141,
+   "n_windows": 863,
+   "sha256": "349bb8f72573266e911f5e51559d29f2f15fc959c70712032d3b06df0f09f61e",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-OS_Scan_train__broker": {
+   "attack_id": "recon__Recon-OS_Scan_train__broker",
+   "capture_id": "attacks/train/Recon-OS_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 851.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-OS_Scan_train__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 862.0,
+   "n_attacker_packets": 2305,
+   "n_packets": 8988,
+   "n_windows": 863,
+   "sha256": "f7903d9580bf027bb0ff4dfacb596f5b893014ab1a58f1f54b8fdaa4cf36ea62",
+   "source_captures": [
+    "attacks/train/Recon-OS_Scan_train"
+   ],
+   "subtype": "Recon-OS_Scan"
+  },
+  "attack__recon__Recon-Ping_Sweep_train__Singcall": {
+   "attack_id": "recon__Recon-Ping_Sweep_train__Singcall",
+   "capture_id": "attacks/train/Recon-Ping_Sweep_train",
+   "cic_split": "train",
+   "delay_origin_t": 10.0,
+   "device_id": "Singcall",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Ping_Sweep_train__Singcall.parquet",
+   "kind": "attack",
+   "last_attacker_t": 84.0,
+   "n_attacker_packets": 21,
+   "n_packets": 22,
+   "n_windows": 91,
+   "sha256": "97cd95b3ba0ca296ffcf45ebedefa5c7afd49f440b3c4977a52f0465a689ccbd",
+   "source_captures": [
+    "attacks/train/Recon-Ping_Sweep_train"
+   ],
+   "subtype": "Recon-Ping_Sweep"
+  },
+  "attack__recon__Recon-Port_Scan_test__SenseU": {
+   "attack_id": "recon__Recon-Port_Scan_test__SenseU",
+   "capture_id": "attacks/test/Recon-Port_Scan_test",
+   "cic_split": "test",
+   "delay_origin_t": 24.0,
+   "device_id": "SenseU",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_test__SenseU.parquet",
+   "kind": "attack",
+   "last_attacker_t": 149.0,
+   "n_attacker_packets": 2228,
+   "n_packets": 4095,
+   "n_windows": 150,
+   "sha256": "af1ef0748e7fafff151708cd714015f979f128ba881140ea062d8cc304230fc4",
+   "source_captures": [
+    "attacks/test/Recon-Port_Scan_test"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_test__Singcall": {
+   "attack_id": "recon__Recon-Port_Scan_test__Singcall",
+   "capture_id": "attacks/test/Recon-Port_Scan_test",
+   "cic_split": "test",
+   "delay_origin_t": 80.0,
+   "device_id": "Singcall",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_test__Singcall.parquet",
+   "kind": "attack",
+   "last_attacker_t": 109.0,
+   "n_attacker_packets": 22,
+   "n_packets": 241,
+   "n_windows": 150,
+   "sha256": "1d113fdf15b7bb6907cbcd6076f73eb479f69fd3c7caa6362c086e83ab6fae77",
+   "source_captures": [
+    "attacks/test/Recon-Port_Scan_test"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_test__broker": {
+   "attack_id": "recon__Recon-Port_Scan_test__broker",
+   "capture_id": "attacks/test/Recon-Port_Scan_test",
+   "cic_split": "test",
+   "delay_origin_t": 0.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_test__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 20.0,
+   "n_attacker_packets": 104900,
+   "n_packets": 207766,
+   "n_windows": 150,
+   "sha256": "4b464f4e163833ab4339d338e28ee98611e5f9e8a1ae81e6c920492acfe943a8",
+   "source_captures": [
+    "attacks/test/Recon-Port_Scan_test"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__Blink_Camera": {
+   "attack_id": "recon__Recon-Port_Scan_train__Blink_Camera",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 2214.0,
+   "device_id": "Blink_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__Blink_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 2288.0,
+   "n_attacker_packets": 18674,
+   "n_packets": 43017,
+   "n_windows": 2611,
+   "sha256": "06d0f8bdd2cbb08d4f0826975820a058f2fc409a5188d8ad48f548d65d2a2d73",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__Ecobee_Camera": {
+   "attack_id": "recon__Recon-Port_Scan_train__Ecobee_Camera",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 1443.0,
+   "device_id": "Ecobee_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__Ecobee_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 1560.0,
+   "n_attacker_packets": 68071,
+   "n_packets": 155965,
+   "n_windows": 2611,
+   "sha256": "1ac2e60674116a64a18a40ced738107182637ceee41bdf5fb320fbda4e2053a2",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__M1T_Camera": {
+   "attack_id": "recon__Recon-Port_Scan_train__M1T_Camera",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 2293.0,
+   "device_id": "M1T_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__M1T_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 2405.0,
+   "n_attacker_packets": 70183,
+   "n_packets": 146440,
+   "n_windows": 2611,
+   "sha256": "91118013e5d9db1e12bb943447193ac5672df1dc6693b1f96e8860f1e93baf51",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__Multifunctional_Pager": {
+   "attack_id": "recon__Recon-Port_Scan_train__Multifunctional_Pager",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 1922.0,
+   "device_id": "Multifunctional_Pager",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__Multifunctional_Pager.parquet",
+   "kind": "attack",
+   "last_attacker_t": 2051.0,
+   "n_attacker_packets": 7675,
+   "n_packets": 13571,
+   "n_windows": 2611,
+   "sha256": "267be5dbef5f9c096e0f9b7843ba61d20f16412ac78fc049ece64353f972b93b",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__Owltron_Camera": {
+   "attack_id": "recon__Recon-Port_Scan_train__Owltron_Camera",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 2406.0,
+   "device_id": "Owltron_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__Owltron_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 2531.0,
+   "n_attacker_packets": 50135,
+   "n_packets": 114842,
+   "n_windows": 2611,
+   "sha256": "0a5c657bb4fec03525c053dc709be54c278b2c58ebf9ddd6eacb50751bf8444d",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__SenseU": {
+   "attack_id": "recon__Recon-Port_Scan_train__SenseU",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 12.0,
+   "device_id": "SenseU",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__SenseU.parquet",
+   "kind": "attack",
+   "last_attacker_t": 119.0,
+   "n_attacker_packets": 2090,
+   "n_packets": 4470,
+   "n_windows": 2611,
+   "sha256": "0d614c6ad9173110aafc8a6602e28f4dab8ff59e1da72cf1253d3ab737874ca0",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__Singcall": {
+   "attack_id": "recon__Recon-Port_Scan_train__Singcall",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 2056.0,
+   "device_id": "Singcall",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__Singcall.parquet",
+   "kind": "attack",
+   "last_attacker_t": 2210.0,
+   "n_attacker_packets": 3728,
+   "n_packets": 6403,
+   "n_windows": 2611,
+   "sha256": "eb8cc54d191f888688da0101b67cd28f3ec654acae710acf1ae70984c206611c",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-Port_Scan_train__broker": {
+   "attack_id": "recon__Recon-Port_Scan_train__broker",
+   "capture_id": "attacks/train/Recon-Port_Scan_train",
+   "cic_split": "train",
+   "delay_origin_t": 2532.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-Port_Scan_train__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 2610.0,
+   "n_attacker_packets": 164890,
+   "n_packets": 331092,
+   "n_windows": 2611,
+   "sha256": "4b27e085dd884d1a432f0f8d9647aff881f369acb4573304a4785f8d00e566ad",
+   "source_captures": [
+    "attacks/train/Recon-Port_Scan_train"
+   ],
+   "subtype": "Recon-Port_Scan"
+  },
+  "attack__recon__Recon-VulScan_test__Multifunctional_Pager": {
+   "attack_id": "recon__Recon-VulScan_test__Multifunctional_Pager",
+   "capture_id": "attacks/test/Recon-VulScan_test",
+   "cic_split": "test",
+   "delay_origin_t": 190.0,
+   "device_id": "Multifunctional_Pager",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_test__Multifunctional_Pager.parquet",
+   "kind": "attack",
+   "last_attacker_t": 372.0,
+   "n_attacker_packets": 1214,
+   "n_packets": 2458,
+   "n_windows": 389,
+   "sha256": "0ea0cd7333971ef168a5affe2298b6aac764088ebcf8043db36396fbbb92f770",
+   "source_captures": [
+    "attacks/test/Recon-VulScan_test"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_test__Owltron_Camera": {
+   "attack_id": "recon__Recon-VulScan_test__Owltron_Camera",
+   "capture_id": "attacks/test/Recon-VulScan_test",
+   "cic_split": "test",
+   "delay_origin_t": 0.0,
+   "device_id": "Owltron_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_test__Owltron_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 92.0,
+   "n_attacker_packets": 95,
+   "n_packets": 686,
+   "n_windows": 389,
+   "sha256": "55fc09e784d0231800ae61acb0c26c0b26d3cf45171b96e72253e6a804423a8c",
+   "source_captures": [
+    "attacks/test/Recon-VulScan_test"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_test__broker": {
+   "attack_id": "recon__Recon-VulScan_test__broker",
+   "capture_id": "attacks/test/Recon-VulScan_test",
+   "cic_split": "test",
+   "delay_origin_t": 93.0,
+   "device_id": "broker",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_test__broker.parquet",
+   "kind": "attack",
+   "last_attacker_t": 94.0,
+   "n_attacker_packets": 1007,
+   "n_packets": 2747,
+   "n_windows": 389,
+   "sha256": "1f51a3278660da83d8812f91e222eaa456f73c94a981ffa97c917eeb8fcd175c",
+   "source_captures": [
+    "attacks/test/Recon-VulScan_test"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_train__Blink_Camera": {
+   "attack_id": "recon__Recon-VulScan_train__Blink_Camera",
+   "capture_id": "attacks/train/Recon-VulScan_train",
+   "cic_split": "train",
+   "delay_origin_t": 240.0,
+   "device_id": "Blink_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_train__Blink_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 243.0,
+   "n_attacker_packets": 1023,
+   "n_packets": 2111,
+   "n_windows": 320,
+   "sha256": "316dfb51be37d1f612f37afdb6ce502259d30f756d1488bd14ab4a1e9fa6393b",
+   "source_captures": [
+    "attacks/train/Recon-VulScan_train"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_train__Ecobee_Camera": {
+   "attack_id": "recon__Recon-VulScan_train__Ecobee_Camera",
+   "capture_id": "attacks/train/Recon-VulScan_train",
+   "cic_split": "train",
+   "delay_origin_t": 239.0,
+   "device_id": "Ecobee_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_train__Ecobee_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 239.0,
+   "n_attacker_packets": 1001,
+   "n_packets": 2376,
+   "n_windows": 320,
+   "sha256": "b6e13a73b5dfaa429ed3667a88465c320ef1b30f35b6e0a2327eb2fb6b10f3bf",
+   "source_captures": [
+    "attacks/train/Recon-VulScan_train"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_train__M1T_Camera": {
+   "attack_id": "recon__Recon-VulScan_train__M1T_Camera",
+   "capture_id": "attacks/train/Recon-VulScan_train",
+   "cic_split": "train",
+   "delay_origin_t": 244.0,
+   "device_id": "M1T_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_train__M1T_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 245.0,
+   "n_attacker_packets": 1002,
+   "n_packets": 2032,
+   "n_windows": 320,
+   "sha256": "46ec5975498f2d5b9b8a4d4b543742de01aaaf9cf53c86f6975c9586cf548ee8",
+   "source_captures": [
+    "attacks/train/Recon-VulScan_train"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_train__Multifunctional_Pager": {
+   "attack_id": "recon__Recon-VulScan_train__Multifunctional_Pager",
+   "capture_id": "attacks/train/Recon-VulScan_train",
+   "cic_split": "train",
+   "delay_origin_t": 43.0,
+   "device_id": "Multifunctional_Pager",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_train__Multifunctional_Pager.parquet",
+   "kind": "attack",
+   "last_attacker_t": 235.0,
+   "n_attacker_packets": 1271,
+   "n_packets": 2727,
+   "n_windows": 320,
+   "sha256": "45bf77c39632f56145d0e4e40254520d6ee0dd7de1aff306c452339045c3bd5f",
+   "source_captures": [
+    "attacks/train/Recon-VulScan_train"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_train__Owltron_Camera": {
+   "attack_id": "recon__Recon-VulScan_train__Owltron_Camera",
+   "capture_id": "attacks/train/Recon-VulScan_train",
+   "cic_split": "train",
+   "delay_origin_t": 246.0,
+   "device_id": "Owltron_Camera",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_train__Owltron_Camera.parquet",
+   "kind": "attack",
+   "last_attacker_t": 318.0,
+   "n_attacker_packets": 1078,
+   "n_packets": 9688,
+   "n_windows": 320,
+   "sha256": "947a17badc777034a100f655ac4e62c08e2c803ca3abc4775bdc6873666d0c2f",
+   "source_captures": [
+    "attacks/train/Recon-VulScan_train"
+   ],
+   "subtype": "Recon-VulScan"
+  },
+  "attack__recon__Recon-VulScan_train__SenseU": {
+   "attack_id": "recon__Recon-VulScan_train__SenseU",
+   "capture_id": "attacks/train/Recon-VulScan_train",
+   "cic_split": "train",
+   "delay_origin_t": 9.0,
+   "device_id": "SenseU",
+   "extraction": "device_packets_of_one_capture",
+   "family": "recon",
+   "file": "streams/attack__recon__Recon-VulScan_train__SenseU.parquet",
+   "kind": "attack",
+   "last_attacker_t": 42.0,
+   "n_attacker_packets": 1180,
+   "n_packets": 2387,
+   "n_windows": 320,
+   "sha256": "def2707c8690c65d07e21db5fe0450b7781aee9b03a6fc0f2a6db994e6be072f",
+   "source_captures": [
+    "attacks/train/Recon-VulScan_train"
+   ],
+   "subtype": "Recon-VulScan"
+  },
   "benign__Blink_Camera__attacks~train~Benign_train__s0": {
    "capture_t0": 1694614860.354327,
    "device_id": "Blink_Camera",
