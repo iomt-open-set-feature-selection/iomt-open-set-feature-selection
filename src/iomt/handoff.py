@@ -104,6 +104,8 @@ def a10(cfg):
     for sid, info in m["streams"].items():
         if info.get("kind") != "benign":
             continue
+        if info.get("protocol_sha256") != P.sha256():
+            raise SystemExit(f"{sid}: stream was built under a different protocol; rebuild the streams")
         df = pd.read_parquet(PROCESSED / info["file"], columns=["t_abs", "n_pkts"])
         rows.append({"stream_id": sid, "device_id": info["device_id"],
                      "source_capture": info["source_captures"][0], "phase": info.get("phase"),
