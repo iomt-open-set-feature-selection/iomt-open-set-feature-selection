@@ -1,5 +1,5 @@
 {
- "protocol_sha256": "f5db6416f5c573b457faa6abea42643c27747122c2984d6ee108f2a2f9efc324",
+ "protocol_sha256": "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9",
  "min_attacker_packets_per_attack": 20,
  "min_attacks_per_class": 5,
  "min_non_flood_classes": 3,
