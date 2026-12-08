@@ -39,13 +39,13 @@ This file governs the details, and the A9 changelog row governs the scope. Where
 
 - **In:** RQ1 (delay inflation over k), RQ3 (selectors at matched k), and the RQ2 relation between delay inflation and KL on the same matched pairs.
 - **Still blocked:** RQ2 add-back ablation delays, RQ4, RQ5.
-- **RQ2 relation procedure (B's, since RQ2 is his):** [OPEN-B] the estimator and test must be written into §7b before hashing. If they are not, the RQ2 relation is removed from this file and from the A9 row before hashing. B approved the RQ2 scope on 8 Dec.
+- **RQ2 relation procedure (B's, since RQ2 is his):** Written in section 7b (estimator, pairing and test).B approved the RQ2 scope on 8 Dec.
 
 ## 3. Calibration and audit per k
 
 1. **Method.** mbb30 at every k, fixed by A9. The calibration study is not rerun per k.
 1b. **Feature subset at k.** Take the ranking's top-k feature *set*, in `features_for(cfg)` (protocol) order, not ranking order. IsolationForest depends on column order, so this keeps k = 39 identical to gate 5 for every selector.
-1c. **Random selector:** [OPEN-B] drawn once per held-out family, or once per (family, seed)?
+1c. **Random selector:** Drawn once per held-out family, from a fixed generator default_rng(SeedSequence([20260101, family_index])), independent of the run seed. One permutation of the 45 features; the subset at k is the first k of that permutation (nested across k, like a ranking). Seeds 0 to 4 then pool over the same subset as for every other selector (section 4), so the audit unit is unchanged. Limitation stated in the paper: the random null is one draw per family.
 2. **Units audited.** Every (device, detector, selector, held-out family, k, seed) with k < 39. k = 39 does not depend on selector or family, so it is audited once per (device, detector, seed), seeds 0 to 4.
 3. **Code.** The gate 5 functions (`validity/run_length.py`: `device_block_scores`, `device_audit`; `detectors/calibrate.py`: `calibrate_with`, which dispatches to `calibrate` for mbb), given the k-feature subset and the seed. Any new code is reviewed and committed before it runs.
 3b. **Random number generation.** Gate 5's `run()` draws from one `np.random.default_rng(seed)` shared across devices in sorted device_id order. Every audit pass keeps that structure: one pass = one (detector set, selector, held-out family, k, seed), with a fresh `default_rng(seed)` and all devices in sorted device_id order, as in `run()`. Results therefore do not depend on the order in which passes run, and the (k = 39, seed 0) pass is exactly gate 5's `run()`.
@@ -105,13 +105,20 @@ Per k < 39, per detector, per selector:
 6. The per-attack Wilcoxon treats attacks on the same device as independent. This is stated in the paper. Dependence within a device is handled in secondary analysis (a) (B, 8 Dec).
 
 **Test details (B's):**
-- Holm family: [OPEN-B] across k only, or across k × selector × detector.
-- Equivalence test procedure: [OPEN-B] for example TOST on log delay inflation.
-- Censoring rule for misses beyond the 1800 s horizon: [OPEN-B] (A8 assigns censoring to B).
+- Definitions. d_a(k) is the time in seconds from the start of the delay-origin window (A8) to the end of the first alarming window, so d is at least one window and never 0. Seeds are averaged within an attack. Delay inflation rho_a(k) = d_a(k) / d_a(39). All tests below use log rho.
+- Difference test: two-sided Wilcoxon signed-rank on log rho, H0: median = 0.
+- Equivalence test (TOST): two one-sided Wilcoxon signed-rank tests on log rho, against -ln(1.25) and +ln(1.25) (ln(0.8) equals -ln(1.25) in absolute value). Equivalent if both reject at 0.05; the reported p-value is the larger of the two. Also report the Hodges-Lehmann estimate (its exponential is the median inflation) with a 90% device-cluster bootstrap CI (2000 resamples, fixed seed), which must lie inside [0.8, 1.25] for the two to agree.
+- Holm family: separately for the difference tests and for the equivalence tests, the family is all tests within one (detector, selector): 6 values of k times the families with at least 5 matched attacks (at most 18 tests). No correction across detectors (compared descriptively) or across selectors (compared in RQ3). Sensitivity analysis: Holm over all (k, selector, detector, family) tests, reported next to the primary.
+- Censoring rule (A8): a miss is right-censored at min(1800 s, end of the attack capture after the delay origin). Its delay is recorded at that value and the attack is flagged censored. A seed average uses the censoring value for missed seeds. In the Wilcoxon test, censored values stay in at their censoring value; the real delay is at least that, so inflation is understated, which is conservative for "delay increases". In the equivalence test, pairs censored at both k and 39 (rho = 1 by construction) are dropped and counted; for the rest, equivalence is declared only if it also holds when every k-arm censored attack is replaced by 2 times its censoring value (worst case). Miss rate per (detector, selector, family, k) is reported descriptively as n_missed / n_attacks with a Clopper-Pearson 95% interval.
+- RQ3 (selectors at matched k): on the attacks admitted by section 5 (RQ3), two-sided Wilcoxon signed-rank on log(d_a(S1,k) / d_a(S2,k)); equivalence by the same TOST and margin. Holm family: the 10 selector pairs times 6 values of k, within (detector, family) and within each question (difference, equivalence). Families with fewer than 5 attacks are descriptive.
 
 ## 7b. RQ2 relation between delay and KL (B's)
 
-Estimator, pairing and test: [OPEN-B] If left empty, the RQ2 relation is dropped (§2).
+Unit: the cell c = (device, held-out family), because KL is estimated per cell, not per attack. For each (detector, selector, k < 39): Y_c = median over the cell's matched attacks (section 5) of log rho; X_c = DeltaKL_c(k) = KL_c(39) - KL_c(k), from the RQ2 estimator (same windows, same feature subsets). Cells with no matched attack are omitted.
+
+Test: Spearman correlation between X_c and Y_c across cells at that k, two-sided. It needs at least 8 cells, otherwise it is descriptive. Holm across the 6 values of k within (detector, selector). CI: 95% bootstrap that resamples devices, then cells within a device.
+
+There is no pooled correlation across k as a primary test: the subsets nest and KL falls as k falls, so both X and Y trend with k by construction, and a pooled correlation would be trivial. The pooled version is secondary: partial Spearman controlling for k, or the slope on X in section 8(a) with k fixed. Add-back delays stay blocked (section 2).
 
 ## 8. Secondary analyses (declared now; none replaces the primary)
 
@@ -121,7 +128,7 @@ Estimator, pairing and test: [OPEN-B] If left empty, the RQ2 relation is dropped
   - k, selector and detector as fixed effects;
   - the measured false alarms per device-hour as a covariate.
 
-  The detector term is reported without a test. Seed pooling into one ratio per unit handles the audit windows that the seeds share (B, 8 Dec). Full model formula and fitting method: [OPEN-B]
+  The detector term is reported without a test. Seed pooling into one ratio per unit handles the audit windows that the seeds share (B, 8 Dec). Full model: rows are one per (attack, detector, selector, k), all points whether matched or not, with the seed-averaged log delay as the outcome and censored values entered at their censoring value (section 7). Formula: log_d ~ C(k) + C(selector) + C(detector) + C(family) + C(k):C(selector) + fa_per_hour. Random effects: a device intercept, plus an attack intercept nested in device (each attack belongs to one family, and family is fixed). Attack is random, not fixed, because a fixed effect per attack would absorb the device and make the device intercept unidentifiable. Fitting: REML in statsmodels MixedLM, with the attack term as a variance component (optimiser lbfgs, falling back to powell). With about 10 devices, no Wald p-value is trusted: confidence intervals come from a device-cluster bootstrap (2000 resamples, fixed seed). The k by selector term is tested by likelihood ratio on ML fits; if it is not significant, the main effects are reported. Sensitivity: refit on detected attacks only, and a logistic mixed model for miss on the same fixed effects with a device intercept.
 - (b) The primary analysis with the band [2/3, 3/2].
 - (c) The primary analysis without "not confirmed" devices.
 - (d) The primary analysis restricted to devices matched at every k.
