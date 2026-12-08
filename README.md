@@ -43,7 +43,7 @@
 - Hospitals monitor medical IoT devices **passively from the network**, one continuous stream per device. The monitor must fit on a gateway, so designers **cut the feature set**.
 - The field justifies that cut with **closed-set, per-window accuracy**. That evaluation cannot see **how long** the monitor takes to raise the alarm.
 - Theory says compression can only **increase the minimum detection delay** (Lorden's bound plus the data-processing inequality).
-- We measure **delay against feature count k**, per device, at a **matched false-alarm rate**, across selectors and detectors. We then decompose the cost into **information lost** versus **signal the detector fails to use**.
+- We measure **delay against feature count k**, per device, at an **audited false-alarm rate, with pairs matched to each other**, across selectors and detectors. We then decompose the cost into **information lost** versus **signal the detector fails to use**.
 
 ---
 
@@ -58,7 +58,7 @@ A hospital monitor works differently. It watches each device as a continuous str
 
 A compressed detector can keep 99% window accuracy and still alarm minutes late on a slow attack. Floods hide this, because any detector catches a flood in its first window. Reconnaissance, malformed MQTT, spoofing and slow ramps expose it.
 
-**This work measures detection delay as a function of feature count, on per-device streams, at a matched false-alarm rate. It then explains the delay cost and tests a selection objective designed to reduce it.**
+**This work measures detection delay as a function of feature count, on per-device streams, at an audited false-alarm rate, with pairs matched to each other. It then explains the delay cost and tests a selection objective designed to reduce it.**
 
 ---
 
@@ -92,7 +92,7 @@ KL_S(P_attack ‖ P_benign)  ≤  KL_full(P_attack ‖ P_benign)
 
 | RQ | Question | Owner |
 |---|---|---|
-| **RQ1: Delay cost** | At a matched false-alarm rate, how does time-to-detect change as k shrinks, per attack class? Does closed-set accuracy at the same k predict that change? | A |
+| **RQ1: Delay cost** | At an audited false-alarm rate, with pairs matched to each other, how does time-to-detect change as k shrinks, per attack class? Does closed-set accuracy at the same k predict that change? | A |
 | **RQ2: Cause** | Does the delay track **information lost** (KL on the subset S falls) or **unused signal** (KL on S holds but the detector's score loses it)? Does adding back the dropped features with the highest KL contribution recover the delay? | B |
 | **RQ3: Selector** | At matched k, do selection methods differ in delay cost? Does a selector that never sees attack labels behave differently from taxonomy-driven selectors? | B |
 
@@ -107,7 +107,7 @@ KL_S(P_attack ‖ P_benign)  ≤  KL_full(P_attack ‖ P_benign)
 
 ## 5. Contributions
 
-1. **Delay-cost curves.** The first measurement of time-to-detect against feature count on per-device IoMT streams, at matched false-alarm rates, across four selectors and three detector types.
+1. **Delay-cost curves.** The first measurement of time-to-detect against feature count on per-device IoMT streams, at audited false-alarm rates, with pairs matched to each other, across five selectors (four plus a random baseline) and three detector types.
 2. **Information loss vs unused signal.** A decomposition of the delay cost into KL lost on the subset and KL lost by the detector's score, checked by an add-back ablation.
 3. **An audited per-device stream benchmark** built from the CICIoMT2024 packet captures. It includes a leakage audit of the released CSVs (including the 10-vs-100-packet window artefact), splice-artefact controls, measured autocorrelation and the chosen block size, with code released.
 
@@ -129,7 +129,7 @@ KL_S(P_attack ‖ P_benign)  ≤  KL_full(P_attack ‖ P_benign)
 
 ⚠️ = verify the citation (authors, year, venue) before writing.
 
-**The claim:** nobody has measured detection delay as a function of feature count on per-device streams at a matched false-alarm rate. Re-verify this immediately before submission.
+**The claim:** nobody has measured detection delay as a function of feature count on per-device streams at an audited false-alarm rate, with pairs matched to each other. Re-verify this immediately before submission.
 
 ---
 
@@ -183,7 +183,7 @@ All three are tuned to the **same false-alarm rate** on held-out benign traffic,
 
 ### 8.5 Feature selection (Person B)
 
-- k from the full set (45 native features) down to 6.
+- k from the full set (the 39 protocol features) down to 6.
 - The **family under test is held out of selection**, so it never influences which features survive.
 - Each ranking gives every k at once.
 
@@ -232,7 +232,7 @@ def bootstrap_ci(f, a, b, n=500, rng=np.random.default_rng(0)):
 
 | Metric | Role |
 |---|---|
-| **Delay inflation:** delay at k ÷ delay at full features, at matched false-alarm rate | **Headline** |
+| **Delay inflation:** delay at k ÷ delay at full features, at an audited false-alarm rate, with pairs matched to each other | **Headline** |
 | **Absolute delay in seconds** at each k | **Headline** (guards against the ratio flooring at 1 when full-feature detection is in the first block) |
 | Probability of detection within a fixed horizon (misses counted, not dropped) | Supporting |
 | Closed-set accuracy at the same k | Contrast for RQ1 |
@@ -299,7 +299,7 @@ Co-first authors, equal contribution. Effort 1–5, novelty 0–3, visibility 1�
 | Leakage audit of the released CSVs | 2 | 1 | 2 | B |
 | Splice-point classifier with power check | 3 | 1 | 2 | B |
 | Autocorrelation and block size | 2 | 0 | 1 | B |
-| Feature selection: 4 selectors, k from 45 to 6, tested family held out | 3 | 1 | 2 | B |
+| Feature selection: 5 selectors (4 + random), k from 39 to 6, tested family held out | 3 | 1 | 2 | B |
 | Closed-set baselines at each k | 2 | 0 | 2 | B |
 | **RQ2 KL decomposition (KL_S and KL_score) with bootstrap** | 4 | 2 | 3 | B |
 | RQ2 add-back ablation | 2 | 2 | 2 | B |
