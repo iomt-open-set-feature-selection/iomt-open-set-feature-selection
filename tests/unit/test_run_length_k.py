@@ -16,6 +16,8 @@ from iomt.validity import run_length as RL
 from iomt.validity import run_length_k as K
 
 BAND = (Fraction(4, 5), Fraction(5, 4))
+REV = "r" * 40                          # the commit main resolves once; every git call below is faked
+PATHS = ["src", "protocol", "results/rankings", "results/audit", "results/stage1"]
 
 
 @pytest.fixture(autouse=True)
@@ -66,21 +68,26 @@ def guard_files(tmp_path, monkeypatch, plan_text="# plan\n", rows=("",), sha=Non
            "| 2026-11-29 | 2 | A8, delay origin | x | A (29 Nov); B pending (PR #3) | none |"]
     log += [f"{ind}| 2026-12-09 | 3 (proposed) | {change} | {why} | {approved} | none |" for ind in rows]
     (tmp_path / "CHANGELOG.md").write_text("\n".join(log) + "\n", encoding="utf-8")
-    monkeypatch.setattr(K, "PLAN", plan)
-    monkeypatch.setattr(K, "CHANGELOG", tmp_path / "CHANGELOG.md")
+    files = {"protocol/analysis_plan_A9.md": plan, "protocol/CHANGELOG.md": tmp_path / "CHANGELOG.md"}
+    def head(rev, path):
+        """The seam for what the guard reads from HEAD; a missing file reads as None, as in git show."""
+        assert rev == REV
+        return files[path].read_bytes() if files[path].exists() else None
+    monkeypatch.setattr(K, "_head", head)
+    monkeypatch.setattr(K.subprocess, "run", lambda *a, **kw: pytest.fail("the guard ran git outside _head"))
     return plan
 
 
 def test_guard_accepts_the_hashed_plan(tmp_path, monkeypatch):
     plan = guard_files(tmp_path, monkeypatch)
-    assert K.plan_sha() == P.sha256(plan)
+    assert K.plan_sha(REV) == P.sha256(plan)
 
 
 def test_guard_sha_ignores_bom_and_crlf(tmp_path, monkeypatch):
     plan = guard_files(tmp_path, monkeypatch, plan_text="# plan\nline\n")
-    sha = K.plan_sha()
+    sha = K.plan_sha(REV)
     plan.write_bytes(b"\xef\xbb\xbf" + plan.read_bytes().replace(b"\n", b"\r\n"))
-    assert K.plan_sha() == sha
+    assert K.plan_sha(REV) == sha
 
 
 def test_guard_stops_on_each_failure(tmp_path, monkeypatch):
@@ -91,18 +98,89 @@ def test_guard_stops_on_each_failure(tmp_path, monkeypatch):
                     ({"sha_in": "why"}, "exactly one hash"),                             # hash only in another cell
                     ({"approved": "A (29 Nov); B pending"}, "not approved"),             # pending
                     ({"approved": "A, B (B: Pending)"}, "not approved"),
+                    ({"approved": "A (29 Nov); B pending (PR #3)"}, "not approved"),     # the real A8 row
                     ({"approved": "A"}, "not approved"),                                 # B missing
                     ({"approved": "A; B: waiting"}, "not approved"),
                     ({"approved": "N/A, B"}, "not approved"),
                     ({"approved": "A (date); B pending"}, "not approved"),
                     ({"approved": "A, B (B: 11 Nov, PR #3; the 15 Nov sentences wait for B)"}, "not approved"),
+                    ({"approved": "TBD"}, "not approved"),
+                    ({"approved": "A, B?"}, "not approved"),
+                    ({"approved": "A, B (not yet)"}, "not approved"),
+                    ({"approved": "A, B (approval withdrawn)"}, "not approved"),
+                    ({"approved": "A, B (B: withdrawn 8 Dec)"}, "not approved"),         # dated, so only the denylist stops it
+                    ({"approved": "A, B (B: 11 Nov; rejected)"}, "not approved"),
+                    ({"approved": "A, B (A: 29 Nov; PR #3)"}, "not approved"),           # a bracket with no B: item
+                    ({"approved": "A, B (B approved 11 Nov)"}, "not approved"),
+                    # free text the denylist does not know: only the allowlist stops these
+                    ({"approved": "A, B (B: declined 9 Dec)"}, "not approved"),
+                    ({"approved": "A, B (B: TBD 9 Dec)"}, "not approved"),
+                    ({"approved": "A, B (B: TBD)"}, "not approved"),
+                    ({"approved": "A, B (B: on hold 9 Dec)"}, "not approved"),
+                    ({"approved": "A, B (B: changes requested 8 Dec)"}, "not approved"),
+                    ({"approved": "A, B (B: 99 Dec)"}, "not approved"),
+                    ({"approved": "A, B (B: ١٢ Dec)"}, "not approved"),         # Arabic-Indic digits
+                    ({"approved": "A, B (B: PR #٣)"}, "not approved"),          # fails only without re.ASCII
+                    ({"approved": "A, B (B: 1 Jan; B: blocked 2 Jan)"}, "not approved"),
                     ({"plan_text": "Holm family [OPEN-B]\n"}, "OPEN-B")):               # blank item
         guard_files(tmp_path, monkeypatch, **kw)
         with pytest.raises(SystemExit, match=msg):
-            K.plan_sha()
+            K.plan_sha(REV)
     (tmp_path / "analysis_plan_A9.md").unlink()
     with pytest.raises(SystemExit, match="analysis_plan_A9.md missing"):
-        K.plan_sha()                                                  # plan missing
+        K.plan_sha(REV)                                                  # plan missing
+
+
+def test_guard_reads_head_not_the_working_tree(tmp_path, monkeypatch):
+    real_head = K._head
+    plan = guard_files(tmp_path, monkeypatch)
+    sha = P.sha256(plan)
+    committed = {"protocol/analysis_plan_A9.md": plan.read_bytes(), "protocol/CHANGELOG.md": (tmp_path / "CHANGELOG.md").read_bytes()}
+    monkeypatch.setattr(K, "_head", real_head)                              # back to git show, with a fake git
+    calls = []
+
+    def fake(cmd, **kw):
+        calls.append(cmd)
+        path = cmd[2].split(":", 1)[1]
+        return types.SimpleNamespace(stdout=committed.get(path, b""), returncode=0 if path in committed else 128)
+    monkeypatch.setattr(K.subprocess, "run", fake)
+    plan.write_bytes(b"# plan edited after the commit, [OPEN-B]\n")        # the working tree moves on
+    (tmp_path / "CHANGELOG.md").write_bytes(b"")
+
+    assert K.plan_sha(REV) == sha                                           # the hash of the committed bytes
+    # one commit for both files, posix paths, nothing read from the working tree
+    assert calls == [["git", "show", REV + ":protocol/analysis_plan_A9.md"], ["git", "show", REV + ":protocol/CHANGELOG.md"]]
+    committed.pop("protocol/analysis_plan_A9.md")
+    with pytest.raises(SystemExit, match="analysis_plan_A9.md missing"):
+        K.plan_sha(REV)
+
+
+def test_head_uses_git_show(monkeypatch):
+    seen = []
+    ok = {"returncode": 0}
+
+    def fake(cmd, **kw):
+        seen.append((cmd, kw))
+        return types.SimpleNamespace(stdout=b"\xef\xbb\xbfa\r\nb", returncode=ok["returncode"])
+    monkeypatch.setattr(K.subprocess, "run", fake)
+    assert K._head("abc", "protocol/x.md") == b"\xef\xbb\xbfa\r\nb"        # bytes: no newline or BOM translation
+    cmd, kw = seen[0]
+    assert cmd == ["git", "show", "abc:protocol/x.md"] and not kw.get("text") and "encoding" not in kw and "check" not in kw
+    ok["returncode"] = 128
+    assert K._head("abc", "protocol/x.md") is None
+
+
+def test_git_runs_with_a_clean_environment(monkeypatch):
+    envs = []
+    monkeypatch.setattr(K.subprocess, "run", lambda cmd, **kw: envs.append(kw["env"]) or types.SimpleNamespace(stdout="", returncode=0))
+    for k, v in (("GIT_DIR", "/elsewhere"), ("GIT_INDEX_FILE", "/x"), ("GIT_NO_REPLACE_OBJECTS", "0"), ("KEEP_ME", "1")):
+        monkeypatch.setenv(k, v)
+    K._git("status")
+    K._head(REV, "protocol/x.md")
+    assert len(envs) == 2
+    for env in envs:
+        assert not {k for k in env if k.startswith("GIT_")} - {"GIT_NO_REPLACE_OBJECTS"}
+        assert env["GIT_NO_REPLACE_OBJECTS"] == "1" and env["KEEP_ME"] == "1" and "PATH" in env
 
 
 def test_guard_stops_on_an_escaped_pipe_that_shifts_the_columns(tmp_path, monkeypatch):
@@ -113,15 +191,19 @@ def test_guard_stops_on_an_escaped_pipe_that_shifts_the_columns(tmp_path, monkey
     assert shifted != text                                            # the "Approved by" read would now land on "A, B"
     log.write_text(shifted, encoding="utf-8")
     with pytest.raises(SystemExit, match="exactly 6 cells"):
-        K.plan_sha()
+        K.plan_sha(REV)
 
 
 def test_guard_accepts_the_changelog_conventions(tmp_path, monkeypatch):
-    for approved in ("A, B", "A, B (B: 11 Nov, PR #3)"):
+    # the two forms in the real CHANGELOG that are approvals, then the same shapes with one item
+    for approved in ("A, B", "A, B (B: 11 Nov, PR #3)", "A, B (B: 11 Nov)", "A, B (B: 11 Nov; PR #3)",
+                     # protocol-freeze, after c184faf
+                     "A, B (B: 11 Nov; the 15 Nov sentences 8 Dec; PR #3)", "A, B (B: rule 11 Nov, row text 8 Dec; PR #3)",
+                     "A, B (A: 29 Nov; B: 7 Dec; PR #3)", "A, B (B: PR #6)"):
         plan = guard_files(tmp_path, monkeypatch, approved=approved, rows=("  ",))
-        assert K.plan_sha() == P.sha256(plan)
+        assert K.plan_sha(REV) == P.sha256(plan)
     plan = guard_files(tmp_path, monkeypatch, plan_text="Open for B: Holm family, to be filled\n")
-    assert K.plan_sha() == P.sha256(plan)                             # only the marker blocks
+    assert K.plan_sha(REV) == P.sha256(plan)                             # only the marker blocks
 
 
 def test_check_ready(monkeypatch):
@@ -135,22 +217,70 @@ def test_check_ready(monkeypatch):
         return types.SimpleNamespace(stdout=out)
     monkeypatch.setattr(K.subprocess, "run", fake)
 
-    assert K.check_ready() == "h" * 40                                      # all clean
+    assert K.check_ready(REV) is None                                       # all clean
     assert ["git", "cat-file", "-e", f"{K.GATE5_COMMIT}^{{commit}}"] in calls and len(K.GATE5_COMMIT) == 40
     status = next(c for c in calls if c[1] == "status")
     assert "--untracked-files=all" in status
-    assert status[status.index("--") + 1:] == ["src", "protocol", "results/rankings", "results/audit", "results/stage1"]
+    assert status[status.index("--") + 1:] == PATHS
+    assert ["git", "ls-files", "-v", "--", *PATHS] in calls
+    assert not [c for c in calls if c[1] == "rev-parse"]                    # no pin asked for, no rev-parse
 
     state["porcelain"] = "?? results/rankings/new.json"
     with pytest.raises(SystemExit, match="uncommitted or untracked"):
-        K.check_ready()
+        K.check_ready(REV)
     state["porcelain"], state["cat_file_fails"] = "", True
     with pytest.raises(SystemExit, match="gate 5 commit"):
-        K.check_ready()
+        K.check_ready(REV)
     state["cat_file_fails"] = False
     monkeypatch.setattr(K.P, "sha256", lambda *a: "0" * 64)
     with pytest.raises(SystemExit, match="not the frozen protocol"):
-        K.check_ready()
+        K.check_ready(REV)
+
+
+def fake_git(monkeypatch, tree="h" * 40, **out):
+    """git prints out[subcommand] (an empty string if absent); rev-parse prints tree and must be asked for REV's rankings tree."""
+    def fake(cmd, **kw):
+        if cmd[1] == "rev-parse":
+            assert cmd == ["git", "rev-parse", f"{REV}:results/rankings"]
+        if cmd[1] == "ls-files":
+            assert cmd == ["git", "ls-files", "-v", "--", *PATHS]
+        return types.SimpleNamespace(stdout=tree if cmd[1] == "rev-parse" else out.get(cmd[1], ""))
+    monkeypatch.setattr(K.subprocess, "run", fake)
+
+
+def test_check_ready_refuses_files_git_hides(monkeypatch):
+    fake_git(monkeypatch, **{"ls-files": "H src/a.py\nH protocol/protocol.yaml"})
+    assert K.check_ready(REV) is None
+    for hidden in ("h src/a.py", "H src/a.py\nS protocol/x.md"):            # assume-unchanged, skip-worktree
+        fake_git(monkeypatch, **{"ls-files": hidden})
+        with pytest.raises(SystemExit, match="assume-unchanged or skip-worktree"):
+            K.check_ready(REV)
+
+
+def test_check_ready_pins_the_rankings_tree_for_run_only(monkeypatch):
+    fake_git(monkeypatch)
+    assert K.RANKINGS_TREE is None and K.check_ready(REV) is None          # reproduce does not need the pin
+    for pin in (None, "x" * 40):
+        monkeypatch.setattr(K, "RANKINGS_TREE", pin)
+        with pytest.raises(SystemExit, match="pinned tree"):
+            K.check_ready(REV, True)
+    monkeypatch.setattr(K, "RANKINGS_TREE", "h" * 40)
+    assert K.check_ready(REV, True) is None
+
+
+@pytest.mark.parametrize("cmd,need", [("run", True), ("reproduce", False)])
+def test_main_asks_for_the_pin_only_on_run(cmd, need, monkeypatch):
+    seen = []
+    monkeypatch.setattr(K, "_git", lambda *a: REV if a == ("rev-parse", "HEAD") else pytest.fail(f"git {a}"))
+    monkeypatch.setattr(K, "plan_sha", lambda rev: seen.append(rev) or "p" * 64)
+
+    def stop(rev, n):
+        seen.extend([rev, n])
+        raise SystemExit("stop")
+    monkeypatch.setattr(K, "check_ready", stop)
+    with pytest.raises(SystemExit, match="stop"):
+        K.main([cmd])
+    assert seen == [REV, REV, need]                                         # HEAD resolved once, passed to both
 
 
 # --- 2. refusal before any data ---------------------------------------------------------------
@@ -158,7 +288,8 @@ def test_check_ready(monkeypatch):
 @pytest.mark.parametrize("cmd", ["run", "reproduce"])
 def test_commands_refuse_before_touching_data(cmd, tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(K, "PLAN", tmp_path / "analysis_plan_A9.md")        # does not exist
+    monkeypatch.setattr(K, "_git", lambda *a: REV)
+    monkeypatch.setattr(K, "_head", lambda rev, path: None)                 # the plan is not at HEAD
     monkeypatch.setattr(load, "benign_segments", lambda: calls.append("benign_segments"))
     monkeypatch.setattr(RL, "benign_segments", lambda: calls.append("benign_segments"))
     with pytest.raises(SystemExit, match="analysis_plan_A9.md missing"):
@@ -227,12 +358,23 @@ def write_ranking(d, cfg, name=None, **over):
     (d / (name or f"{r['selector']}__holdout-{r['held_out_family']}.json")).write_text(json.dumps(r), encoding="utf-8")
 
 
+def write_all(d, cfg):
+    """Every selector x family, as B's rankings PR must have them."""
+    for s in P.require(cfg, "selection.selectors"):
+        for fam in K.families(cfg):
+            write_ranking(d, cfg, selector=s, held_out_family=fam,
+                          ranking=K.random_ranking(cfg, fam) if s == "random" else shuffled(cfg))
+
+
 def test_load_rankings(tmp_path, monkeypatch, cfg):
     monkeypatch.setattr(K, "RANKINGS", tmp_path)
     with pytest.raises(SystemExit):
         K.load_rankings(cfg)                                                # empty folder
     write_ranking(tmp_path, cfg)
-    assert len(K.load_rankings(cfg)) == 1
+    with pytest.raises(SystemExit, match="missing"):
+        K.load_rankings(cfg)                                                # one file is not selectors x families
+    write_all(tmp_path, cfg)
+    assert len(K.load_rankings(cfg)) == 15
     for over in ({"protocol_sha256": "0" * 64}, {"trained_on_families": ["arp", "recon"]},
                  {"selector": "nope"}, {"ranking": shuffled(cfg) + ["x"] * 6}):
         write_ranking(tmp_path, cfg, **over)
@@ -241,6 +383,35 @@ def test_load_rankings(tmp_path, monkeypatch, cfg):
         for f in tmp_path.glob("nope*"):
             f.unlink()
         write_ranking(tmp_path, cfg)
+
+
+def test_families_come_from_the_protocol_sorted(cfg):
+    assert K.families(cfg) == ["arp_spoofing", "malformed_mqtt", "recon"]
+
+
+def test_load_rankings_needs_exactly_selectors_times_families(tmp_path, monkeypatch, cfg):
+    monkeypatch.setattr(K, "RANKINGS", tmp_path)
+    write_all(tmp_path, cfg)
+    (tmp_path / "mi__holdout-recon.json").unlink()
+    with pytest.raises(SystemExit, match=r"missing \[\('mi', 'recon'\)\]"):
+        K.load_rankings(cfg)
+    write_ranking(tmp_path, cfg)
+    write_ranking(tmp_path, cfg, held_out_family="zzz")                     # a family the protocol does not have
+    with pytest.raises(SystemExit, match=r"extra \[\('mi', 'zzz'\)\]"):
+        K.load_rankings(cfg)
+
+
+def test_random_ranking_is_recomputed_and_checked(tmp_path, monkeypatch, cfg):
+    feats, fams = features_for(cfg), K.families(cfg)
+    got = [K.random_ranking(cfg, f) for f in fams]
+    assert all(sorted(g) == sorted(feats) for g in got) and got[0] != got[1] != got[2]
+    for i, g in enumerate(got):                                             # the documented recipe
+        assert g == np.random.default_rng(np.random.SeedSequence([20260101, i])).permutation(feats).tolist()
+    monkeypatch.setattr(K, "RANKINGS", tmp_path)
+    write_all(tmp_path, cfg)
+    write_ranking(tmp_path, cfg, selector="random", held_out_family="recon", ranking=shuffled(cfg))
+    with pytest.raises(SystemExit, match="random__holdout-recon.json: the random ranking is not"):
+        K.load_rankings(cfg)
 
 
 @pytest.mark.parametrize("name,over,msg", [
@@ -370,8 +541,10 @@ def e2e(monkeypatch, tmp_path, synth, cfg):
     cfg2 = copy.deepcopy(cfg)
     cfg2["selection"]["seeds"], cfg2["selection"]["k_grid"] = [0, 1], [39, 6]
     monkeypatch.setattr(K.P, "load", lambda: cfg2)
-    monkeypatch.setattr(K, "plan_sha", lambda: "p" * 64)
-    monkeypatch.setattr(K, "check_ready", lambda: "g" * 40)
+    cfg2["selection"]["selectors"], cfg2["attack_set"]["non_flood"] = ["mi"], [{"id": "recon"}]   # one ranking is the full set
+    monkeypatch.setattr(K, "_git", lambda *a: "g" * 40)                     # HEAD
+    monkeypatch.setattr(K, "plan_sha", lambda rev: "p" * 64)
+    monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: None)
     monkeypatch.setattr(K.load, "benign_segments", lambda: synth)
     for name in ("RAW", "AGG", "RANKINGS"):
         monkeypatch.setattr(K, name, tmp_path / name.lower())
@@ -407,6 +580,17 @@ def test_main_run_end_to_end(e2e):
     assert len(pairs) and set(pairs.k) == {6} and set(pairs.selector) == {"mi"}
     assert {"E", "false_alarms_per_hour", "false_alarms_per_hour_39", "status"} <= set(pairs.columns)
     assert (pairs.plan_sha256 == "p" * 64).all() and (pairs.git_sha == "g" * 40).all()
+
+
+def test_main_reads_block_size_calibration_and_inventory_once(e2e, monkeypatch):
+    e2e.git_show(e2e.gate5)
+    reads = []
+    for name in ("block_size", "load_inventory"):
+        monkeypatch.setattr(RL, name, (lambda real, n: lambda *a: reads.append(n) or real(*a))(getattr(RL, name), name))
+    real_calib = RL.chosen_calibration
+    monkeypatch.setattr(RL, "chosen_calibration", lambda c: reads.append("calibration") or real_calib(c))
+    K.main(["run"])
+    assert len(e2e.calls) == 4 and sorted(reads) == ["block_size", "calibration", "load_inventory"]
 
 
 def test_main_reproduce_succeeds_and_writes_nothing(e2e):

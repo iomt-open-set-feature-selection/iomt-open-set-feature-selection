@@ -12,8 +12,10 @@ Both commands stop at plan_sha() unless protocol/analysis_plan_A9.md is hashed i
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 from fractions import Fraction
@@ -35,16 +37,47 @@ RANKINGS = RESULTS / "rankings"
 RAW = RESULTS / "raw" / "run_length_k"
 UNIT = ["device_id", "detector", "selector", "held_out_family", "k"]
 K_FULL = 39
+# Tree hash of results/rankings in the commit that carries B's rankings; set it in a follow-up commit once they merge.
+RANKINGS_TREE = None
+RANDOM_SEED = 20260101       # random selector: SeedSequence([RANDOM_SEED, index of the family in sorted non_flood])
+_M = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+_D = rf"(?:[1-9]|[12]\d|3[01]) {_M}"
+# an allowlist: a dated item, optionally prefixed by who and a known label, or a PR number; any other word is refused
+_ITEM = rf"(?:[AB]: )?(?:(?:rule |row text |the {_D} sentences )?{_D}|PR #\d+)"
+APPROVED = re.compile(rf"A, B(?: \((?:{_ITEM})(?:[;,] (?:{_ITEM}))*\))?", re.ASCII)
 
 
-def plan_sha() -> str:
-    """SHA-256 of the A9 analysis plan; stop unless it is complete, hashed in exactly one A9 changelog row and approved there."""
-    if not PLAN.exists():
-        raise SystemExit("protocol/analysis_plan_A9.md missing: the A9 analysis plan is not hashed yet")
-    if "[OPEN-B]" in PLAN.read_text(encoding="utf-8-sig"):
+def _git_env() -> dict:
+    """The environment for git: no GIT_* variable (GIT_DIR, GIT_INDEX_FILE ...) can redirect it, and no replace refs."""
+    return {**{k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}, "GIT_NO_REPLACE_OBJECTS": "1"}
+
+
+def _git(*a) -> str:
+    return subprocess.run(["git", *a], cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+                          env=_git_env()).stdout.strip()
+
+
+def _head(rev: str, path: str) -> bytes | None:
+    """The bytes of path at commit rev, or None if it is not there (no check=True: a missing file is a refusal, not a crash)."""
+    p = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=REPO_ROOT, capture_output=True, env=_git_env())
+    return p.stdout if p.returncode == 0 else None
+
+
+def plan_sha(rev: str) -> str:
+    """SHA-256 of the A9 analysis plan; stop unless it is complete, hashed in exactly one A9 changelog row and approved there.
+
+    Plan and CHANGELOG are read from the commit rev (HEAD, resolved once in main), not the working tree, so an uncommitted
+    edit cannot pass the guard."""
+    plan = _head(rev, PLAN.relative_to(REPO_ROOT).as_posix())
+    if plan is None:
+        raise SystemExit("protocol/analysis_plan_A9.md missing at HEAD: the A9 analysis plan is not committed and hashed yet")
+    if "[OPEN-B]" in plan.decode("utf-8-sig"):
         raise SystemExit("analysis_plan_A9.md still has an [OPEN-B] item (section 11)")
-    sha = P.sha256(PLAN)
-    lines = [r.lstrip() for r in CHANGELOG.read_text(encoding="utf-8-sig").splitlines()]
+    sha = hashlib.sha256(plan.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")).hexdigest()
+    log = _head(rev, CHANGELOG.relative_to(REPO_ROOT).as_posix())
+    if log is None:
+        raise SystemExit("protocol/CHANGELOG.md missing at HEAD")
+    lines = [r.lstrip() for r in log.decode("utf-8-sig").split("\n")]      # not splitlines: it also cuts on \x0b, \x1c, \x85 ...
     rows = [r for r in lines if r.startswith("|") and _cell(r, 2).startswith("A9,")]
     if len(rows) != 1:
         raise SystemExit("CHANGELOG needs exactly one A9 row")
@@ -53,7 +86,9 @@ def plan_sha() -> str:
     if re.findall(r"\b[0-9a-f]{64}\b", _cell(rows[0], 2).lower()) != [sha]:
         raise SystemExit(f"the Change cell of the A9 row must hold exactly one hash, the plan hash {sha}")
     who = _cell(rows[0], 4)
-    if not re.match(r"A, B\b", who) or re.search(r"pending|wait", who, re.I):
+    # a bracket must hold a "B: " item (B's own date or PR); the denylist catches free text that withdraws the approval
+    if (not APPROVED.fullmatch(who) or ("(" in who and not re.search(r"[(;,] ?B: ", who))
+            or re.search(r"pending|wait|withdr|revok|reject|\bnot\b", who, re.I)):
         raise SystemExit(f"the A9 row is not approved by A and B: {who!r}")
     return sha
 
@@ -64,20 +99,23 @@ def _cell(row: str, i: int) -> str:
     return cells[i] if len(cells) > i else ""
 
 
-def check_ready() -> str:
+def check_ready(rev: str, need_rankings=False) -> None:
     """Stop unless the protocol hash is the frozen one, the gate 5 commit exists and the code, protocol and results
-    that feed the audit are committed (untracked files included). Returns HEAD."""
+    that feed the audit are committed (untracked files included, and not hidden by assume-unchanged or skip-worktree).
+    With need_rankings, results/rankings at commit rev must also be the pinned tree."""
     if P.sha256() != PROTOCOL_SHA:
         raise SystemExit("protocol.yaml is not the frozen protocol (cbaf6585)")
-    git = lambda *a: subprocess.run(["git", *a], cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout.strip()
     try:
-        git("cat-file", "-e", f"{GATE5_COMMIT}^{{commit}}")
+        _git("cat-file", "-e", f"{GATE5_COMMIT}^{{commit}}")
     except subprocess.CalledProcessError:
         raise SystemExit(f"gate 5 commit {GATE5_COMMIT} is not in this repository")
-    if git("status", "--porcelain", "--untracked-files=all", "--", "src", "protocol", "results/rankings",
-           "results/audit", "results/stage1"):
+    paths = ["src", "protocol", "results/rankings", "results/audit", "results/stage1"]
+    if _git("status", "--porcelain", "--untracked-files=all", "--", *paths):
         raise SystemExit("src, protocol or results/{rankings,audit,stage1} has uncommitted or untracked files; commit before running")
-    return git("rev-parse", "HEAD")
+    if [l for l in _git("ls-files", "-v", "--", *paths).splitlines() if not l.startswith("H")]:
+        raise SystemExit("a file under src, protocol or results/{rankings,audit,stage1} is assume-unchanged or skip-worktree")
+    if need_rankings and (RANKINGS_TREE is None or _git("rev-parse", f"{rev}:results/rankings") != RANKINGS_TREE):
+        raise SystemExit("results/rankings is not the pinned tree (RANKINGS_TREE is None or differs from HEAD)")
 
 
 def subset(ranking, k, cfg) -> list[str]:
@@ -87,6 +125,16 @@ def subset(ranking, k, cfg) -> list[str]:
         raise ValueError(f"ranking is not a permutation of the {len(feats)} protocol features")
     top = set(ranking[:k])
     return [f for f in feats if f in top]
+
+
+def families(cfg) -> list[str]:
+    return sorted(f["id"] for f in P.require(cfg, "attack_set.non_flood"))
+
+
+def random_ranking(cfg, fam) -> list[str]:
+    """The random selector's ranking for a held-out family, so it can be recomputed and checked."""
+    rng = np.random.default_rng(np.random.SeedSequence([RANDOM_SEED, families(cfg).index(fam)]))
+    return rng.permutation(features_for(cfg)).tolist()
 
 
 def load_rankings(cfg) -> list[dict]:
@@ -113,17 +161,29 @@ def load_rankings(cfg) -> list[dict]:
             subset(r["ranking"], K_FULL, cfg)
         except ValueError as e:
             raise SystemExit(f"{f.name}: {e}")
+        if r["selector"] == "random" and fam in families(cfg) and r["ranking"] != random_ranking(cfg, fam):
+            raise SystemExit(f"{f.name}: the random ranking is not the one recomputed from its seed")
         out.append(r)
+    have = {(r["selector"], r["held_out_family"]) for r in out}
+    want = {(s, f) for s in P.require(cfg, "selection.selectors") for f in families(cfg)}
+    if have != want:
+        raise SystemExit(f"rankings are not exactly selectors x families: missing {sorted(want - have)}, extra {sorted(have - want)}")
     return out
 
 
-def audit_pass(cfg, segments, features, seed, calib=None) -> pd.DataFrame:
-    """One pass: a line-for-line copy of run_length.run()'s device loop, without the verdicts."""
-    b = RL.block_size()
+def device_roles() -> dict:
+    return {h["device_id"]: h["role"] for h in RL.load_inventory()["hosts"] if "device_id" in h}
+
+
+def audit_pass(cfg, segments, features, seed, calib=None, b=None, roles=None) -> pd.DataFrame:
+    """One pass: a line-for-line copy of run_length.run()'s device loop, without the verdicts.
+
+    main reads block size, calibration and roles once and passes them in; None reads them here."""
+    b = RL.block_size() if b is None else b
     if calib is None:
         calib = RL.chosen_calibration(cfg)
     excluded_roles = set(P.require(cfg, "validity.audit_excluded_roles"))
-    roles = {h["device_id"]: h["role"] for h in RL.load_inventory()["hosts"] if "device_id" in h}
+    roles = device_roles() if roles is None else roles
     rng = np.random.default_rng(seed)
     rows = []
     for dev, segs in sorted(segments.items()):
@@ -220,14 +280,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Per-k run-length audit (amendment A9)")
     ap.add_argument("cmd", choices=["reproduce", "run"])
     a = ap.parse_args(argv)
-    plan = plan_sha()
-    git = check_ready()
+    rev = _git("rev-parse", "HEAD")                 # one commit for the guard, the readiness check and git_sha
+    plan = plan_sha(rev)
+    check_ready(rev, a.cmd == "run")
     cfg = P.load()
     rankings = load_rankings(cfg) if a.cmd == "run" else []
-    tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "git_sha": git}
+    tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "git_sha": rev}
     feats = features_for(cfg)
     segments = load.benign_segments()
     seeds = P.require(cfg, "selection.seeds")
+    b, calib, roles = RL.block_size(), RL.chosen_calibration(cfg), device_roles()   # read once, not once per pass
 
     def save(df):
         r = df.iloc[0]
@@ -235,7 +297,7 @@ def main(argv=None):
         df.to_csv(RAW / f"{r.selector}__{r.held_out_family}__k{r.k}__s{r.seed}.csv", index=False)
 
     def one_pass(selector, family, features, seed, to_disk=True):
-        df = audit_pass(cfg, segments, features, seed)
+        df = audit_pass(cfg, segments, features, seed, calib, b, roles)
         df = df.assign(selector=selector, held_out_family=family, k=len(features), seed=seed, **tags)
         if len(features) < K_FULL:
             df = df[df.threshold_mode != "theory"]      # theory rows are reported at k = 39 only
