@@ -37,7 +37,7 @@ This file governs the details, and the A9 changelog row governs the scope. Where
 
 ## 2. Scope
 - **In:** RQ1 (delay inflation over k) and RQ3 (selectors at matched k).
-- **Still blocked:** the RQ2 delay-KL relation, the RQ2 add-back ablation delays, RQ4, RQ5.
+- **Still blocked:** the RQ2 delay-KL relation, the RQ2 add-back ablation delays, the ramp families (ramp_syn_flood), RQ4, RQ5.
 - **RQ2 relation (B, 8 Dec):** removed from A9. No KL estimator code exists yet, so pinning an estimator now would be a guess that a later amendment would have to undo. The relation returns in its own dated amendment once the KL code exists and is reviewed. This withdraws the RQ2 scope that B approved earlier on 8 Dec.
 ## 3. Calibration and audit per k
 
@@ -112,7 +112,7 @@ Matched pairs on "not confirmed" devices stay in the primary analysis, flagged.
 - Equivalence test (TOST): two one-sided Wilcoxon signed-rank tests on log rho against -ln(1.25) and +ln(1.25), same settings. Its p-value is the larger of the two. Equivalence is decided on the Holm-adjusted TOST p-value. The Hodges-Lehmann estimate (its exponential is the median inflation) with a 90% device-cluster bootstrap CI (2000 resamples, fixed seed) is descriptive; if it and the TOST disagree, the TOST decides. With 8 devices the bootstrap CIs are approximate. Because of the 10 s resolution, below about 50 s equivalence effectively means the same block.
 
 **Censoring (A8).**
-- The censoring value of a recorded attack is min(1800 s, the capture end after the delay origin). For a ramp it is the end of the injected ramp. An alarm after the ramp has ended is not a detection of it.
+- The censoring value of a recorded attack is min(1800 s, the capture end after the delay origin).
 - An arm is flagged censored if any of its 5 seeds missed; n_seeds_missed is recorded, and the seed average uses the censoring value for the missed seeds. A pair is censored in the k arm only, in the 39 arm only, or in both.
 - In the primary tests, censored values stay in at their censoring value. Pairs censored in both arms are dropped and counted.
 - Both directions are reported: the counts of pairs censored in the k arm only, in the 39 arm only and in both, with the test rerun dropping each group. Censoring in the 39 arm makes rho too large, which is anti-conservative for "delay increases"; censoring in the k arm makes it too small.
@@ -121,7 +121,7 @@ Matched pairs on "not confirmed" devices stay in the primary analysis, flagged.
 
 **Secondary cells.** Every other (detector, selector, family) cell for the recorded families recon and arp_spoofing (the primary cell excepted) is run with Holm over the 6 values of k within the cell, and labelled secondary.
 
-**Ramps.** ramp_syn_flood is its own family, never pooled with recorded attacks (A1), with its own Holm family of 6 values of k within (detector, selector), labelled secondary. For a ramp attack, d_a is the seed average within each duration (60, 300, 900 s), and then the median over the three durations (A1: durations are repeated measures within an attack). Ramps are excluded from 8(a).
+**Ramps (deferred).** The ramp families (ramp_syn_flood) are not part of A9. How a ramp is built, and which held-out family's ranking and pairs it uses, are not fixed here (no held-out family contains SYN-flood rows), so ramp delays stay blocked until a later dated amendment (A11) pins them. A1 still holds: ramps are never pooled with recorded attacks.
 
 **RQ3 (selectors at matched k), secondary.** On the attacks admitted by section 5 (RQ3), two-sided Wilcoxon signed-rank on log(d_a(S1,k) / d_a(S2,k)), with the same settings and equivalence test. Pairs censored in both arms are dropped and counted, and the worst case is by extreme rank. Holm family: the 10 selector pairs times 6 values of k, within (detector, family) and within each question. Families with fewer than 5 attacks are descriptive.
 
@@ -129,7 +129,7 @@ Matched pairs on "not confirmed" devices stay in the primary analysis, flagged.
 
 ## 8. Secondary analyses (declared now; none replaces the primary)
 
-- (a) **Mixed-effects model (calibration-adjusted).** Rows are one per (attack, detector, selector, k) for k < 39 only, for the recorded families (recon, arp_spoofing, malformed_mqtt), whether matched or not; ramps are excluded. The outcome is log rho. Pairs censored in both arms are dropped, as in section 7. Model terms:
+- (a) **Mixed-effects model (calibration-adjusted).** Rows are one per (attack, detector, selector, k) for k < 39 only, for the recorded families (recon, arp_spoofing, malformed_mqtt), whether matched or not. The outcome is log rho. Pairs censored in both arms are dropped, as in section 7. Model terms:
   - fixed effects: k, selector, detector, family, the k by selector interaction, and the measured false alarms per device-hour of the unit (device, detector, selector, family, k) as a covariate;
   - random effects: a device intercept, plus an attack intercept nested in device (each attack belongs to one family, and family is fixed).
 
@@ -150,6 +150,7 @@ Matched pairs on "not confirmed" devices stay in the primary analysis, flagged.
 - (g) **Attacker-activity censoring (B, 8 Dec).** The primary analysis rerun with each attack censored at the end of attacker activity plus one block (never later than the capture-based value), because some recon attacks have under 10 s of attacker traffic and an alarm long after the attacker stops is not a detection of that attack. A8 is frozen and capture end stays primary; this is a declared sensitivity. attacker_active_s is recorded for every attack.
 
 If the analyses disagree, all are reported, and "matched" is used only for pairs inside the primary band.
+
 ## 9. Declared descriptive analysis: block-score quantiles
 
 - **Devices:** all ten audited devices; the six non-camera devices act as controls for the four cameras.
