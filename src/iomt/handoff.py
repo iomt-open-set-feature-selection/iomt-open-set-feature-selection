@@ -6,7 +6,7 @@
   A10  results/handoff/A10_benign_windows_index.csv
        per-device benign window streams with timestamps and lifecycle metadata
        (files under data/processed/streams/, verified by SHA-256)
-  A2   results/handoff/A2_index.csv, A2_manifest.json   (python -m iomt.handoff a2)
+  feature_tables   results/handoff/feature_tables_index.csv, feature_tables_manifest.json   (python -m iomt.handoff feature_tables)
        training-side feature tables with family labels, for feature selection
   Gate report: results/stage1/GATE_REPORT.md
 """
@@ -121,12 +121,12 @@ def a10(cfg):
         HANDOFF / "A10_benign_windows_index.csv", index=False)
 
 
-A2_COLUMNS = ["stream_id", "kind", "device_id", "family", "attack_id", "subtype", "capture_id", "cic_split",
-              "benign_part", "file", "sha256", "row_start", "row_end", "delay_origin_t", "last_attacker_t",
-              "n_attacker_packets", "protocol_sha256"]
+FEATURE_TABLES_COLUMNS = ["stream_id", "kind", "device_id", "family", "attack_id", "subtype", "capture_id", "cic_split",
+                           "benign_part", "file", "sha256", "row_start", "row_end", "delay_origin_t", "last_attacker_t",
+                           "n_attacker_packets", "protocol_sha256"]
 
 
-def a2(cfg):
+def feature_tables(cfg):
     """Feature tables for B's selection: the fit part of every benign stream, and every counted attack
     from the window of its first attacker packet (changelog A8) to the window of its last."""
     m = manifest()
@@ -166,9 +166,9 @@ def a2(cfg):
                                                     "delay_origin_t", "last_attacker_t", "n_attacker_packets")}
                         | {"kind": "attack", "row_start": round(info["delay_origin_t"] / W),
                            "row_end": round(info["last_attacker_t"] / W) + 1})
-    df = pd.DataFrame(rows, columns=A2_COLUMNS).sort_values("stream_id")
+    df = pd.DataFrame(rows, columns=FEATURE_TABLES_COLUMNS).sort_values("stream_id")
     df["n_attacker_packets"] = df["n_attacker_packets"].astype("Int64")
-    path = HANDOFF / "A2_index.csv"
+    path = HANDOFF / "feature_tables_index.csv"
     df.to_csv(path, index=False, lineterminator="\n")   # git stores LF; the hash must match B's checkout
     n_rows = (df["row_end"] - df["row_start"]).groupby(df["family"]).sum()
     att = df[df["kind"] == "attack"]
@@ -188,7 +188,7 @@ def a2(cfg):
            "row_counts": {k: int(v) for k, v in n_rows.items()},
            "attack_counts": {k: int(v) for k, v in att["family"].value_counts().items()},
            "index_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-    with open(HANDOFF / "A2_manifest.json", "w", encoding="utf-8") as f:
+    with open(HANDOFF / "feature_tables_manifest.json", "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
 
 
@@ -274,11 +274,11 @@ def gate_report(cfg):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Stage 1 handoffs for B")
-    ap.add_argument("only", nargs="?", choices=["a2"], help="build only this handoff (default: A1, A10, gate report)")
+    ap.add_argument("only", nargs="?", choices=["feature_tables"], help="build only this handoff (default: A1, A10, gate report)")
     cfg = P.load()
     ensure(HANDOFF, STAGE1)
-    if ap.parse_args(argv).only == "a2":
-        return a2(cfg)
+    if ap.parse_args(argv).only == "feature_tables":
+        return feature_tables(cfg)
     a1(cfg)
     a10(cfg)
     gate_report(cfg)

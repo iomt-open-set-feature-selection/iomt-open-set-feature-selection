@@ -3,7 +3,7 @@
   python -m iomt.streams.build benign   one benign stream per (usable device,
                                         benign or profiling capture). These are
                                         handoff A10 and feed gates 4 and 5.
-  python -m iomt.streams.build attacks  one attack stream per counted attack (handoff A2):
+  python -m iomt.streams.build attacks  one attack stream per counted attack (handoff feature_tables):
                                         the device's windows over the whole attack capture.
   python -m iomt.streams.build gate2    one onset stream: the tail of a benign
                                         capture spliced to the ARP spoofing

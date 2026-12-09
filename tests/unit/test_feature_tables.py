@@ -1,4 +1,4 @@
-"""A2 handoff: attack windows on the capture grid, and the index of rows B may select features on."""
+"""Feature tables handoff: attack windows on the capture grid, and the index of rows B may select features on."""
 import hashlib
 import json
 
@@ -71,8 +71,8 @@ def attack_info(family, n, origin, last, split="train", n_windows=3000):
             "last_attacker_t": last, "n_attacker_packets": 30, "n_windows": n_windows, "file": f"streams/a{n}.parquet", "sha256": "x"}
 
 
-def run_a2(tmp_path, monkeypatch, sha=None, inv_sha=None, counted=("recon__c1__dev_a", "arp_spoofing__c2__dev_a"),
-           block=10, last=2500.0, stream_sha=None):
+def run_feature_tables(tmp_path, monkeypatch, sha=None, inv_sha=None, counted=("recon__c1__dev_a", "arp_spoofing__c2__dev_a"),
+                       block=10, last=2500.0, stream_sha=None):
     streams = {"b_base": {"kind": "benign", "device_id": "dev_a", "source_captures": [BCAP], "n_windows": 5000},
                "b_prof": {"kind": "benign", "device_id": "dev_b", "source_captures": ["profiling/Active/Active"],
                           "n_windows": 4000},
@@ -91,13 +91,13 @@ def run_a2(tmp_path, monkeypatch, sha=None, inv_sha=None, counted=("recon__c1__d
     monkeypatch.setattr(handoff, "HANDOFF", tmp_path)
     monkeypatch.setattr(handoff, "STAGE1", tmp_path)
     monkeypatch.setattr(run_length, "block_size", lambda: block)
-    handoff.a2(P.load())
-    return pd.read_csv(tmp_path / "A2_index.csv", keep_default_na=False), json.loads((tmp_path / "A2_manifest.json").read_text())
+    handoff.feature_tables(P.load())
+    return pd.read_csv(tmp_path / "feature_tables_index.csv", keep_default_na=False), json.loads((tmp_path / "feature_tables_manifest.json").read_text())
 
 
-def test_a2_index_schema(tmp_path, monkeypatch):
-    idx, man = run_a2(tmp_path, monkeypatch)
-    assert list(idx.columns) == handoff.A2_COLUMNS == [
+def test_feature_tables_index_schema(tmp_path, monkeypatch):
+    idx, man = run_feature_tables(tmp_path, monkeypatch)
+    assert list(idx.columns) == handoff.FEATURE_TABLES_COLUMNS == [
         "stream_id", "kind", "device_id", "family", "attack_id", "subtype", "capture_id", "cic_split", "benign_part",
         "file", "sha256", "row_start", "row_end", "delay_origin_t", "last_attacker_t", "n_attacker_packets",
         "protocol_sha256"]
@@ -111,8 +111,8 @@ def test_a2_index_schema(tmp_path, monkeypatch):
     assert man["attack_counts"] == {"recon": 1, "arp_spoofing": 1} and man["row_counts"]["recon"] == 578
 
 
-def test_a2_benign_fit_only(tmp_path, monkeypatch):
-    idx, man = run_a2(tmp_path, monkeypatch)
+def test_feature_tables_benign_fit_only(tmp_path, monkeypatch):
+    idx, man = run_feature_tables(tmp_path, monkeypatch)
     ben = idx[idx["kind"] == "benign"].set_index("stream_id")
     assert "b_tiny" not in ben.index                       # less than one block in the fit part: no rows
     assert set(ben["benign_part"]) == {"fit"} and (ben["row_start"] == 0).all()
@@ -123,8 +123,8 @@ def test_a2_benign_fit_only(tmp_path, monkeypatch):
     assert ben.loc["b_base", "row_end"] <= 1400 * 0.4       # never reaches ref/tune/audit or the ramp reserve
 
 
-def test_a2_attack_rows_from_origin(tmp_path, monkeypatch):
-    idx, _ = run_a2(tmp_path, monkeypatch)
+def test_feature_tables_attack_rows_from_origin(tmp_path, monkeypatch):
+    idx, _ = run_feature_tables(tmp_path, monkeypatch)
     att = idx[idx["kind"] == "attack"].set_index("stream_id")
     assert att.loc["a1", ["row_start", "row_end"]].tolist() == [1923, 2501]
     assert att.loc["a2", ["row_start", "row_end"]].tolist() == [0, 41]
@@ -132,44 +132,44 @@ def test_a2_attack_rows_from_origin(tmp_path, monkeypatch):
 
 
 def test_holdout_filter(tmp_path, monkeypatch):
-    idx, _ = run_a2(tmp_path, monkeypatch)
+    idx, _ = run_feature_tables(tmp_path, monkeypatch)
     n_benign = (idx["kind"] == "benign").sum()
     for fam in set(idx["family"]) - {"benign"}:
         kept = idx[idx["family"] != fam]
         assert fam not in set(kept["family"]) and (kept["kind"] == "benign").sum() == n_benign
 
 
-def test_a2_protocol_hash(tmp_path, monkeypatch):
-    idx, man = run_a2(tmp_path, monkeypatch)
+def test_feature_tables_protocol_hash(tmp_path, monkeypatch):
+    idx, man = run_feature_tables(tmp_path, monkeypatch)
     assert man["protocol_sha256"] == P.sha256() and set(idx["protocol_sha256"]) == {P.sha256()}
     with pytest.raises(SystemExit):
-        run_a2(tmp_path, monkeypatch, sha="stale")
+        run_feature_tables(tmp_path, monkeypatch, sha="stale")
 
 
-def test_a2_refuses_stale_stream_hash(tmp_path, monkeypatch):
+def test_feature_tables_refuses_stale_stream_hash(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="b_prof"):
-        run_a2(tmp_path, monkeypatch, stream_sha="stale")
+        run_feature_tables(tmp_path, monkeypatch, stream_sha="stale")
     with pytest.raises(SystemExit, match="a1"):
-        run_a2(tmp_path, monkeypatch, stream_sha="missing")
+        run_feature_tables(tmp_path, monkeypatch, stream_sha="missing")
 
 
-def test_a2_index_bytes(tmp_path, monkeypatch):
-    _, man = run_a2(tmp_path, monkeypatch)
-    raw = (tmp_path / "A2_index.csv").read_bytes()
+def test_feature_tables_index_bytes(tmp_path, monkeypatch):
+    _, man = run_feature_tables(tmp_path, monkeypatch)
+    raw = (tmp_path / "feature_tables_index.csv").read_bytes()
     assert b"\r\n" not in raw and man["index_sha256"] == hashlib.sha256(raw).hexdigest()
 
 
-def test_a2_refuses_inconsistent_inputs(tmp_path, monkeypatch):
+def test_feature_tables_refuses_inconsistent_inputs(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="attack_inventory.json is stale"):
-        run_a2(tmp_path, monkeypatch, inv_sha="stale")
+        run_feature_tables(tmp_path, monkeypatch, inv_sha="stale")
     with pytest.raises(SystemExit, match="differ"):
-        run_a2(tmp_path, monkeypatch, counted=("recon__c1__dev_a",))
+        run_feature_tables(tmp_path, monkeypatch, counted=("recon__c1__dev_a",))
     with pytest.raises(SystemExit, match="differ"):
-        run_a2(tmp_path, monkeypatch, counted=("recon__c1__dev_a", "arp_spoofing__c2__dev_a", "recon__new__dev_a"))
+        run_feature_tables(tmp_path, monkeypatch, counted=("recon__c1__dev_a", "arp_spoofing__c2__dev_a", "recon__new__dev_a"))
     with pytest.raises(SystemExit, match="past the stream"):
-        run_a2(tmp_path, monkeypatch, last=3000.0)          # window 3000 + 1 > 3000 windows
+        run_feature_tables(tmp_path, monkeypatch, last=3000.0)          # window 3000 + 1 > 3000 windows
     with pytest.raises(SystemExit, match="protocol says"):
-        run_a2(tmp_path, monkeypatch, block=5)
+        run_feature_tables(tmp_path, monkeypatch, block=5)
 
 
 def test_attack_windows_ignore_out_of_range_frames():
