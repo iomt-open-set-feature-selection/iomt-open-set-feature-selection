@@ -32,7 +32,7 @@ This file governs the details, and the A9 changelog row governs the scope. Where
 
 - The gate 5 audit is the k = 39, seed 0 audit. Its ratios, the broker's 0.46 included, were known when the pairing rule and bands were chosen.
 - The contiguous audit under protocol f5db6416 (commit 8e0df96, 11 Nov) was also seen. The audit split is not blind for mbb30 at k = 39 or for contiguous.
-- Which attacks enter each test depends on which pairs are matched, and so on audit ratios at k < 39. This outcome-dependent selection is deliberate and is reported (§7 step 4). Secondary analysis (a) uses every point, with no selection.
+- Which attacks enter each test depends on which pairs are matched, and so on audit ratios at k < 39. This outcome-dependent selection is deliberate and is reported (section 7, "Which attacks enter a test"). Secondary analysis (a) uses every recorded-attack point at k < 39, matched or not, with no selection on matching; pairs censored in both arms are dropped, as in section 7.
 - Correction to A3: in the frozen run, the broker reaches calibration and has an audit ratio. It is excluded from gate 5 by role only.
 
 ## 2. Scope
@@ -43,7 +43,7 @@ This file governs the details, and the A9 changelog row governs the scope. Where
 
 1. **Method.** mbb30 at every k, fixed by A9. The calibration study is not rerun per k.
 1b. **Feature subset at k.** Take the ranking's top-k feature *set*, in `features_for(cfg)` (protocol) order, not ranking order. IsolationForest depends on column order, so this keeps k = 39 identical to gate 5 for every selector.
-1c. **Random selector:** Drawn once per held-out family, from a fixed generator default_rng(SeedSequence([20260101, family_index])), independent of the run seed. One permutation of the 45 features; the subset at k is the first k of that permutation (nested across k, like a ranking). Seeds 0 to 4 then pool over the same subset as for every other selector (section 4), so the audit unit is unchanged. Limitation stated in the paper: the random null is one draw per family.
+1c. **Random selector:** one ranking per held-out family, independent of the run seed: `np.random.default_rng(np.random.SeedSequence([20260101, family_index])).permutation(features_for(cfg))`. `family_index` is the family's position in the sorted ids of `attack_set.non_flood` (arp_spoofing = 0, malformed_mqtt = 1, recon = 2). `features_for(cfg)` gives the 39 protocol features. This is `run_length_k.random_ranking`; `load_rankings` refuses a random file that differs. The subset at k is the top-k set (1b), nested across k. Seeds 0 to 4 pool over it as for every selector (section 4). Limitation stated in the paper: one draw per family.
 2. **Units audited.** Every (device, detector, selector, held-out family, k, seed) with k < 39. k = 39 does not depend on selector or family, so it is audited once per (device, detector, seed), seeds 0 to 4.
 3. **Code.** The gate 5 functions (`validity/run_length.py`: `device_block_scores`, `device_audit`; `detectors/calibrate.py`: `calibrate_with`, which dispatches to `calibrate` for mbb), given the k-feature subset and the seed. Any new code is reviewed and committed before it runs.
 3b. **Random number generation.** Gate 5's `run()` draws from one `np.random.default_rng(seed)` shared across devices in sorted device_id order. Every audit pass keeps that structure: one pass = one (detector set, selector, held-out family, k, seed), with a fresh `default_rng(seed)` and all devices in sorted device_id order, as in `run()`. Results therefore do not depend on the order in which passes run, and the (k = 39, seed 0) pass is exactly gate 5's `run()`.
@@ -63,6 +63,8 @@ A pooled unit has `calibration_reached = True` only if every seed reached calibr
 `E` (the `expected_alarms` column) is taken per seed, never summed: the seeds share the same audit windows, so 5·E is not five times the information. A device with E < 30 stays "not confirmed" at every k and every seed.
 
 ## 5. Pairing rule (primary definition of "matched")
+
+A recorded attack is evaluated only under rankings whose held-out family is its own.
 
 **RQ1.** Within one (device, detector, selector, held-out family), pair each k < 39 with k = 39. Let r_k and r_39 be the pooled ratios. The pair is:
 
@@ -167,6 +169,7 @@ If the analyses disagree, all are reported, and "matched" is used only for pairs
 
 1. B approved A9 on 8 Dec. Both authors approve this file, with every blank filled and its marker removed. The per-k audit code refuses a file that still contains the open-item marker.
 2. The final file is committed, and its SHA-256 goes into the A9 changelog row in the same commit, together with the README wording fix and the "All nine amendments" footer.
-3. The per-k audit code is reviewed and committed.
+3. The per-k audit code is reviewed and committed. The delay, selector and analysis code, including the RQ3 band check, is reviewed and committed before it runs. statsmodels is pinned (==) in requirements.txt in the same commit as the code that uses it.
+3b. The rankings in results/rankings (selectors × held-out families, random included) are committed, before or after the hash. B posts `git rev-parse HEAD:results/rankings` in the rankings PR, and A sets `RANKINGS_TREE` in run_length_k.py in a commit B reviews. `run` refuses any other tree, a missing file, or a random ranking that differs from 1c.
 4. The §3 reproduction check runs.
 5. Only then do audits at k < 39 or seeds 1 to 4, and later delays, run.
