@@ -48,7 +48,7 @@ iomt-open-set-feature-selection/
 ├── tests/
 │   ├── gates/                 one test per gate item
 │   └── checks/                held-out isolation, splice at chance
-├── scripts/                   verify_protocol.py (kept from v1)
+├── scripts/                   verify_protocol.py (kept from v1), finish_stage_1.ps1
 ├── results/
 │   ├── rankings/              B → A handoff (committed)
 │   ├── audit/                 B → A handoff (committed)

@@ -1,12 +1,12 @@
 """Package Person A's Stage 1 handoffs for Person B, plus the gate report.
 
-  A1   results/handoff/A1_devices.csv          usable devices
-       results/handoff/A1_attack_classes.csv   attacks and traffic per class
-       results/handoff/A1_features.json        feature names exactly as extracted, with definitions
-  A10  results/handoff/A10_benign_windows_index.csv
+  A1   results/handoff/a1_devices.csv          usable devices
+       results/handoff/a1_attack_classes.csv   attacks and traffic per class
+       results/handoff/a1_features.json        feature names exactly as extracted, with definitions
+  A10  results/handoff/a10_benign_windows_index.csv
        per-device benign window streams with timestamps and lifecycle metadata
        (files under data/processed/streams/, verified by SHA-256)
-  Gate report: results/stage1/GATE_REPORT.md
+  Gate report: results/stage_1/gate_report.md
 """
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def a1(cfg):
             | {"identification": _identification(h),
                "non_flood_attack_captures": ";".join(h.get("non_flood_attack_captures", []))}
             for h in inv["hosts"] if h.get("usable")]
-    pd.DataFrame(rows).to_csv(HANDOFF / "A1_devices.csv", index=False)
+    pd.DataFrame(rows).to_csv(HANDOFF / "a1_devices.csv", index=False)
     ai = _load(STAGE1 / "attack_inventory.json")
     rows = []
     for fam, v in ai["per_family"].items():
@@ -79,7 +79,7 @@ def a1(cfg):
     for fam, v in ai["floods_from_released_csv"].items():
         rows.append({"level": "flood_floor", "class": fam, "captures": v["captures"],
                      "released_csv_rows": v["csv_rows"]})
-    pd.DataFrame(rows).to_csv(HANDOFF / "A1_attack_classes.csv", index=False)
+    pd.DataFrame(rows).to_csv(HANDOFF / "a1_attack_classes.csv", index=False)
     feats = features_for(cfg)
     cm = _load(STAGE1 / "csv_match.json") if (STAGE1 / "csv_match.json").exists() else None
     out = {"feature_set": P.get(cfg, "feature_set", "ciciomt39"), "features": feats,
@@ -88,7 +88,7 @@ def a1(cfg):
            "csv_match": ({f: cm["best"]["features"].get(f) for f in feats} if cm else None),
            "csv_match_variant": cm["best"]["variant"] if cm else None,
            "protocol_sha256": P.sha256()}
-    with open(HANDOFF / "A1_features.json", "w", encoding="utf-8") as f:
+    with open(HANDOFF / "a1_features.json", "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
 
 
@@ -111,7 +111,7 @@ def a10(cfg):
                      "active_fraction": float((df["n_pkts"] > 0).mean()),
                      "t_abs_start": float(df["t_abs"].iloc[0]), "t_abs_end": float(df["t_abs"].iloc[-1])})
     pd.DataFrame(rows).sort_values(["device_id", "t_abs_start"]).to_csv(
-        HANDOFF / "A10_benign_windows_index.csv", index=False)
+        HANDOFF / "a10_benign_windows_index.csv", index=False)
 
 
 def gate_report(cfg):
@@ -145,7 +145,7 @@ def gate_report(cfg):
     row(4, bool(bs["block_windows"]) and not bs["devices_above_threshold_at_block"],
         f"block = {bs['block_windows']} windows ({bs['block_seconds']} s); above threshold: "
         f"{bs['devices_above_threshold_at_block'] or 'none'}")
-    g5 = _load(STAGE1 / "gate5_run_length.json")
+    g5 = _load(STAGE1 / "gate_5_run_length.json")
     c = g5["pooled"]["conformal_e/calibrated"]
     ca = g5["pooled"]["conformal_e/calibrated_audited"]
     t = g5["pooled"]["conformal_e/theory"]
@@ -157,7 +157,7 @@ def gate_report(cfg):
                          f"failed {d['failed'] or 'none'}; inconclusive {d['inconclusive'] or 'none'}); "
                          f"pooled calibrated ratio {c['ratio']:.2f} with broker, {ca['ratio']:.2f} without; "
                          f"theory-threshold ARL {t['measured_arl_blocks']:.0f} vs nominal {t['nominal_arl_blocks']:.0f} blocks (reported only)")
-    st = _load(STAGE1 / "gate5_calibration_study.json")
+    st = _load(STAGE1 / "gate_5_calibration_study.json")
     am = ai.get("amended_gate3")
     L += ["", "Recorded failures stay on record: the gate 3 test `test_enough_non_flood_classes` (recorded class "
               "count, changelog A1) and the gate 4 test `test_block_size_below_threshold_on_every_device` "
@@ -185,11 +185,11 @@ def gate_report(cfg):
           "B rebuilt from raw pcaps and reproduced every number of the 24 Oct report. Items 1, 2 and 5a passed; "
           "3, 4 and 5b failed on data properties. These failures stay on record. The amendments are in "
           "protocol/CHANGELOG.md.", "",
-          "## Handoffs to B", "", "- A1: `results/handoff/A1_devices.csv`, `A1_attack_classes.csv`, `A1_features.json`",
-          "- A10: `results/handoff/A10_benign_windows_index.csv` + the `benign__*.parquet` files it lists. "
+          "## Handoffs to B", "", "- A1: `results/handoff/a1_devices.csv`, `a1_attack_classes.csv`, `a1_features.json`",
+          "- A10: `results/handoff/a10_benign_windows_index.csv` + the `benign__*.parquet` files it lists. "
           "`usable_windows` is the number of windows `benign_segments` keeps; the last 3,600 windows of each "
           "Benign_train stream are the ramp base. Use only the first `usable_windows` rows of a stream."]
-    with open(STAGE1 / "GATE_REPORT.md", "w", encoding="utf-8") as f:
+    with open(STAGE1 / "gate_report.md", "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
     print("\n".join(L))
 

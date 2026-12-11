@@ -1,28 +1,28 @@
-# finish_stage1.ps1 - Person A, Stage 1 re-run after the 2026-10-24 changes.
+# finish_stage_1.ps1 - Person A, Stage 1 re-run after the 2026-10-24 changes.
 # Run from the iomt-stage1 folder in the conda "base" PowerShell:
-#     powershell -ExecutionPolicy Bypass -File .\finish_stage1.ps1
+#     powershell -ExecutionPolicy Bypass -File .\scripts\finish_stage_1.ps1
 # Resume from a step (skips everything before it, and keeps data\processed):
-#     powershell -ExecutionPolicy Bypass -File .\finish_stage1.ps1 -From csv_match
+#     powershell -ExecutionPolicy Bypass -File .\scripts\finish_stage_1.ps1 -From csv_match
 # Steps: unit, pcap_parse, device_map, build_benign, build_gate2, csv_match,
 #        attack_inventory, autocorr, calibration_study, run_length, handoff, gates
 # protocol.yaml changed (detectors.calibration), so a full run rebuilds
 # everything from device_map onward. pcap_parse skips finished captures.
-# Output is appended to results\stage1\finish_run.log.
+# Output is appended to results\stage_1\finish_run.log.
 param([string]$From = "unit")
 
 # Python warnings go to stderr. Windows PowerShell 5 turns stderr from a native
 # command into error records, so each step runs through cmd and only the exit
 # code decides failure.
 $ErrorActionPreference = "Continue"
-$root  = $PSScriptRoot
+$root  = Split-Path -Parent $PSScriptRoot
 $src   = Join-Path $root "src"
-$log   = Join-Path $root "results\stage1\finish_run.log"
+$log   = Join-Path $root "results\stage_1\finish_run.log"
 $order = "unit","pcap_parse","device_map","build_benign","build_gate2","csv_match",
          "attack_inventory","autocorr","calibration_study","run_length","handoff","gates"
 $start = [array]::IndexOf($order, $From)
 if ($start -lt 0) { "Unknown step '$From'. Steps: $($order -join ', ')"; exit 2 }
 New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
-"`nfinish_stage1 started $(Get-Date -Format s) from '$From'" | Out-File $log -Append -Encoding utf8
+"`nfinish_stage_1 started $(Get-Date -Format s) from '$From'" | Out-File $log -Append -Encoding utf8
 
 function Step($id, $dir, $cmd, [switch]$AllowFail) {
     if ([array]::IndexOf($order, $id) -lt $start) { return }
@@ -56,4 +56,4 @@ Step "run_length"        $src "python -m iomt.validity.run_length" -AllowFail
 Step "handoff"           $src "python -m iomt.handoff"
 Step "gates"             $root "python -m pytest -m gate tests/gates -v" -AllowFail
 
-"`nfinish_stage1 done $(Get-Date -Format s)" | Tee-Object -FilePath $log -Append
+"`nfinish_stage_1 done $(Get-Date -Format s)" | Tee-Object -FilePath $log -Append

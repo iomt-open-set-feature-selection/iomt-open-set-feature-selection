@@ -15,7 +15,7 @@ from iomt.contracts import check_stream_frame, features_for
 pytestmark = pytest.mark.gate
 
 MAN = ROOT / "data" / "processed" / "streams_manifest.json"
-CSVM = ROOT / "results" / "stage1" / "csv_match.json"
+CSVM = ROOT / "results" / "stage_1" / "csv_match.json"
 
 
 def _onset_streams(man):

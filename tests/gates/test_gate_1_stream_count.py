@@ -8,7 +8,7 @@ from iomt import protocol as P
 
 pytestmark = pytest.mark.gate
 
-INV = ROOT / "results" / "stage1" / "device_inventory.json"
+INV = ROOT / "results" / "stage_1" / "device_inventory.json"
 MAN = ROOT / "data" / "processed" / "streams_manifest.json"
 
 

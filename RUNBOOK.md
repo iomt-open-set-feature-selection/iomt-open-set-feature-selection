@@ -11,20 +11,20 @@ How to rebuild every Stage 1 artefact from the raw CICIoMT2024 pcaps and re-run 
 ## 2. Full rebuild (Windows PowerShell)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\finish_stage1.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\finish_stage_1.ps1
 ```
 
-A full run deletes `data/processed` and rebuilds everything from `device_map` onward. `pcap_parse` skips captures it has already parsed. Output is appended to `results/stage1/finish_run.log`.
+A full run deletes `data/processed` and rebuilds everything from `device_map` onward. `pcap_parse` skips captures it has already parsed. Output is appended to `results/stage_1/finish_run.log`.
 
 To resume from a step, keeping `data/processed`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\finish_stage1.ps1 -From csv_match
+powershell -ExecutionPolicy Bypass -File .\scripts\finish_stage_1.ps1 -From csv_match
 ```
 
 ## 3. Steps
 
-Run from `src/`, in this order. Each is one step of `finish_stage1.ps1`.
+Run from `src/`, in this order. Each is one step of `finish_stage_1.ps1`.
 
 | Step | Command |
 |---|---|

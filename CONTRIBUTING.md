@@ -22,7 +22,7 @@ Both own `contracts.py`, `protocol.py`, `stubs.py`, `protocol/`. Changes there n
 
 ## Branches
 
-`a/<topic>` or `b/<topic>`, for example `a/splice-boundaries` or `b/kl-bootstrap`. Gate work uses `gate-<n>`.
+`a/<topic>` or `b/<topic>`, for example `a/splice-boundaries` or `b/kl-bootstrap`. Gate work uses `gate-<n>`. Shared work that needs both approvals uses `ab/<topic>`. File and branch names follow [NAMING.md](NAMING.md).
 
 ## Handoffs
 

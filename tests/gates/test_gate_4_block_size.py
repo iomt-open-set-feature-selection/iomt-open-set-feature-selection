@@ -8,7 +8,7 @@ from iomt import protocol as P
 pytestmark = pytest.mark.gate
 
 BS = ROOT / "results" / "audit" / "block_size.json"
-INV = ROOT / "results" / "stage1" / "device_inventory.json"
+INV = ROOT / "results" / "stage_1" / "device_inventory.json"
 
 
 def test_block_size_below_threshold_on_every_device(cfg):
