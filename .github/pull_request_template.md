@@ -14,6 +14,7 @@
 - [ ] No stub imports outside `tests/` (after the gate)
 - [ ] If a contract in `contracts.py` changed: both approved, `ARCHITECTURE.md` section 4 updated
 - [ ] If a handoff file changed (`results/rankings/`, `results/audit/`, `streams_manifest.json`): receiver reviewed
+- [ ] New files and folders follow NAMING.md
 
 ## Gate PRs only
 
