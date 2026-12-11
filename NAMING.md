@@ -4,7 +4,7 @@ Short rules for names in this repo. `tests/unit/test_naming.py` checks them on e
 
 ## 1. Scope
 
-Every tracked file and folder. Text inside files (prose, YAML keys, IDs such as "A9") is out of scope.
+Every tracked file and folder. Untracked data under `data/raw` is out of scope. Text inside files (prose, YAML keys, IDs such as "A9") is out of scope.
 
 ## 2. Base rule
 
@@ -14,12 +14,12 @@ snake_case: lowercase letters, digits and `_`, with at most one dot, before the 
 ^[a-z0-9]+(_[a-z0-9]+)*(\.[a-z0-9]+)?$
 ```
 
-A letter is never glued to a number (`gate_6`, not `gate6`), except in the glossary tokens `a<n>`, `b<n>`, `rq<n>` and `v<n>`.
+Any token that contains a digit must be a glossary token (section 5): a number is its own token after `gate`, `stage` or `k`, and `a<n>`, `b<n>`, `rq<n>` and `v<n>` are the only letter-plus-number tokens (`gate_6`, not `gate6`). A number has no leading zero unless it is exactly `0`. The tokens `new`, `final`, `draft`, `old` and `copy` are banned. `.ps1`, `.sh` and `.bat` files live only under `scripts/`.
 
 ## 3. Exceptions allowlist
 
-- Ecosystem names: `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `LICENSE`, `CODEOWNERS`, `__init__.py`, `.gitignore`, `.gitattributes`, `.gitkeep`, `.github/`, `workflows/`, `data/raw/CHECKSUMS`. (`requirements.txt`, `pytest.ini`, `conftest.py` and `pull_request_template.md` already match the rule.)
-- Root meta docs, uppercase: `ARCHITECTURE.md`, `ENVIRONMENT.md`, `MIGRATION.md`, `NAMING.md`, `RUNBOOK.md`.
+- Ecosystem names, at any depth: `README.md`, `CHANGELOG.md`, `LICENSE`, `CODEOWNERS`, `__init__.py`, `.gitignore`, `.gitattributes`, `.gitkeep`. Fixed places: `.github/` at the root only, `workflows/` only as `.github/workflows/`, and `data/raw/CHECKSUMS`. (`requirements.txt`, `pytest.ini`, `conftest.py` and `pull_request_template.md` already match the rule.)
+- Root meta docs, uppercase, at the repo root only: `ARCHITECTURE.md`, `CONTRIBUTING.md`, `ENVIRONMENT.md`, `MIGRATION.md`, `NAMING.md`, `RUNBOOK.md`.
 
 The list lives in `ALLOW` in the test. Change both together.
 
@@ -32,11 +32,11 @@ The list lives in `ALLOW` in the test. Change both together.
 | Token | Meaning | Where |
 |---|---|---|
 | `a<n>`, `b<n>` | handoff item n of Person A or B, for example `a1_devices.csv` | only `results/handoff/` |
-| `amendment_a<n>` | protocol amendment n, for example `analysis_plan_amendment_a9.md` | only `protocol/` |
-| `gate_<n>` | gate n | anywhere |
-| `stage_<n>` | stage n | anywhere |
+| `amendment_a<n>` | protocol amendment n, for example `analysis_plan_amendment_a9.md`; `amendment_b<n>` is not allowed | only `protocol/` |
+| `gate_<n>` | gate n; the number is its own token | anywhere |
+| `stage_<n>` | stage n; the number is its own token | anywhere |
 | `rq<n>` | research question n | anywhere |
-| `k_<n>` | feature count k and its value | anywhere |
+| `k_<n>` | feature count k and its value; the number is its own token | anywhere |
 | `v<n>` | version n | see section 6 |
 | `acf`, `arl`, `mbb` | autocorrelation, average run length, moving block bootstrap | anywhere |
 
@@ -54,7 +54,7 @@ A number joins its word with `_`: `gate_5_run_length.json`, `stage_1/`. No dates
 
 ## 8. Branches
 
-`a/<topic>`, `b/<topic>`, `ab/<topic>` (shared work that needs both approvals) and `gate-<n>-<topic>`, for example `gate-6-phases`. Topics are kebab-case. Existing branches keep their names.
+`a/<topic>`, `b/<topic>`, `ab/<topic>` (shared work that needs both approvals) and `gate-<n>`, as in `CONTRIBUTING.md`. Topics after `a/`, `b/` and `ab/` are kebab-case. Existing branches keep their names.
 
 ## 9. Pinned records
 
@@ -62,4 +62,4 @@ Pinned records (hashed files) are renamed by path; their content is never edited
 
 ## 10. Enforcement
 
-`tests/unit/test_naming.py` runs `git ls-files`, checks each path component against the regex or the allowlist, checks glossary tokens and their folders, and fails with the full list of offenders. The PR template has a checkbox for it.
+`tests/unit/test_naming.py` runs `git ls-files`, checks each path component against the regex or the allowlist, checks glossary tokens and their folders, and fails with the full list of offenders. It skips only when the git executable is not installed; any other git failure fails the test. The PR template has a checkbox for it.
