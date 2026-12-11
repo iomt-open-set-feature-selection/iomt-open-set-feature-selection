@@ -9,7 +9,7 @@ Per usable device, at full features:
   3. For each detector: reference = reference blocks; calibrate the threshold
      on the tuning blocks to gamma = nominal_arl_windows / block_windows, with
      the calibration method chosen by validity/calibration_study.py
-     (results/stage1/gate5_calibration_study.json). The study uses the tuning
+     (results/stage_1/gate_5_calibration_study.json). The study uses the tuning
      blocks only, so the audit split is still unseen here.
   4. Audit: run on the audit blocks in their real order, restarting after every
      alarm, and estimate ARL = audit blocks / alarms.
@@ -25,7 +25,7 @@ any audited device fails, pass if none fails and at least half pass, else
 inconclusive. Gate 5 passes when the conformal e-detector passes. CUSUM and the
 threshold detector get the same verdicts; a fail marks them unmatched.
 
-Outputs: results/aggregated/run_length.csv, results/stage1/gate5_run_length.json
+Outputs: results/aggregated/run_length.csv, results/stage_1/gate_5_run_length.json
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ from iomt.paths import AGG, AUDIT, STAGE1, ensure
 from iomt.streams.device_map import load_inventory
 from iomt.streams.load import benign_segments
 
-STUDY = STAGE1 / "gate5_calibration_study.json"
+STUDY = STAGE1 / "gate_5_calibration_study.json"
 
 
 def split_blocks(n_windows: int, b: int, fractions) -> list[slice]:
@@ -90,9 +90,9 @@ def chosen_calibration(cfg) -> dict:
     with open(STUDY, encoding="utf-8") as f:
         st = json.load(f)
     if st.get("protocol_sha256") != P.sha256():
-        raise SystemExit("gate5_calibration_study.json is stale; re-run the study")
+        raise SystemExit("gate_5_calibration_study.json is stale; re-run the study")
     if not st.get("chosen"):
-        raise SystemExit("the calibration study chose no method; see gate5_calibration_study.json")
+        raise SystemExit("the calibration study chose no method; see gate_5_calibration_study.json")
     return st["chosen"]
 
 
@@ -216,7 +216,7 @@ def main(argv=None):
     res, df = run(cfg, a.seed)
     ensure(AGG, STAGE1)
     df.to_csv(AGG / "run_length.csv", index=False)
-    with open(STAGE1 / "gate5_run_length.json", "w", encoding="utf-8") as f:
+    with open(STAGE1 / "gate_5_run_length.json", "w", encoding="utf-8") as f:
         json.dump(res, f, indent=1)
     print(json.dumps(res["pooled"], indent=1))
     print(f"calibration: {candidate_label(res['calibration'])}")

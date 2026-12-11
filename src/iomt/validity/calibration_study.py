@@ -29,7 +29,7 @@ the later half, which no calibration method can fix.
 run_length.py reads the choice from the output and refuses a stale one. The
 audit split is not read here.
 
-Output: results/stage1/gate5_calibration_study.json
+Output: results/stage_1/gate_5_calibration_study.json
 """
 from __future__ import annotations
 
