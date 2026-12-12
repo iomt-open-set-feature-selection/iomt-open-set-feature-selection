@@ -1,44 +1,155 @@
 {
- "protocol_sha256": "89f215861caf1b133a74e252c2dcc5fec0cbbe985e6747097f922b0bb08770dc",
+ "protocol_sha256": "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9",
  "block_windows": 10,
  "tolerance": 0.2,
  "min_alarms_for_audit": 30,
+ "audit_excluded_roles": [
+  "broker"
+ ],
  "calibration": {
-  "method": "contiguous"
+  "method": "mbb",
+  "mbb_len_blocks": 30
  },
  "pooled": {
   "conformal_e/calibrated": {
-   "audit_blocks": 63608,
-   "alarms": 409,
-   "measured_arl_blocks": 155.520782396088,
+   "audit_blocks": 56892,
+   "alarms": 509,
+   "measured_arl_blocks": 111.7721021611002,
    "nominal_arl_blocks": 180.0,
-   "ratio": 0.8640043466449334
+   "ratio": 0.6209561231172233
+  },
+  "conformal_e/calibrated_audited": {
+   "audit_blocks": 51139,
+   "alarms": 440,
+   "measured_arl_blocks": 116.225,
+   "nominal_arl_blocks": 180.0,
+   "ratio": 0.6456944444444445
   },
   "cusum/calibrated": {
-   "audit_blocks": 63608,
-   "alarms": 518,
-   "measured_arl_blocks": 122.79536679536679,
+   "audit_blocks": 56892,
+   "alarms": 543,
+   "measured_arl_blocks": 104.77348066298343,
    "nominal_arl_blocks": 180.0,
-   "ratio": 0.6821964821964822
+   "ratio": 0.5820748925721302
+  },
+  "cusum/calibrated_audited": {
+   "audit_blocks": 51139,
+   "alarms": 467,
+   "measured_arl_blocks": 109.50535331905782,
+   "nominal_arl_blocks": 180.0,
+   "ratio": 0.6083630739947656
   },
   "threshold/calibrated": {
-   "audit_blocks": 63608,
-   "alarms": 666,
-   "measured_arl_blocks": 95.50750750750751,
+   "audit_blocks": 56892,
+   "alarms": 601,
+   "measured_arl_blocks": 94.66222961730449,
    "nominal_arl_blocks": 180.0,
-   "ratio": 0.5305972639305973
+   "ratio": 0.5259012756516916
+  },
+  "threshold/calibrated_audited": {
+   "audit_blocks": 51139,
+   "alarms": 570,
+   "measured_arl_blocks": 89.71754385964913,
+   "nominal_arl_blocks": 180.0,
+   "ratio": 0.49843079922027295
   },
   "conformal_e/theory": {
-   "audit_blocks": 63608,
-   "alarms": 840,
-   "measured_arl_blocks": 75.72380952380952,
+   "audit_blocks": 56892,
+   "alarms": 689,
+   "measured_arl_blocks": 82.57184325108854,
    "nominal_arl_blocks": 180.0,
-   "ratio": 0.42068783068783067
+   "ratio": 0.45873246250604743
   }
  },
- "check_a_calibrated_within_tolerance": true,
- "check_a_inconclusive_too_few_alarms": false,
- "check_b_theory_threshold_valid": false,
+ "detectors": {
+  "conformal_e": {
+   "verdict": "fail",
+   "devices": {
+    "Blink_Camera": "fail",
+    "Ecobee_Camera": "fail",
+    "M1T_Camera": "fail",
+    "Multifunctional_Pager": "pass",
+    "Owltron_Camera": "fail",
+    "SenseU": "pass",
+    "Singcall": "inconclusive",
+    "dev_192_168_137_185": "pass",
+    "dev_192_168_137_210": "inconclusive",
+    "dev_192_168_137_59": "pass"
+   },
+   "audited": 10,
+   "passed": 4,
+   "failed": [
+    "Blink_Camera",
+    "Ecobee_Camera",
+    "M1T_Camera",
+    "Owltron_Camera"
+   ],
+   "inconclusive": [
+    "Singcall",
+    "dev_192_168_137_210"
+   ]
+  },
+  "cusum": {
+   "verdict": "fail",
+   "devices": {
+    "Blink_Camera": "fail",
+    "Ecobee_Camera": "fail",
+    "M1T_Camera": "fail",
+    "Multifunctional_Pager": "pass",
+    "Owltron_Camera": "fail",
+    "SenseU": "pass",
+    "Singcall": "inconclusive",
+    "dev_192_168_137_185": "pass",
+    "dev_192_168_137_210": "inconclusive",
+    "dev_192_168_137_59": "pass"
+   },
+   "audited": 10,
+   "passed": 4,
+   "failed": [
+    "Blink_Camera",
+    "Ecobee_Camera",
+    "M1T_Camera",
+    "Owltron_Camera"
+   ],
+   "inconclusive": [
+    "Singcall",
+    "dev_192_168_137_210"
+   ]
+  },
+  "threshold": {
+   "verdict": "fail",
+   "devices": {
+    "Blink_Camera": "fail",
+    "Ecobee_Camera": "fail",
+    "M1T_Camera": "fail",
+    "Multifunctional_Pager": "pass",
+    "Owltron_Camera": "fail",
+    "SenseU": "pass",
+    "Singcall": "inconclusive",
+    "dev_192_168_137_185": "pass",
+    "dev_192_168_137_210": "inconclusive",
+    "dev_192_168_137_59": "fail"
+   },
+   "audited": 10,
+   "passed": 3,
+   "failed": [
+    "Blink_Camera",
+    "Ecobee_Camera",
+    "M1T_Camera",
+    "Owltron_Camera",
+    "dev_192_168_137_59"
+   ],
+   "inconclusive": [
+    "Singcall",
+    "dev_192_168_137_210"
+   ]
+  }
+ },
  "passes": false,
- "note": ""
+ "unmatched": [
+  "conformal_e",
+  "cusum",
+  "threshold"
+ ],
+ "not_confirmed": []
 }

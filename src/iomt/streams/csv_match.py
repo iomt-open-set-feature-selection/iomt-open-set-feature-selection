@@ -184,7 +184,7 @@ def run(cfg, capture_id=None, csv_path=None, interim=INTERIM, root=DEFAULT_ROOT)
         "protocol_sha256": P.sha256(),
         "feature_set": fs,
         "capture_id": capture_id,
-        "csv_path": str(csv_path),
+        "csv_path": csv_path.relative_to(root).as_posix() if csv_path.is_relative_to(root) else csv_path.name,
         "csv_header": header,
         "header_matches_protocol": header == features,
         "deterministic_features": det,

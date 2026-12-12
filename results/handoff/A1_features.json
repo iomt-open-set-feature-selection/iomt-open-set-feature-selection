@@ -354,7 +354,7 @@
   "Variance": {
    "match_fraction": 0.009588268471517203,
    "median_rel_error": 0.9185527304011972,
-   "spearman": 0.078313011956245,
+   "spearman": 0.07830723593691213,
    "quantile_rel_diff": 0.0017550739323184317,
    "csv_finite_fraction": 0.9999694086695831
   }
@@ -364,5 +364,5 @@
   "length_field": "frame",
   "std_ddof": 1
  },
- "protocol_sha256": "89f215861caf1b133a74e252c2dcc5fec0cbbe985e6747097f922b0bb08770dc"
+ "protocol_sha256": "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9"
 }

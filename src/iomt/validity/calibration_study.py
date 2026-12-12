@@ -11,11 +11,14 @@ made here, inside the tuning blocks:
   3. For every candidate in detectors.calibration.candidates, the conformal
      e-detector is calibrated on the calibrate half and run on the check half in
      real order (renewal, restart at segment starts).
-  4. Pooled over devices: check-half blocks / alarms, divided by gamma.
+  4. Pooled over the audited devices (inventory role not in
+     validity.audit_excluded_roles): check-half blocks / alarms, divided by gamma.
   5. Rule, fixed in the protocol before this runs: among candidates that ran on
-     every device and produced at least validity.min_alarms_for_audit pooled
-     check-half alarms, choose the one with the smallest |log(ratio)|; ties go
-     to the earlier candidate in the list.
+     every audited device and produced at least validity.min_alarms_for_audit
+     pooled check-half alarms, choose the one with the smallest |log(ratio)|;
+     ties go to the earlier candidate in the list.
+  6. Sensitivity, not part of the rule: the same pooling over all devices is
+     written as pooled_all_devices, with the candidate it would choose.
 
 Diagnostic, not part of the rule: the fixed per-block threshold is also
 calibrated on the calibrate half (real order) and run on the check half. It
@@ -41,12 +44,13 @@ from iomt.contracts import features_for
 from iomt.detectors import make
 from iomt.detectors.calibrate import calibrate_with, candidate_label
 from iomt.paths import STAGE1, ensure
+from iomt.streams.device_map import load_inventory
 from iomt.streams.load import benign_segments
 from iomt.validity.run_length import STUDY, block_size, concat, device_block_scores
 
-RULE = ("among candidates with no failed device and >= validity.min_alarms_for_audit pooled "
-        "check-half alarms, smallest |log(measured/nominal)| for the conformal e-detector; "
-        "ties to the earlier candidate")
+RULE = ("among candidates with no failed audited device and >= validity.min_alarms_for_audit pooled "
+        "check-half alarms over the audited devices (role not in validity.audit_excluded_roles), "
+        "smallest |log(measured/nominal)| for the conformal e-detector; ties to the earlier candidate")
 
 
 def inner_halves(segs, frac):
@@ -67,6 +71,34 @@ def choose(pooled: list[dict], min_al: int):
     if not ok:
         return None
     return min(ok, key=lambda p: (abs(math.log(p["ratio"])), p["order"]))
+
+
+def pool(rows, cands, gamma) -> list[dict]:
+    """Check-half blocks and alarms pooled over the devices in rows, one entry per candidate."""
+    out = []
+    for i, c in enumerate(cands):
+        lab = candidate_label(c)
+        r = [x for x in rows if x["candidate"] == lab]
+        okr = [x for x in r if x["status"] == "ok"]
+        blocks = sum(x["check_blocks"] for x in okr)
+        alarms = sum(x["check_alarms"] for x in okr)
+        out.append({"order": i, "candidate": lab, "config": c, "devices_ok": len(okr),
+                    "devices_failed": len(r) - len(okr), "check_blocks": blocks, "alarms": alarms,
+                    "measured_arl_blocks": (blocks / alarms) if alarms else None,
+                    "ratio": (blocks / alarms / gamma) if alarms else None})
+    return out
+
+
+def pools(rows, cands, gamma, audited, min_al) -> dict:
+    """The primary pool (audited devices, read by run_length.py) and the all-devices sensitivity pool."""
+    own = pool([x for x in rows if x["device_id"] in audited], cands, gamma)
+    best, every = choose(own, min_al), pool(rows, cands, gamma)
+    alt = choose(every, min_al)
+    return {"pooled": own,
+            "chosen": best["config"] if best else None,
+            "chosen_label": best["candidate"] if best else None,
+            "pooled_all_devices": {"pooled": every, "would_choose": alt["config"] if alt else None,
+                                   "would_choose_label": alt["candidate"] if alt else None}}
 
 
 def run(cfg, seed=0):
@@ -109,18 +141,9 @@ def run(cfg, seed=0):
                          "check_alarms": int(n_al),
                          "ratio": (len(chk_seq) / n_al / gamma) if n_al else None})
             print(f"{dev:28s} {lab:11s} alarms {n_al:4d}/{len(chk_seq):6d} check blocks", flush=True)
-    pooled = []
-    for i, c in enumerate(cands):
-        lab = candidate_label(c)
-        r = [x for x in rows if x["candidate"] == lab]
-        okr = [x for x in r if x["status"] == "ok"]
-        blocks = sum(x["check_blocks"] for x in okr)
-        alarms = sum(x["check_alarms"] for x in okr)
-        pooled.append({"order": i, "candidate": lab, "config": c, "devices_ok": len(okr),
-                       "devices_failed": len(r) - len(okr), "check_blocks": blocks, "alarms": alarms,
-                       "measured_arl_blocks": (blocks / alarms) if alarms else None,
-                       "ratio": (blocks / alarms / gamma) if alarms else None})
-    best = choose(pooled, min_al)
+    excluded = set(P.require(cfg, "validity.audit_excluded_roles"))
+    audited = {h["device_id"] for h in load_inventory()["hosts"] if "device_id" in h and h["role"] not in excluded}
+    res = pools(rows, cands, gamma, audited, min_al)
     db, da = sum(x["check_blocks"] for x in diag), sum(x["check_alarms"] for x in diag)
     marginal = {"detector": "threshold/contiguous", "check_blocks": db, "alarms": da,
                 "ratio": (db / da / gamma) if da else None, "per_device": diag,
@@ -128,9 +151,7 @@ def run(cfg, seed=0):
                            "not dependence); calibration cannot fix this"}
     return {"protocol_sha256": P.sha256(), "block_windows": b, "nominal_arl_blocks": gamma,
             "inner_split": frac, "min_alarms": min_al, "rule": RULE,
-            "audit_split_read": False, "pooled": pooled,
-            "chosen": best["config"] if best else None,
-            "chosen_label": best["candidate"] if best else None,
+            "audit_excluded_roles": sorted(excluded), "audit_split_read": False, **res,
             "diagnostic_marginal_shift": marginal,
             "per_device": rows}
 
@@ -149,7 +170,8 @@ def main(argv=None):
     m = res["diagnostic_marginal_shift"]
     print(f"diagnostic, fixed threshold (marginal only): ratio "
           f"{m['ratio']:.3f}" if m["ratio"] else "diagnostic: no alarms")
-    print("chosen:", res["chosen_label"])
+    print("chosen (audited devices):", res["chosen_label"])
+    print("would choose on all devices:", res["pooled_all_devices"]["would_choose_label"])
 
 
 if __name__ == "__main__":

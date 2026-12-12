@@ -26,3 +26,24 @@ def test_choose_takes_ratio_closest_to_one_in_log_terms():
 def test_choose_skips_candidates_with_failures_or_too_few_alarms():
     assert choose([_p(0, 1.0, alarms=5), _p(1, 1.0, failed=1), _p(2, 0.6)], 30)["order"] == 2
     assert choose([_p(0, 1.0, alarms=5)], 30) is None
+
+
+def test_primary_pool_ignores_the_excluded_device_and_the_all_devices_pool_is_beside_it():
+    from iomt.detectors.calibrate import candidate_label
+    from iomt.validity.calibration_study import pools
+
+    cands = [{"method": "mbb", "mbb_len_blocks": 10}, {"method": "contiguous"}]
+    labels = [candidate_label(c) for c in cands]
+
+    def row(dev, lab, alarms):
+        return {"device_id": dev, "candidate": lab, "status": "ok", "check_blocks": 1000, "check_alarms": alarms}
+
+    # gamma = 10. Audited devices: candidate 0 ratio 2.0, candidate 1 ratio 1.25. With the broker's rows
+    # (100 and 400 alarms) candidate 0 is 1.5 and candidate 1 is 0.54, so the broker changes the winner.
+    rows = [row(d, labels[0], 50) for d in ("a", "b")] + [row(d, labels[1], 80) for d in ("a", "b")]
+    rows += [row("broker", labels[0], 100), row("broker", labels[1], 400)]
+    res = pools(rows, cands, 10.0, {"a", "b"}, 30)
+    assert res["chosen"] == cands[1] and res["chosen_label"] == labels[1]
+    assert [p["devices_ok"] for p in res["pooled"]] == [2, 2]
+    assert res["pooled_all_devices"]["would_choose"] == cands[0]
+    assert [p["devices_ok"] for p in res["pooled_all_devices"]["pooled"]] == [3, 3]
