@@ -237,6 +237,20 @@ def test_check_ready(monkeypatch):
         K.check_ready(REV)
 
 
+def test_check_ready_refuses_a_path_missing_at_the_revision(monkeypatch):
+    missing = {}
+
+    def fake(cmd, **kw):
+        if cmd[1] == "cat-file" and cmd[3] == f"{REV}:{missing.get('path')}":
+            raise subprocess.CalledProcessError(128, cmd)
+        return types.SimpleNamespace(stdout="")
+    monkeypatch.setattr(K.subprocess, "run", fake)
+    assert K.check_ready(REV) is None
+    for missing["path"] in PATHS:
+        with pytest.raises(SystemExit, match=f"{missing['path']} does not exist at {REV}"):
+            K.check_ready(REV)
+
+
 def fake_git(monkeypatch, tree="h" * 40, **out):
     """git prints out[subcommand] (an empty string if absent); rev-parse prints tree and must be asked for REV's rankings tree."""
     def fake(cmd, **kw):
@@ -457,6 +471,11 @@ def test_reproduction_diffs():
     assert K.reproduction_diffs(new, old) == []
     assert len(K.reproduction_diffs(new.assign(status="x"), old)) == 3      # a shared column outside the old three
     assert len(K.reproduction_diffs(new.assign(audit_excluded=True), old)) == 3
+    new, old = new.assign(selector="none", k=39, seed=0), old.assign(selector="none", k=39, seed=0)
+    assert K.reproduction_diffs(new, old) == []
+    for c, v in (("k", 6), ("seed", 1), ("selector", "mi")):                 # compared, not dropped
+        diffs = K.reproduction_diffs(new.assign(**{c: v}), old)
+        assert len(diffs) == 3 and all(f" {c}: new {v} old " in d for d in diffs)
     assert K.reproduction_diffs(new.assign(extra=1), old) == []             # a column only one frame has
 
 
@@ -550,7 +569,7 @@ def e2e(monkeypatch, tmp_path, synth, cfg):
         monkeypatch.setattr(K, name, tmp_path / name.lower())
     (tmp_path / "rankings").mkdir()
     write_ranking(tmp_path / "rankings", cfg)
-    gate5 = RL.run(cfg)[1]
+    gate5 = RL.run(cfg)[1].assign(selector="none", k=39, seed=0)           # as in the real baseline: every row has them
     calls = []
     real = K.audit_pass
     monkeypatch.setattr(K, "audit_pass", lambda *a, **kw: calls.append(a[3]) or real(*a, **kw))
@@ -598,6 +617,20 @@ def test_main_reproduce_succeeds_and_writes_nothing(e2e):
     assert K.main(["reproduce"]) is None
     assert e2e.calls == [0]
     assert not (e2e.tmp / "raw").exists() and not (e2e.tmp / "agg").exists()
+
+
+def test_main_reproduce_names_the_baseline_columns_it_does_not_compare(e2e, capsys):
+    e2e.git_show(e2e.gate5.assign(verdict="ok", only_old=1))
+    K.main(["reproduce"])
+    assert "baseline columns not compared (not in the new table): verdict, only_old" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("col,val", [("k", 6), ("seed", 1)])
+def test_main_run_stops_when_k_or_seed_differs(e2e, col, val, capsys):
+    e2e.git_show(e2e.gate5.assign(**{col: val}))
+    with pytest.raises(SystemExit):
+        K.main(["run"])
+    assert f" {col}: new " in capsys.readouterr().out and e2e.calls == [0]
 
 
 def test_main_run_stops_when_the_reproduction_differs(e2e):

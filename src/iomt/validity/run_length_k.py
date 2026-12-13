@@ -110,6 +110,11 @@ def check_ready(rev: str, need_rankings=False) -> None:
     except subprocess.CalledProcessError:
         raise SystemExit(f"gate 5 commit {GATE5_COMMIT} is not in this repository")
     paths = ["src", "protocol", "results/rankings", "results/audit", "results/stage1"]
+    for p in paths:                 # git status and ls-files print nothing for a path that is not there, so a rename would pass
+        try:
+            _git("cat-file", "-e", f"{rev}:{p}")
+        except subprocess.CalledProcessError:
+            raise SystemExit(f"{p} does not exist at {rev}: the readiness check would pass on an empty path")
     if _git("status", "--porcelain", "--untracked-files=all", "--", *paths):
         raise SystemExit("src, protocol or results/{rankings,audit,stage1} has uncommitted or untracked files; commit before running")
     if [l for l in _git("ls-files", "-v", "--", *paths).splitlines() if not l.startswith("H")]:
@@ -309,8 +314,9 @@ def main(argv=None):
     base = one_pass("none", "none", feats, 0, to_disk=False)   # written only once it reproduces gate 5
     old = subprocess.run(["git", "show", f"{GATE5_COMMIT}:results/aggregated/run_length.csv"], cwd=REPO_ROOT,
                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
-    # selector, k and seed are assigned from the call arguments, not computed; the synthetic gate 5 frame leaves them NaN on its too-little-data row
-    diffs = reproduction_diffs(base.drop(columns=["selector", "k", "seed"]), pd.read_csv(io.StringIO(old)))
+    old = pd.read_csv(io.StringIO(old))
+    print("baseline columns not compared (not in the new table):", ", ".join(c for c in old.columns if c not in base.columns) or "none")
+    diffs = reproduction_diffs(base, old)
     if diffs:
         print("\n".join(diffs))
         raise SystemExit(1)
