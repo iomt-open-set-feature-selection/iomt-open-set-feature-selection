@@ -1,8 +1,8 @@
 """Gate item 6 (owner B): per-device lifecycle phase separation.
 
-Rule: protocol/gate6.yaml, committed before any result was computed.
+Rule: protocol/gate_6.yaml, committed before any result was computed.
 Run from repo root:  python -m iomt.analysis.phases [--no-perm]
-Writes results/stage1/gate6_phases.json
+Writes results/stage_1/gate_6_phases.json
 """
 import argparse, hashlib, json, math
 from collections import Counter
@@ -15,11 +15,11 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import balanced_accuracy_score
 
 ROOT = Path(__file__).resolve().parents[3]
-RULE = ROOT / "protocol" / "gate6.yaml"
-INDEX = ROOT / "results" / "handoff" / "A10_benign_windows_index.csv"
+RULE = ROOT / "protocol" / "gate_6.yaml"
+INDEX = ROOT / "results" / "handoff" / "a10_benign_windows_index.csv"
 STREAMS = ROOT / "data" / "processed" / "streams"
 BLOCK = ROOT / "results" / "audit" / "block_size.json"
-OUT = ROOT / "results" / "stage1" / "gate6_phases.json"
+OUT = ROOT / "results" / "stage_1" / "gate_6_phases.json"
 
 
 def rule_sha(path=RULE):

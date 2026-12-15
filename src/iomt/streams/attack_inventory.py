@@ -22,7 +22,7 @@ change. Both are left out, with the reason in ``flood_pairs_note``, while
 attack_set.flood_attacker_macs is null or IOMT_FLOOD_INTERIM is unset or the same
 folder as INTERIM (device_map reads every parsed capture there).
 
-Output: results/stage1/attack_inventory.json and attacks.csv
+Output: results/stage_1/attack_inventory.json and attacks.csv
 """
 from __future__ import annotations
 

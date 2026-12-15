@@ -23,7 +23,7 @@ obtainable (measured 2026-10-23 on profiling/Idle):
 Defaults: feature_set ciciomt39 -> profiling/Idle/Idle vs profiling/CSV/Idle.pcap.csv
           feature_set cic45     -> attacks/train/ARP_Spoofing_train vs attacks/CSV/train/ARP_Spoofing_train.pcap.csv
 
-Output: results/stage1/csv_match.json
+Output: results/stage_1/csv_match.json
 """
 from __future__ import annotations
 

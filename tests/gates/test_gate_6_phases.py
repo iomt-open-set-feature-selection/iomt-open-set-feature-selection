@@ -19,7 +19,7 @@ def _load():
 
 def test_result_uses_current_rule_and_permutations():
     out, _ = _load()
-    assert out["rule_sha256"] == rule_sha(), "gate6.yaml changed after the run: rerun"
+    assert out["rule_sha256"] == rule_sha(), "gate_6.yaml changed after the run: rerun"
     assert out["permutation_run"], "the final result needs the permutation test (no --no-perm)"
 
 

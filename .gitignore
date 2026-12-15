@@ -6,7 +6,7 @@ data/processed/streams/*
 
 # run outputs
 results/raw/*
-results/stage1/*.log
+results/stage_1/*.log
 runs/*
 figures/*
 

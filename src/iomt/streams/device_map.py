@@ -20,7 +20,7 @@ Usable stream (protocol gate.usable_stream): role device or broker, enough
 benign activity, and (if required) present in a non-flood attack capture.
 A host whose MAC is in gate.usable_stream.excluded_macs is never usable.
 
-Output: results/stage1/device_inventory.json and device_inventory.csv
+Output: results/stage_1/device_inventory.json and device_inventory.csv
 """
 from __future__ import annotations
 

@@ -38,6 +38,6 @@ def test_a10_usable_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(handoff, "PROCESSED", tmp_path)
     monkeypatch.setattr(handoff, "HANDOFF", tmp_path)
     handoff.a10(P.load())
-    idx = pd.read_csv(tmp_path / "A10_benign_windows_index.csv").set_index("stream_id")
+    idx = pd.read_csv(tmp_path / "a10_benign_windows_index.csv").set_index("stream_id")
     assert idx["usable_windows"].to_dict() == {"base": 5000 - 3600, "short": 3000, "prof": 4000}
     assert idx["n_windows"].to_dict() == {"base": 5000, "short": 3000, "prof": 4000}

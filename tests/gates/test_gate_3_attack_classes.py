@@ -8,7 +8,7 @@ from iomt import protocol as P
 
 pytestmark = pytest.mark.gate
 
-AI = ROOT / "results" / "stage1" / "attack_inventory.json"
+AI = ROOT / "results" / "stage_1" / "attack_inventory.json"
 
 
 def test_enough_non_flood_classes(cfg):
