@@ -1,10 +1,10 @@
-# Analysis plan for amendment A9 (not hashed yet)
+# Analysis plan for amendment A9
 
-The A9 text was posted on PR #3 (comment 7509357849, 8 Dec 2026), and B approved it the same day (comment 7509808688). This file is not final while any open-item marker for B remains.
+The A9 text was posted on PR #3 (comment 7509357849, 8 Dec 2026), and B approved it the same day (comment 7509808688).
 
 **Who writes what** (B, same comment):
 - A writes the calibration and audit sections: §1 to §6, §9 and §11.
-- B writes the statistics (§7, §7b, §8) and censoring (A8).
+- B writes the statistics (§7, §8; the former §7b was removed with RQ2) and censoring (A8).
 - The file is hashed once both halves are in.
 
 Once complete, its SHA-256 goes in the A9 changelog row, committed before any audit at k < 39, any audit at seeds 1 to 4, or any delay is computed.
@@ -25,7 +25,7 @@ This file governs the details, and the A9 changelog row governs the scope. Where
 | Minimum expected audit alarms | 30 | `validity.min_alarms_for_audit` |
 | Minimum attacks per family | 5 | `gate.min_attacks_per_class` |
 | Equivalence margin | [0.8, 1.25] | `statistics.equivalence_margin` |
-| Tests | Wilcoxon signed-rank over attacks, Holm, alpha 0.05; equivalence on delay inflation with margin [0.8, 1.25] | `statistics` in protocol.yaml (README §10 still shows an older ±20% margin; protocol.yaml governs) |
+| Tests | Wilcoxon signed-rank over attacks, Holm, alpha 0.05; equivalence on delay inflation with margin [0.8, 1.25] | `statistics` in protocol.yaml |
 | Unit | the attack, nested in family; seeds averaged within an attack (delays) | `statistics.unit`, README §10 |
 
 ## 1b. Disclosures carried from the A9 row
@@ -37,7 +37,7 @@ This file governs the details, and the A9 changelog row governs the scope. Where
 
 ## 2. Scope
 - **In:** RQ1 (delay inflation over k) and RQ3 (selectors at matched k).
-- **Still blocked:** the RQ2 delay-KL relation, the RQ2 add-back ablation delays, the ramp families (ramp_syn_flood), RQ4, RQ5.
+- **Still blocked:** the RQ2 delay-KL relation, the RQ2 add-back ablation delays, the ramp families (ramp_syn_flood, ramp_mqtt_publish_flood), RQ4, RQ5.
 - **RQ2 relation (B, 8 Dec):** removed from A9. No KL estimator code exists yet, so pinning an estimator now would be a guess that a later amendment would have to undo. The relation returns in its own dated amendment once the KL code exists and is reviewed. This withdraws the RQ2 scope that B approved earlier on 8 Dec.
 ## 3. Calibration and audit per k
 
@@ -121,7 +121,7 @@ Matched pairs on "not confirmed" devices stay in the primary analysis, flagged.
 
 **Secondary cells.** Every other (detector, selector, family) cell for the recorded families recon and arp_spoofing (the primary cell excepted) is run with Holm over the 6 values of k within the cell, and labelled secondary.
 
-**Ramps (deferred).** The ramp families (ramp_syn_flood) are not part of A9. How a ramp is built, and which held-out family's ranking and pairs it uses, are not fixed here (no held-out family contains SYN-flood rows), so ramp delays stay blocked until a later dated amendment (A11) pins them. A1 still holds: ramps are never pooled with recorded attacks.
+**Ramps (deferred).** The ramp families (ramp_syn_flood, ramp_mqtt_publish_flood) are not part of A9. How a ramp is built, and which held-out family's ranking and pairs it uses, are not fixed here (no held-out family contains SYN-flood rows), so ramp delays stay blocked until a later dated amendment (A11) pins them. A1 still holds: ramps are never pooled with recorded attacks.
 
 **RQ3 (selectors at matched k), secondary.** On the attacks admitted by section 5 (RQ3), two-sided Wilcoxon signed-rank on log(d_a(S1,k) / d_a(S2,k)), with the same settings and equivalence test. Pairs censored in both arms are dropped and counted, and the worst case is by extreme rank. Holm family: the 10 selector pairs times 6 values of k, within (detector, family) and within each question. Families with fewer than 5 attacks are descriptive.
 
