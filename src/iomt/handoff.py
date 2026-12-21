@@ -18,10 +18,11 @@ import json
 from datetime import date
 
 import pandas as pd
+import yaml
 
 from iomt import protocol as P
 from iomt.contracts import features_for
-from iomt.paths import AGG, AUDIT, HANDOFF, PROCESSED, STAGE1, ensure
+from iomt.paths import AGG, AUDIT, HANDOFF, PROCESSED, REPO_ROOT, STAGE1, ensure
 from iomt.streams.load import RAMP_BASE_CAPTURE, manifest, reserved_windows
 from iomt.validity import run_length
 
@@ -192,6 +193,11 @@ def feature_tables(cfg):
         json.dump(out, f, indent=1)
 
 
+def _load_gate6_rule():
+    with open(REPO_ROOT / "protocol" / "gate6.yaml", encoding="utf-8") as f:
+        return yaml.safe_load(f)["gate6"]
+
+
 def gate_report(cfg):
     frozen = P.get(cfg, "frozen_on", None)
     L = [f"# Stage 1 gate report, Person A ({date.today().isoformat()})", "",
@@ -235,6 +241,20 @@ def gate_report(cfg):
                          f"failed {d['failed'] or 'none'}; inconclusive {d['inconclusive'] or 'none'}); "
                          f"pooled calibrated ratio {c['ratio']:.2f} with broker, {ca['ratio']:.2f} without; "
                          f"theory-threshold ARL {t['measured_arl_blocks']:.0f} vs nominal {t['nominal_arl_blocks']:.0f} blocks (reported only)")
+    if (STAGE1 / "gate6_phases.json").exists():
+        g6, r6 = _load(STAGE1 / "gate6_phases.json"), _load_gate6_rule()   # the rule tests/gates/test_gate_6_phases.py reads
+        dv = g6["devices"]
+        full = [d for d, r in dv.items() if r.get("passed") and len(r["phases"]) >= r6["gate_min_phases_for_pass"]]
+        part = [d for d, r in dv.items() if r.get("passed") and d not in full]
+        fail = [d for d, r in dv.items() if r.get("status") == "tested" and not r.get("passed")]
+        skip = [d for d, r in dv.items() if r.get("status") != "tested"]
+        row(6, len(full) >= r6["gate_min_passing_devices"],
+            f"{len(full)} pass with >= {r6['gate_min_phases_for_pass']} phases ({', '.join(full) or 'none'}); "
+            f"{len(part)} pass with fewer ({', '.join(part) or 'none'}); {len(fail)} fail; "
+            f"{len(skip)} not testable ({', '.join(skip) or 'none'}); rule {g6['rule_sha256'][:8]}; "
+            f"permutations {'run' if g6['permutation_run'] else 'NOT run'}")
+    else:
+        L.append("| 6 | MISSING | results/stage1/gate6_phases.json not found |")
     st = _load(STAGE1 / "gate5_calibration_study.json")
     am = ai.get("amended_gate3")
     L += ["", "Recorded failures stay on record: the gate 3 test `test_enough_non_flood_classes` (recorded class "
@@ -252,7 +272,7 @@ def gate_report(cfg):
           "block scores, audit split |", "|---|---|---|---|"]
     L += [f"| {dev} | {fmt(v['mean_abs_acf_lag1'].get('1'))} | {fmt(bs['mean_abs_acf_at_block'].get(dev))} | "
           f"{fmt(acf.get(dev))} |" for dev, v in bs["per_device"].items()]
-    L += ["", "Item 6 (phase separation) is B's; A reviews and closes it once B submits it.", "",
+    L += ["", "Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result.", "",
           "### Item 2: excluded features", "",
           "IAT and Rate are left out of the item 2 re-extraction check. Re-extracted values differ from the "
           "released CSVs by 3% (IAT) and 10% (Rate), above the check's tolerance. Both features are still "

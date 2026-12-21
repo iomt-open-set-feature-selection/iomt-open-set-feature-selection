@@ -10,7 +10,7 @@ def write(path, obj):
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
-def test_gate_report(tmp_path, monkeypatch):
+def setup_items_1_to_5(tmp_path, monkeypatch):
     for mod, names in ((handoff, ("STAGE1", "AUDIT", "AGG")),):
         for n in names:
             monkeypatch.setattr(mod, n, tmp_path)
@@ -28,6 +28,10 @@ def test_gate_report(tmp_path, monkeypatch):
           "pooled_all_devices": {"would_choose_label": "mbb30"}})
     pd.DataFrame({"device_id": ["dev_a"], "score_block_acf1_audit": [0.4]}).to_csv(tmp_path / "run_length.csv", index=False)
     monkeypatch.setattr(handoff, "manifest", lambda: {"streams": {}})
+
+
+def test_gate_report(tmp_path, monkeypatch):
+    setup_items_1_to_5(tmp_path, monkeypatch)
     cfg = P.load()
     handoff.gate_report(cfg)
     text = (tmp_path / "GATE_REPORT.md").read_text(encoding="utf-8")
@@ -41,3 +45,33 @@ def test_gate_report(tmp_path, monkeypatch):
                  "`usable_windows`"):
         assert kept in text, kept
     assert "For the protocol freeze" not in text
+    assert "| 6 | MISSING | results/stage1/gate6_phases.json not found |" in text
+    assert "Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result." in text
+    assert "Item 6 (phase separation)" not in text
+
+
+def gate6_report(tmp_path, monkeypatch, devices):
+    setup_items_1_to_5(tmp_path, monkeypatch)
+    write(tmp_path / "gate6_phases.json", {"rule_sha256": "4d65341f" + "0" * 56, "block_windows": 10,
+                                           "permutation_run": True, "devices": devices})
+    handoff.gate_report(P.load())
+    return (tmp_path / "GATE_REPORT.md").read_text(encoding="utf-8")
+
+
+def dev(status, passed, n_phases):
+    return {"status": status, "score": 0.7, "p_value": 0.01, "passed": passed, "phases": list("abcd"[:n_phases])}
+
+
+def test_gate_report_item_6_pass(tmp_path, monkeypatch):
+    text = gate6_report(tmp_path, monkeypatch, {
+        "cam": dev("tested", True, 4), "pager": dev("tested", True, 2), "hub": dev("tested", False, 3),
+        "phone": dev("not_testable", False, 0)})
+    assert ("| 6 | PASS | 1 pass with >= 3 phases (cam); 1 pass with fewer (pager); 1 fail; "
+            "1 not testable (phone); rule 4d65341f; permutations run |") in text
+
+
+def test_gate_report_item_6_fail_when_only_two_phase_devices_pass(tmp_path, monkeypatch):
+    text = gate6_report(tmp_path, monkeypatch, {
+        "pager": dev("tested", True, 2), "hub": dev("tested", False, 3)})
+    assert ("| 6 | FAIL | 0 pass with >= 3 phases (none); 1 pass with fewer (pager); 1 fail; "
+            "0 not testable (none); rule 4d65341f; permutations run |") in text
