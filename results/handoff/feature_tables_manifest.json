@@ -1,0 +1,81 @@
+{
+ "protocol_sha256": "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9",
+ "frozen_on": "2026-11-29",
+ "feature_set": "ciciomt39",
+ "features": [
+  "Header_Length",
+  "Protocol Type",
+  "Time_To_Live",
+  "Rate",
+  "fin_flag_number",
+  "syn_flag_number",
+  "rst_flag_number",
+  "psh_flag_number",
+  "ack_flag_number",
+  "ece_flag_number",
+  "cwr_flag_number",
+  "ack_count",
+  "syn_count",
+  "fin_count",
+  "rst_count",
+  "HTTP",
+  "HTTPS",
+  "DNS",
+  "Telnet",
+  "SMTP",
+  "SSH",
+  "IRC",
+  "TCP",
+  "UDP",
+  "DHCP",
+  "ARP",
+  "ICMP",
+  "IGMP",
+  "IPv",
+  "LLC",
+  "Tot sum",
+  "Min",
+  "Max",
+  "AVG",
+  "Std",
+  "Tot size",
+  "IAT",
+  "Number",
+  "Variance"
+ ],
+ "window_seconds": 1.0,
+ "block_windows": 10,
+ "benign_split": [
+  0.4,
+  0.2,
+  0.2,
+  0.2
+ ],
+ "benign_parts_included": [
+  "fit"
+ ],
+ "families_included": [
+  "arp_spoofing",
+  "malformed_mqtt",
+  "recon"
+ ],
+ "families_not_built": [
+  "ramp_syn_flood",
+  "ramp_mqtt_publish_flood"
+ ],
+ "splits_note": "train and test CIC captures are both included and labelled cic_split; drop rows with cic_split == test for training-side selection (profiling benign rows are kept). last_attacker_t is the start of the window holding the last attacker frame (row_end = that window + 1)",
+ "attack_rule": "rows row_start..row_end-1 of the attack__ file: from the window holding the first attacker frame (source MAC in network.attacker_macs, not sent by the device; A8) to the window holding the last",
+ "benign_rule": "rows 0..row_end-1 of each benign__ file: the first benign_split part (fit) of the stream after the last attack_set.ramp_reserved_seconds of Benign_train streams are removed",
+ "row_counts": {
+  "arp_spoofing": 31005,
+  "benign": 1136130,
+  "malformed_mqtt": 647,
+  "recon": 2714
+ },
+ "attack_counts": {
+  "recon": 31,
+  "arp_spoofing": 7,
+  "malformed_mqtt": 2
+ },
+ "index_sha256": "50c0b466867a6ea26c38f31594575b45f6fa591704047cefd471c57fbe52c3f2"
+}
