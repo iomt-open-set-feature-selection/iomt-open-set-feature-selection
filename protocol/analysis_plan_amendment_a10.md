@@ -251,6 +251,6 @@ See §0.
 
 ## Harm count
 
-The harm rule is in the harm note at commit [A: harm note commit, before signing]. That commit comes
+The harm rule is in the harm note protocol/harm_rules.md, added at commit e83d11f. That commit comes
 before signing. CICIoMT2024 only. With fewer than about 5 harm points in a
 family, that family is a case study.
