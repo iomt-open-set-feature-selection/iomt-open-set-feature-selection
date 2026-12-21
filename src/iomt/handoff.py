@@ -194,6 +194,7 @@ def feature_tables(cfg):
 
 
 def _load_gate6_rule():
+    # this path must match iomt.analysis.phases.RULE
     with open(REPO_ROOT / "protocol" / "gate6.yaml", encoding="utf-8") as f:
         return yaml.safe_load(f)["gate6"]
 
@@ -241,18 +242,23 @@ def gate_report(cfg):
                          f"failed {d['failed'] or 'none'}; inconclusive {d['inconclusive'] or 'none'}); "
                          f"pooled calibrated ratio {c['ratio']:.2f} with broker, {ca['ratio']:.2f} without; "
                          f"theory-threshold ARL {t['measured_arl_blocks']:.0f} vs nominal {t['nominal_arl_blocks']:.0f} blocks (reported only)")
-    if (STAGE1 / "gate6_phases.json").exists():
+    has6 = (STAGE1 / "gate6_phases.json").exists()
+    if has6:
         g6, r6 = _load(STAGE1 / "gate6_phases.json"), _load_gate6_rule()   # the rule tests/gates/test_gate_6_phases.py reads
         dv = g6["devices"]
         full = [d for d, r in dv.items() if r.get("passed") and len(r["phases"]) >= r6["gate_min_phases_for_pass"]]
         part = [d for d, r in dv.items() if r.get("passed") and d not in full]
-        fail = [d for d, r in dv.items() if r.get("status") == "tested" and not r.get("passed")]
+        fail = [d for d, r in dv.items() if r.get("status") == "tested" and r.get("passed") is False]
+        undec = [d for d, r in dv.items() if r.get("status") == "tested" and r.get("passed") is None]   # --no-perm run
         skip = [d for d, r in dv.items() if r.get("status") != "tested"]
-        row(6, len(full) >= r6["gate_min_passing_devices"],
+        fresh = g6["rule_sha256"] == P.sha256(REPO_ROOT / "protocol" / "gate6.yaml")
+        row(6, len(full) >= r6["gate_min_passing_devices"] and fresh and g6["permutation_run"],
             f"{len(full)} pass with >= {r6['gate_min_phases_for_pass']} phases ({', '.join(full) or 'none'}); "
             f"{len(part)} pass with fewer ({', '.join(part) or 'none'}); {len(fail)} fail; "
-            f"{len(skip)} not testable ({', '.join(skip) or 'none'}); rule {g6['rule_sha256'][:8]}; "
-            f"permutations {'run' if g6['permutation_run'] else 'NOT run'}")
+            + (f"{len(undec)} not decided ({', '.join(undec)}); " if undec else "")
+            + f"{len(skip)} not testable ({', '.join(skip) or 'none'}); "
+            f"{'rule ' + g6['rule_sha256'][:8] if fresh else 'rule sha stale (' + g6['rule_sha256'][:8] + ')'}; "
+            f"permutations {'run' if g6['permutation_run'] else 'not run'}")
     else:
         L.append("| 6 | MISSING | results/stage1/gate6_phases.json not found |")
     st = _load(STAGE1 / "gate5_calibration_study.json")
@@ -272,7 +278,8 @@ def gate_report(cfg):
           "block scores, audit split |", "|---|---|---|---|"]
     L += [f"| {dev} | {fmt(v['mean_abs_acf_lag1'].get('1'))} | {fmt(bs['mean_abs_acf_at_block'].get(dev))} | "
           f"{fmt(acf.get(dev))} |" for dev, v in bs["per_device"].items()]
-    L += ["", "Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result.", "",
+    L += ["", *(["Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result.", ""]
+                if has6 else []),
           "### Item 2: excluded features", "",
           "IAT and Rate are left out of the item 2 re-extraction check. Re-extracted values differ from the "
           "released CSVs by 3% (IAT) and 10% (Rate), above the check's tolerance. Both features are still "

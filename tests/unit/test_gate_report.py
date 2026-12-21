@@ -46,14 +46,18 @@ def test_gate_report(tmp_path, monkeypatch):
         assert kept in text, kept
     assert "For the protocol freeze" not in text
     assert "| 6 | MISSING | results/stage1/gate6_phases.json not found |" in text
-    assert "Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result." in text
+    assert "A ran the closer" not in text and "Gate 6 is B's item" not in text
     assert "Item 6 (phase separation)" not in text
 
 
-def gate6_report(tmp_path, monkeypatch, devices):
+CLOSER = "Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result."
+
+
+def gate6_report(tmp_path, monkeypatch, devices, sha=None, perm=True):
     setup_items_1_to_5(tmp_path, monkeypatch)
-    write(tmp_path / "gate6_phases.json", {"rule_sha256": "4d65341f" + "0" * 56, "block_windows": 10,
-                                           "permutation_run": True, "devices": devices})
+    sha = sha or P.sha256(handoff.REPO_ROOT / "protocol" / "gate6.yaml")
+    write(tmp_path / "gate6_phases.json", {"rule_sha256": sha, "block_windows": 10,
+                                           "permutation_run": perm, "devices": devices})
     handoff.gate_report(P.load())
     return (tmp_path / "GATE_REPORT.md").read_text(encoding="utf-8")
 
@@ -62,16 +66,33 @@ def dev(status, passed, n_phases):
     return {"status": status, "score": 0.7, "p_value": 0.01, "passed": passed, "phases": list("abcd"[:n_phases])}
 
 
+def sha8():
+    return P.sha256(handoff.REPO_ROOT / "protocol" / "gate6.yaml")[:8]
+
+
 def test_gate_report_item_6_pass(tmp_path, monkeypatch):
     text = gate6_report(tmp_path, monkeypatch, {
-        "cam": dev("tested", True, 4), "pager": dev("tested", True, 2), "hub": dev("tested", False, 3),
+        "cam": dev("tested", True, 3), "pager": dev("tested", True, 2), "hub": dev("tested", False, 3),
         "phone": dev("not_testable", False, 0)})
     assert ("| 6 | PASS | 1 pass with >= 3 phases (cam); 1 pass with fewer (pager); 1 fail; "
-            "1 not testable (phone); rule 4d65341f; permutations run |") in text
+            f"1 not testable (phone); rule {sha8()}; permutations run |") in text
+    assert CLOSER in text
 
 
 def test_gate_report_item_6_fail_when_only_two_phase_devices_pass(tmp_path, monkeypatch):
     text = gate6_report(tmp_path, monkeypatch, {
         "pager": dev("tested", True, 2), "hub": dev("tested", False, 3)})
     assert ("| 6 | FAIL | 0 pass with >= 3 phases (none); 1 pass with fewer (pager); 1 fail; "
-            "0 not testable (none); rule 4d65341f; permutations run |") in text
+            f"0 not testable (none); rule {sha8()}; permutations run |") in text
+
+
+def test_gate_report_item_6_fail_without_permutations(tmp_path, monkeypatch):
+    text = gate6_report(tmp_path, monkeypatch, {"cam": dev("tested", True, 3), "hub": dev("tested", None, 3)}, perm=False)
+    assert ("| 6 | FAIL | 1 pass with >= 3 phases (cam); 0 pass with fewer (none); 0 fail; 1 not decided (hub); "
+            f"0 not testable (none); rule {sha8()}; permutations not run |") in text
+
+
+def test_gate_report_item_6_fail_on_stale_rule(tmp_path, monkeypatch):
+    text = gate6_report(tmp_path, monkeypatch, {"cam": dev("tested", True, 3)}, sha="4d65341f" + "0" * 56)
+    assert ("| 6 | FAIL | 1 pass with >= 3 phases (cam); 0 pass with fewer (none); 0 fail; "
+            "0 not testable (none); rule sha stale (4d65341f); permutations run |") in text
