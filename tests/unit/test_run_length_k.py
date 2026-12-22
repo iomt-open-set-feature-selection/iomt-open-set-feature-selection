@@ -1,5 +1,6 @@
 """A9 per-k audit code on synthetic data only. Real streams are blocked by the autouse fixture."""
 import copy
+import io
 import json
 import subprocess
 import types
@@ -295,6 +296,32 @@ def test_main_asks_for_the_pin_only_on_run(cmd, need, monkeypatch):
     with pytest.raises(SystemExit, match="stop"):
         K.main([cmd])
     assert seen == [REV, REV, need]                                         # HEAD resolved once, passed to both
+
+
+def test_require_committed(tmp_path, monkeypatch):
+    def git(*a):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a],
+                       cwd=tmp_path, check=True, capture_output=True, env=K._git_env())
+    monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    git("init", "-q")
+    git("config", "core.autocrlf", "true")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    out = tmp_path / "out.csv"
+    out.write_bytes(b"a,b\n1,2\n")
+    refused = lambda: pytest.raises(SystemExit, match="out.csv is not committed at HEAD and unchanged")
+    with refused():
+        K.require_committed("HEAD", out)                                    # on disk, missing at HEAD
+    git("add", "out.csv")
+    git("commit", "-q", "-m", "output")
+    assert K.require_committed("HEAD", out) is None
+    out.write_bytes(b"a,b\r\n1,2\r\n")                                       # git would store the same content
+    assert K.require_committed("HEAD", out) is None
+    out.write_bytes(b"a,b\n1,3\n")
+    with refused():
+        K.require_committed("HEAD", out)                                    # changed on disk
+    out.unlink()
+    with refused():
+        K.require_committed("HEAD", out)                                    # missing on disk
 
 
 # --- 2. refusal before any data ---------------------------------------------------------------
@@ -725,7 +752,8 @@ def test_write_pass_writes_the_npz_before_the_csv(tmp_path, monkeypatch):
 
 def test_resumed_floats_are_exact(tmp_path):
     x = np.random.default_rng(0).random(100_000) * 1e3
-    x[:3] = 1e9, np.inf, np.nan
+    x[:50_000] *= 10.0 ** np.random.default_rng(1).integers(-300, 300, 50_000)
+    x[:6] = 1e9, np.inf, np.nan, 5e-324, np.finfo(float).max, 0.1 + 0.2
     K.write_pass(pd.DataFrame({"x": x}).assign(**tags_for()), {}, tags_for(), ["f"], tmp_path)
     got = K.resume_pass(tags_for(), tmp_path)
     assert np.array_equal(got.x.to_numpy(), x, equal_nan=True)
@@ -761,7 +789,7 @@ def test_resume_refuses_missing_damaged_or_retagged_files(tmp_path):
         pd.DataFrame([tags, tags | {tag: other}]).to_csv(csv, index=False)
         assert K.resume_pass(tags, tmp_path) is None, tag
         fresh()                                                             # the npz carries another value
-        K.write_pass(pd.DataFrame([tags]), kept, tags, ["f"], tmp_path / "other")
+        K.write_pass(pd.DataFrame([tags, tags]), kept, tags, ["f"], tmp_path / "other")   # same CSV bytes, same hash
         with np.load(tmp_path / "other" / npz.name) as z:
             arrays = dict(z)
         meta = json.loads(arrays["meta"].item())
@@ -770,6 +798,35 @@ def test_resume_refuses_missing_damaged_or_retagged_files(tmp_path):
         with open(npz, "wb") as f:
             np.savez(f, **arrays)
         assert K.resume_pass(tags, tmp_path) is None, tag
+
+
+@pytest.mark.parametrize("damage", [lambda b: b.replace(b",30", b",31", 1),          # one alarm cell edited
+                                    lambda b: b"".join(b.splitlines(keepends=True)[:-1])],  # the last row gone
+                         ids=["edited_cell", "missing_last_row"])
+def test_resume_refuses_a_csv_that_differs_from_the_saved_hash(tmp_path, capsys, damage):
+    tags = tags_for()
+    K.write_pass(pd.DataFrame([tags | {"alarms": 30}, tags | {"alarms": 40}]), {}, tags, ["f"], tmp_path)
+    csv = tmp_path / "mi__recon__k12__s3.csv"
+    assert list(K.resume_pass(tags, tmp_path).alarms) == [30, 40] and capsys.readouterr().out == ""
+    bad = damage(csv.read_bytes())
+    assert bad != csv.read_bytes() and len(pd.read_csv(io.BytesIO(bad)))       # still a readable table with the tags
+    csv.write_bytes(bad)
+    assert K.resume_pass(tags, tmp_path) is None
+    assert capsys.readouterr().out.startswith("mi__recon__k12__s3: saved pass not used, ValueError: the CSV does not match")
+
+
+def test_resume_prints_one_line_for_a_saved_file_it_cannot_use_and_nothing_for_none(tmp_path, capsys):
+    tags, stem = tags_for(), "mi__recon__k12__s3"
+    assert K.resume_pass(tags, tmp_path) is None and capsys.readouterr().out == ""      # nothing saved
+    for ext, data in (("npz", b"junk"), ("csv", b"a,b\n1,2\n")):                         # damaged, then half saved
+        (tmp_path / f"{stem}.{ext}").write_bytes(data)
+        assert K.resume_pass(tags, tmp_path) is None
+        out = capsys.readouterr().out.splitlines()
+        assert len(out) == 1 and out[0].startswith(f"{stem}: saved pass not used, ") and "Error: " in out[0]
+        (tmp_path / f"{stem}.{ext}").unlink()
+    K.write_pass(pd.DataFrame([tags]), {}, tags, ["f"], tmp_path)
+    assert K.resume_pass(tags | {"git_sha": "4" * 40}, tmp_path) is None               # saved by another commit
+    assert capsys.readouterr().out == f"{stem}: saved pass not used, ValueError: the npz has other tags\n"
 
 
 # --- 13. resume through main(["run"]) ------------------------------------------------------------
@@ -838,11 +895,13 @@ def test_only_run_asks_for_the_signed_a10(e2e, monkeypatch):
         seen.append(rev)
         raise SystemExit("unsigned")
     monkeypatch.setattr(K, "require_signed", unsigned)
+    reads, real = [], K.load.benign_segments
+    monkeypatch.setattr(K.load, "benign_segments", lambda: reads.append(1) or real())
     with pytest.raises(SystemExit, match="unsigned"):
         K.main(["run"])
-    assert seen == ["g" * 40] and e2e.calls == []                           # refused before any data
+    assert seen == ["g" * 40] and e2e.calls == [] and reads == []           # refused before any data is read
     K.main(["reproduce"])
-    assert len(seen) == 1 and e2e.calls == [0]
+    assert len(seen) == 1 and e2e.calls == [0] and reads == [1]
 
 
 # --- 14. require_signed --------------------------------------------------------------------------

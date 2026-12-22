@@ -11,8 +11,8 @@ Both commands stop at plan_sha() unless protocol/analysis_plan_A9.md is hashed i
 `run` also stops at require_signed() unless A10 is hashed and signed.
 
 Each pass is saved under results/raw/run_length_k as <stem>.npz (block scores, rng state, calibrated thresholds; read it
-with read_pass) and <stem>.csv (audit rows). `run` skips a saved pass whose two files carry the current tags, so do
-not commit while it runs.
+with read_pass) and <stem>.csv (audit rows). `run` skips a saved pass whose two files carry the current tags and whose
+CSV has the SHA-256 stored in the npz, so do not commit while it runs.
 """
 from __future__ import annotations
 
@@ -122,6 +122,14 @@ def _cell(row: str, i: int) -> str:
     """Cell i of a changelog row: 0 Date, 1 Version, 2 Change, 3 Why, 4 Approved by, 5 Invalidates."""
     cells = [c.strip() for c in row.strip().strip("|").split("|")]
     return cells[i] if len(cells) > i else ""
+
+
+def require_committed(rev: str, path) -> None:
+    """Stop unless path is in commit rev and the file in the tree has the same content (as git would store it)."""
+    rel = path.relative_to(REPO_ROOT).as_posix()
+    if (_head(rev, rel) is None or not path.exists()
+            or _git("hash-object", rel) != _git("rev-parse", f"{rev}:{rel}")):
+        raise SystemExit(f"{rel} is not committed at HEAD and unchanged: commit it first")
 
 
 def check_ready(rev: str, need_rankings=False) -> None:
@@ -250,14 +258,16 @@ def _replace(path, write) -> None:
 
 
 def write_pass(df, kept, tags, features, folder) -> None:
-    """Save one pass for read_pass: <stem>.npz first, then <stem>.csv. kept is audit_pass's keep dict."""
+    """Save one pass for read_pass: <stem>.npz (with the CSV's SHA-256) first, then <stem>.csv. kept is audit_pass's keep dict."""
     arrays, devices = {}, {}
     for i, (dev, d) in enumerate(kept.items()):
         for p in PARTS:
             arrays |= {f"d{i}_{p}_{j}": np.asarray(x, np.float64) for j, x in enumerate(d[p])}
         devices[dev] = {"key": f"d{i}", "n": {p: len(d[p]) for p in PARTS}, "rng_state": json.loads(d["rng_state"]),
                         "detectors": d["detectors"]}
-    arrays["meta"] = np.array(json.dumps({"features": features, "tags": tags, "devices": devices}))
+    data = df.to_csv(index=False).encode("utf-8")
+    arrays["meta"] = np.array(json.dumps({"features": features, "tags": tags, "devices": devices,
+                                          "csv_sha256": hashlib.sha256(data).hexdigest()}))
     path = folder / _stem(tags["selector"], tags["held_out_family"], tags["k"], tags["seed"])
     ensure(folder)
 
@@ -265,7 +275,7 @@ def write_pass(df, kept, tags, features, folder) -> None:
         with open(tmp, "wb") as f:                  # a path would get .npz appended by np.savez
             np.savez(f, **arrays)
     _replace(path.with_name(path.name + ".npz"), npz)
-    _replace(path.with_name(path.name + ".csv"), lambda tmp: df.to_csv(tmp, index=False))
+    _replace(path.with_name(path.name + ".csv"), lambda tmp: tmp.write_bytes(data))
 
 
 def read_pass(selector, family, k, seed, folder=RAW) -> dict:
@@ -273,24 +283,39 @@ def read_pass(selector, family, k, seed, folder=RAW) -> dict:
 
     Score lists follow benign_segments() order, without parts under one block; devices with too little data are absent.
     h is the calibrated threshold."""
-    with np.load(folder / f"{_stem(selector, family, k, seed)}.npz", allow_pickle=False) as z:
+    return _load_npz(folder / f"{_stem(selector, family, k, seed)}.npz")[0]
+
+
+def _load_npz(path) -> tuple[dict, dict]:
+    """read_pass's dict and the meta of one npz; every array is read, so zip's CRC check covers the whole file."""
+    with np.load(path, allow_pickle=False) as z:
         meta = json.loads(z["meta"].item())
         devices = {dev: {**{p: [z[f"{d['key']}_{p}_{j}"] for j in range(d["n"][p])] for p in PARTS},
                          "rng_state": d["rng_state"], "detectors": d["detectors"]}
                    for dev, d in meta["devices"].items()}
-    return {"features": meta["features"], "tags": meta["tags"], "devices": devices}
+    return {"features": meta["features"], "tags": meta["tags"], "devices": devices}, meta
 
 
 def resume_pass(tags, folder) -> pd.DataFrame | None:
-    """The saved rows of the pass with these tags, or None (recompute) unless both files are readable and carry them."""
+    """The saved rows of the pass with these tags, or None (recompute) unless both files are readable, carry them and
+    the CSV matches the hash in the npz. A file that exists but cannot be used is named in one printed line."""
     key = (tags["selector"], tags["held_out_family"], tags["k"], tags["seed"])
+    npz, csv = (folder / f"{_stem(*key)}.{ext}" for ext in ("npz", "csv"))
     try:
-        saved = read_pass(*key, folder=folder)["tags"]
-        df = pd.read_csv(folder / f"{_stem(*key)}.csv", float_precision="round_trip", dtype=dict.fromkeys(TEXT_TAGS, str))
-        same = saved == tags and all(set(df[c]) == {v} for c, v in tags.items())
-    except Exception:                               # missing or damaged in any way: recomputing is always safe
+        saved, meta = _load_npz(npz)
+        data = csv.read_bytes()
+        if saved["tags"] != tags:
+            raise ValueError("the npz has other tags")
+        if hashlib.sha256(data).hexdigest() != meta["csv_sha256"]:
+            raise ValueError("the CSV does not match the hash in the npz")
+        df = pd.read_csv(io.BytesIO(data), dtype=dict.fromkeys(TEXT_TAGS, str))
+        if any(set(df[c]) != {v} for c, v in tags.items()):
+            raise ValueError("the CSV has other tags")
+    except Exception as e:                          # missing or damaged in any way: recomputing is always safe
+        if npz.exists() or csv.exists():            # nothing saved yet is normal and silent
+            print(f"{_stem(*key)}: saved pass not used, {type(e).__name__}: {' '.join(str(e).split())}", flush=True)
         return None
-    return df if same else None
+    return df
 
 
 def reproduction_diffs(new: pd.DataFrame, old: pd.DataFrame) -> list[str]:
