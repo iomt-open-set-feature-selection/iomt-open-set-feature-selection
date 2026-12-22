@@ -1,17 +1,40 @@
-"""Splice artefacts: no stream that stayed in is detectably off chance, or underpowered, in results/audit/splice_classifier.json."""
+"""Splice artefacts: p, power and status in results/audit/splice_classifier.json follow from its stored AUCs and its rule.
+
+Recomputed here, not by calling the module: p is the one-sided rank of the group-mean AUC among the placebo values; power is the
+share of placebos that would be above all others after adding the effect; status follows from p, the forest p and power."""
+import statistics
+
+import pytest
 from conftest import ROOT, load_artifact
 
 ART = ROOT / "results" / "audit" / "splice_classifier.json"
 
 
-def test_kept_streams_are_at_chance_and_powered():
-    art = load_artifact(ART)
+def check(art):
     rule = art["rule"]
-    dropped = {d["stream_id"] for d in art["drops"]}
-    for r in art["rows"]:
-        if r["stream_id"] in dropped:
-            continue
-        assert r["status"] != "dropped_not_at_chance", r["stream_id"]
-        if r["status"] == "kept":
-            assert not (r["reject"] and r["auc"] >= rule["auc_bound"]), r["stream_id"]
-            assert r["power"] >= rule["min_power"], r["stream_id"]
+    for name, g in art["groups"].items():
+        res = {}
+        for clf, stored in (("lr", g), ("rf", g["rf"])):
+            assert [s["stream_id"] for s in g["streams"]] == [s["stream_id"] for s in g["streams"] if clf in s], name
+            T = statistics.fmean(s[clf]["auc"] for s in g["streams"])
+            q = [statistics.fmean(s[clf]["placebos"][j] for s in g["streams"]) for j in range(rule["n_placebos"])]
+            p = (1 + sum(v >= T - 1e-9 for v in q)) / (len(q) + 1)
+            assert stored["T"] == pytest.approx(T) and stored["placebos"] == pytest.approx(q), (name, clf)
+            assert stored["p"] == pytest.approx(p), (name, clf)
+            res[clf] = (q, p <= rule["alpha"])
+        q, reject = res["lr"]
+        power = 0.0
+        if statistics.fmean(q) + rule["effect"] <= 1:
+            power = sum(v + rule["effect"] > max(q[:j] + q[j + 1:]) + 1e-9 for j, v in enumerate(q)) / len(q)
+        assert g["power"] == pytest.approx(power), name
+        if reject:
+            status = "not_at_chance"
+        elif not res["rf"][1] and power >= rule["min_power"]:
+            status = "at_chance"
+        else:
+            status = "not_assessable"
+        assert g["status"] == status, name
+
+
+def test_status_follows_from_the_stored_aucs():
+    check(load_artifact(ART))
