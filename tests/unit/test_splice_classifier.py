@@ -330,6 +330,12 @@ def test_session_values_never_reach_the_verdict(cfg, paths, signed, make_item, m
         assert (g["p"], g["power"], g["status"]) == (0.05, 1.0, "not_at_chance")
         assert g["n_sessions_at_or_above_T"] == count and [r["session"] for r in g["sessions"]] == [1, 2]
         assert g["sessions"][0]["aucs"] == {"a0": session_value, "a1": session_value}
+    # a group that does not reject: here a session value that reached decide() would change at_chance
+    for session_value, count in ((1.0, 2), (0.4, 2), (0.0, 0)):
+        _script_fits(monkeypatch, lambda t, clf: session_value if t.startswith("s") else 0.4 if t == "0" else 0.5)
+        g = S.run(cfg, inputs, jobs=1, force=True)["groups"]["cap/A"]
+        assert (g["p"], g["power"], g["status"]) == (1.0, 1.0, "at_chance")
+        assert g["n_sessions_at_or_above_T"] == count
 
 
 def test_session_files_change_only_the_session_block(cfg, paths, signed, make_item, fast_forest):
