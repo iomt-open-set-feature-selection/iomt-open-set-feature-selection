@@ -25,7 +25,7 @@ from iomt.paths import AGG, ensure
 
 BLOCK_WINDOWS = 10
 # The detector copies its reference bag on every call, so the bag size is part of the latency.
-REF_BLOCKS = 5753     # the median benign reference size of the devices, in blocks
+REF_BLOCKS = 5749     # median over devices of the benign reference part, in blocks (A10_benign_windows_index.csv)
 WARMUP = 5            # rounds left out of the sample before the timed ones
 COLUMNS = ["delay_s", "latency_ms", "false_alarms_per_hour"]
 

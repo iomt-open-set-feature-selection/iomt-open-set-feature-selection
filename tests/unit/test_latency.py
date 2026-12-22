@@ -6,9 +6,12 @@ import pandas as pd
 import pytest
 from threadpoolctl import threadpool_info
 
+from iomt import protocol as P
 from iomt.detectors.conformal_e import ConformalE
 from iomt.detectors.score import BenignScore
 from iomt.experiments import latency
+from iomt.paths import REPO_ROOT
+from iomt.validity.run_length import split_blocks
 
 
 def frame(*rows):
@@ -69,15 +72,20 @@ def test_time_blocks_uses_k_features_and_one_thread(monkeypatch):
         assert out["q25_ms"] <= out["latency_ms"] <= out["q75_ms"]
 
 
-def test_reference_bag_has_5753_blocks(monkeypatch):
+def test_reference_bag_has_the_median_reference_size(monkeypatch, cfg):
+    b, fractions = P.require(cfg, "validity.block_windows"), P.require(cfg, "validity.benign_split")
+    idx = pd.read_csv(REPO_ROOT / "results" / "handoff" / "A10_benign_windows_index.csv")
+    ref = [split_blocks(n, b, fractions)[1] for n in idx.usable_windows]         # [1] is the conformal reference part
+    median = idx.assign(ref=[(s.stop - s.start) // b for s in ref]).groupby("device_id").ref.sum().median()
+    assert median == 5749
     sizes, real = [], ConformalE.fit_reference
     monkeypatch.setattr(ConformalE, "fit_reference", lambda self, s: sizes.append(len(s)) or real(self, s))
     latency.time_blocks([3], reps=1)
-    assert sizes == [5753]
+    assert sizes == [median]
 
 
-def test_fake_clock_times_score_and_detector_without_warm_up(monkeypatch):
-    """The clock only moves inside the scoring and the detector calls, so every reported time is known exactly."""
+def test_fake_clock_times_score_and_detector_without_warm_up(monkeypatch, cfg):
+    """The clock moves only in scoring, detector and data generation calls, so every reported time is known exactly."""
     ks, reps = [7, 3], 4
     now, seen = [0], {}
     monkeypatch.setattr(latency, "time", types.SimpleNamespace(perf_counter_ns=lambda: now[0]))
@@ -92,11 +100,30 @@ def test_fake_clock_times_score_and_detector_without_warm_up(monkeypatch):
             now[0] += 1_000_000_000 if n <= 0 else (100 * k + n) * 1_000_000   # ms: 100 k + n
         return score(self, X, block_windows)
 
+    thresholds = []
+
     def timed(real, ms):
         def call(self, *a):
             now[0] += ms * 1_000_000
+            if real is alarms:
+                thresholds.append(a[1])
             return real(self, *a)
         return call
+
+    class SlowData:
+        """The generator of the synthetic blocks: making one must not be in the timed region."""
+        def __init__(self, rng):
+            self.rng = rng
+
+        def lognormal(self, **kw):
+            now[0] += 7_000_000_000
+            return self.rng.lognormal(**kw)
+
+        def __getattr__(self, name):
+            return getattr(self.rng, name)
+
+    default_rng = np.random.default_rng
+    monkeypatch.setattr(np.random, "default_rng", lambda *a: SlowData(default_rng(*a)))
 
     monkeypatch.setattr(BenignScore, "block_scores", timed_score)
     monkeypatch.setattr(ConformalE, "prepare", timed(prepare, 20))
@@ -104,6 +131,8 @@ def test_fake_clock_times_score_and_detector_without_warm_up(monkeypatch):
     for k, out in zip(ks, latency.time_blocks(ks, reps), strict=True):
         base = 100 * k + 23                                                 # scoring + prepare + alarms
         assert [out["q25_ms"], out["latency_ms"], out["q75_ms"]] == [base + 1.75, base + 2.5, base + 3.25]
+    arl_blocks = P.require(cfg, "detectors.nominal_arl_windows") / P.require(cfg, "validity.block_windows")
+    assert set(thresholds) == {arl_blocks} == {180}
 
 
 def timed_calls(monkeypatch, ks, reps, seed):
