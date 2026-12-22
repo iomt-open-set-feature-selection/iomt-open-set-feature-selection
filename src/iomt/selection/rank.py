@@ -62,22 +62,47 @@ def load_training(cfg) -> pd.DataFrame:
         out.append(df[feats].assign(label=r.family, device=r.device_id, capture=r.capture_id))
     return pd.concat(out, ignore_index=True)
 
+def training_rows(data, held) -> pd.DataFrame:
+    """Rows of the label-based selectors: the held-out family is dropped before anything else, then
+    benign rows of devices that have no attack window left."""
+    d = data[data["label"] != held]
+    dev = set(d.loc[d["label"] != "benign", "device"])
+    return d[(d["label"] != "benign") | d["device"].isin(dev)]
+
+
+def benign_train(data, feats) -> np.ndarray:
+    return data.loc[(data["label"] == "benign") & (data["capture"] == BENIGN_TRAIN), feats].to_numpy(float)
+
+
+def describe(cfg, data) -> None:
+    """Counts only: no feature is named and no score is printed."""
+    feats = features_for(cfg)
+    print(data.groupby(["label", "device"]).size().to_string())
+    for held in families(cfg):
+        t = training_rows(data, held)
+        b = t[t["label"] == "benign"]
+        print(f"holdout {held}: benign rows {len(b)}, from profiling captures "
+              f"{b['capture'].str.startswith('profiling/').mean():.1%}; devices left out: "
+              f"{', '.join(sorted(set(data['device']) - set(t['device']))) or 'none'}")
+    X = benign_train(data, feats)
+    iqr = np.subtract(*np.percentile(X, [75, 25], axis=0))
+    const = X.max(axis=0) == X.min(axis=0)
+    print(f"benign_variance: IQR > 0: {(iqr > 0).sum()}, IQR = 0 but not constant: {((iqr == 0) & ~const).sum()}, "
+          f"constant: {const.sum()}")
+
 
 def rank_all(cfg, data) -> list[dict]:
     feats, fams, seeds = features_for(cfg), families(cfg), P.require(cfg, "selection.seeds")
     out = []
     for held in fams:
-        d = data[data["label"] != held]                      # the held-out family is dropped before anything else
-        dev = set(d.loc[d["label"] != "benign", "device"])
-        t = d[(d["label"] != "benign") | d["device"].isin(dev)]
-        X, y = t[feats].to_numpy(float), t["label"].to_numpy(str)
-        w = S.training_weights(y, t["device"].to_numpy(str))
-        ben = d.loc[(d["label"] == "benign") & (d["capture"] == BENIGN_TRAIN), feats].to_numpy(float)
+        t = training_rows(data, held)
+        X, y, dev = t[feats].to_numpy(float), t["label"].to_numpy(str), t["device"].to_numpy(str)
+        w = S.training_weights(y, dev)
         rankings = {
-            "mi": S.to_ranking(S.mi_scores(X, y, w), feats),
-            "lgbm_importance": S.to_ranking(S.lgbm_scores(X, y, w, seeds), feats),
-            "binary_mi": S.to_ranking(S.mi_scores(X, np.where(y == "benign", "benign", "attack"), w), feats),
-            "benign_variance": S.to_ranking(S.benign_variance_scores(ben), feats),
+            "mi": S.to_ranking(S.mi_scores(X, y, w, dev), feats),
+            "lgbm_importance": S.to_ranking(S.lgbm_scores(X, y, w, dev, seeds), feats),
+            "binary_mi": S.to_ranking(S.mi_scores(X, np.where(y == "benign", "benign", "attack"), w, dev), feats),
+            "benign_variance": S.to_ranking(S.benign_variance_scores(benign_train(data, feats)), feats),
             "random": random_ranking(cfg, held)}
         out += [{"selector": s, "held_out_family": held, "trained_on_families": [f for f in fams if f != held],
                  "ranking": rankings[s]} for s in P.require(cfg, "selection.selectors")]
@@ -94,10 +119,11 @@ def main(argv=None):
     ap.add_argument("cmd", choices=["check", "run"])
     cmd = ap.parse_args(argv).cmd
     cfg = P.load()
-    if cmd == "run" and _git("status", "--porcelain", "--", "src", "protocol", "results/handoff", "requirements.txt"):
-        raise SystemExit("commit src, protocol, results/handoff and requirements.txt before running")
+    if cmd == "run" and _git("status", "--porcelain", "--", "src", "protocol", "results/handoff", "results/stage1",
+                             "requirements.txt"):
+        raise SystemExit("commit src, protocol, results/handoff, results/stage1 and requirements.txt before running")
     data = load_training(cfg)
-    print(data.groupby(["label", "device"]).size().to_string())
+    describe(cfg, data)
     if cmd == "check":
         return
     sha = _git("rev-parse", "HEAD")

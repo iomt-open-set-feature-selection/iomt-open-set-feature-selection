@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-BINS, HEAVY = 10, 0.10
+BINS, HEAVY, EPS = 10, 0.10, 1e-6
 LGBM = dict(n_estimators=200, learning_rate=0.05, num_leaves=31, min_child_samples=20, subsample=0.8,
             subsample_freq=1, colsample_bytree=0.8, importance_type="gain", deterministic=True,
             force_row_wise=True, n_jobs=1, verbose=-1)
@@ -37,7 +37,7 @@ def _bin(x, w) -> np.ndarray:
     return 2 * i + (heavy[i] & (x == np.append(u, np.nan)[i]))
 
 
-def mi_scores(X, y, w) -> np.ndarray:
+def _mi(X, y, w) -> np.ndarray:
     """Weighted plug-in mutual information (nats) between each binned feature and the label. No randomness."""
     lab = np.unique(y, return_inverse=True)[1]
     out = []
@@ -50,22 +50,37 @@ def mi_scores(X, y, w) -> np.ndarray:
     return np.array(out)
 
 
-def lgbm_scores(X, y, w, seeds) -> np.ndarray:
-    """LightGBM total gain, scaled to sum to 1 for each seed, then averaged over the seeds."""
+def mi_scores(X, y, w, dev) -> np.ndarray:
+    """MI inside each device, averaged with each device's total weight, so a device marker scores 0."""
+    return sum(w[dev == d].sum() * _mi(X[dev == d], y[dev == d], w[dev == d]) for d in np.unique(dev)) / w.sum()
+
+
+def device_log_shares(y, w, dev) -> np.ndarray:
+    """Log of the weighted class shares of each row's device, plus EPS (some classes are absent on a device)."""
+    out = np.zeros((len(y), len(np.unique(y))))
+    for d in np.unique(dev):
+        m = dev == d
+        out[m] = np.log([w[m & (y == c)].sum() / w[m].sum() + EPS for c in np.unique(y)])
+    return out
+
+
+def lgbm_scores(X, y, w, dev, seeds) -> np.ndarray:
+    """LightGBM total gain, scaled to sum to 1 for each seed, then averaged over the seeds.
+
+    Boosting starts from the class shares of the device, so there is little gain in finding the device."""
     from lightgbm import LGBMClassifier
-    g = [LGBMClassifier(random_state=s, **LGBM).fit(X, y, sample_weight=w * len(w) / w.sum()).feature_importances_
-         for s in seeds]
+    fit = dict(sample_weight=w * len(w) / w.sum(), init_score=device_log_shares(y, w, dev))
+    g = [LGBMClassifier(random_state=s, **LGBM).fit(X, y, **fit).feature_importances_ for s in seeds]
     return np.mean([v / v.sum() for v in g], axis=0)
 
 
 def benign_variance_scores(X) -> np.ndarray:
-    """Variance after dividing by the IQR; as in detectors/score.py, a zero IQR falls back to the SD (variance 1)."""
+    """Three tiers: IQR > 0 scores 1 + variance / IQR^2; IQR = 0 scores the share of values that are not the
+    median (at most 1/2); a constant feature scores 0."""
     q75, q25 = np.percentile(X, [75, 25], axis=0)
     iqr, var = q75 - q25, X.var(axis=0)
-    const = X.max(axis=0) == X.min(axis=0)
-    return np.where(const, 0.0, np.where(iqr > 0, var / np.where(iqr > 0, iqr, 1.0) ** 2, 1.0))
-
-
+    off_median = (X != np.median(X, axis=0)).mean(axis=0)
+    return np.where(iqr > 0, 1 + var / np.where(iqr > 0, iqr, 1.0) ** 2, off_median)
 def to_ranking(scores, feats) -> list[str]:
     """Best first; scores equal to 12 decimals are tied and keep protocol order."""
     s = np.round(np.asarray(scores, float), 12)
