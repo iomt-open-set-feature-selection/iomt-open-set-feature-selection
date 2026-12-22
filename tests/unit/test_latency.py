@@ -1,9 +1,12 @@
 """Latency timing and the Pareto front (no data needed, no test on absolute speed)."""
+import types
+
 import numpy as np
 import pandas as pd
 import pytest
 from threadpoolctl import threadpool_info
 
+from iomt.detectors.conformal_e import ConformalE
 from iomt.detectors.score import BenignScore
 from iomt.experiments import latency
 
@@ -24,6 +27,17 @@ def test_pareto_keeps_equal_rows():
     assert list(latency.pareto(frame((1, 1, 1), (1, 1, 1))).index) == [0, 1]
 
 
+@pytest.mark.parametrize("i", range(len(latency.COLUMNS)))
+def test_pareto_reads_every_column(i):
+    better = [1, 1, 1]
+    worse = [1, 1, 1]
+    worse[i] = 2
+    assert list(latency.pareto(frame(worse, better)).index) == [1]         # dominated through column i only
+    other = [1, 1, 1]
+    other[(i + 1) % 3] = 2
+    assert list(latency.pareto(frame(worse, other)).index) == [0, 1]       # column i against the next: a trade-off
+
+
 @pytest.mark.parametrize("column", latency.COLUMNS)
 def test_pareto_refuses_nan(column):
     df = frame((1.0, 1.0, 1.0), (2.0, 2.0, 2.0))
@@ -32,7 +46,7 @@ def test_pareto_refuses_nan(column):
         latency.pareto(df)
 
 
-def test_time_block_uses_k_features_and_one_thread(monkeypatch):
+def test_time_blocks_uses_k_features_and_one_thread(monkeypatch):
     calls = []
     real = BenignScore.block_scores
 
@@ -42,20 +56,97 @@ def test_time_block_uses_k_features_and_one_thread(monkeypatch):
         return real(self, X, block_windows)
 
     monkeypatch.setattr(BenignScore, "block_scores", spy)
-    out = latency.time_block(7, reps=3)
-    assert len(calls) == latency.WARMUP + 3
+    outs = latency.time_blocks([7, 3], reps=3)
+    assert [(o["k"], o["reps"]) for o in outs] == [(7, 3), (3, 3)]
+    assert len(calls) == 2 * (latency.WARMUP + 3)
+    assert sorted(shape for shape, _, _ in calls) == sorted([(10, 7), (10, 3)] * (latency.WARMUP + 3))
     for shape, n_jobs, threads in calls:
-        assert shape == (10, 7) and n_jobs == 1
+        assert n_jobs == 1
         assert threads and set(threads) == {1}
-    for key in ("latency_ms", "q25_ms", "q75_ms"):
-        assert np.isfinite(out[key]) and out[key] > 0
-    assert out["q25_ms"] <= out["latency_ms"] <= out["q75_ms"]
+    for out in outs:
+        for key in ("latency_ms", "q25_ms", "q75_ms"):
+            assert np.isfinite(out[key]) and out[key] > 0
+        assert out["q25_ms"] <= out["latency_ms"] <= out["q75_ms"]
+
+
+def test_reference_bag_has_5753_blocks(monkeypatch):
+    sizes, real = [], ConformalE.fit_reference
+    monkeypatch.setattr(ConformalE, "fit_reference", lambda self, s: sizes.append(len(s)) or real(self, s))
+    latency.time_blocks([3], reps=1)
+    assert sizes == [5753]
+
+
+def test_fake_clock_times_score_and_detector_without_warm_up(monkeypatch):
+    """The clock only moves inside the scoring and the detector calls, so every reported time is known exactly."""
+    ks, reps = [7, 3], 4
+    now, seen = [0], {}
+    monkeypatch.setattr(latency, "time", types.SimpleNamespace(perf_counter_ns=lambda: now[0]))
+    monkeypatch.setattr(latency, "REF_BLOCKS", 100)
+    score, prepare, alarms = BenignScore.block_scores, ConformalE.prepare, ConformalE.alarms
+
+    def timed_score(self, X, block_windows):
+        if len(X) == block_windows:
+            k = X.shape[1]
+            seen[k] = seen.get(k, 0) + 1
+            n = seen[k] - 5                                                 # 5 warm-up rounds (<= 0), then 1 .. reps
+            now[0] += 1_000_000_000 if n <= 0 else (100 * k + n) * 1_000_000   # ms: 100 k + n
+        return score(self, X, block_windows)
+
+    def timed(real, ms):
+        def call(self, *a):
+            now[0] += ms * 1_000_000
+            return real(self, *a)
+        return call
+
+    monkeypatch.setattr(BenignScore, "block_scores", timed_score)
+    monkeypatch.setattr(ConformalE, "prepare", timed(prepare, 20))
+    monkeypatch.setattr(ConformalE, "alarms", timed(alarms, 3))
+    for k, out in zip(ks, latency.time_blocks(ks, reps), strict=True):
+        base = 100 * k + 23                                                 # scoring + prepare + alarms
+        assert [out["q25_ms"], out["latency_ms"], out["q75_ms"]] == [base + 1.75, base + 2.5, base + 3.25]
+
+
+def timed_calls(monkeypatch, ks, reps, seed):
+    """The (k, block) of every timed call, in order, and the seeds the scores were built with."""
+    calls, seeds, real = [], [], BenignScore.block_scores
+
+    def spy(self, X, block_windows):
+        if len(X) == block_windows:
+            calls.append((X.shape[1], X.copy()))
+            seeds.append(self.seed)
+        return real(self, X, block_windows)
+
+    with monkeypatch.context() as m:
+        m.setattr(latency, "REF_BLOCKS", 100)
+        m.setattr(BenignScore, "block_scores", spy)
+        latency.time_blocks(ks, reps, seed)
+    return [k for k, _ in calls], np.concatenate([x.ravel() for _, x in calls]), set(seeds)
+
+
+def test_k_order_is_interleaved_random_and_set_by_the_seed(monkeypatch):
+    ks, reps = [9, 6, 3], 4
+    order, blocks, seeds = timed_calls(monkeypatch, ks, reps, 1)
+    rounds = [tuple(order[i:i + 3]) for i in range(0, len(order), 3)]
+    assert len(rounds) == latency.WARMUP + reps
+    assert all(sorted(r) == sorted(ks) for r in rounds)                    # every k once per repetition
+    assert len(set(rounds)) > 1                                            # and not in one fixed order
+    again = timed_calls(monkeypatch, ks, reps, 1)
+    assert again[0] == order and np.array_equal(again[1], blocks) and seeds == again[2] == {1}
+    other = timed_calls(monkeypatch, ks, reps, 2)
+    assert other[0] != order and not np.array_equal(other[1], blocks) and other[2] == {2}
 
 
 def test_cli_writes_one_row_per_k(monkeypatch, tmp_path, cfg):
     monkeypatch.setattr(latency, "AGG", tmp_path)
-    monkeypatch.setattr(latency, "time_block", lambda k, reps, seed: {"k": k, "latency_ms": 1.0})
+    asked = []
+
+    def fake(ks, reps, seed):
+        asked.append((reps, seed))
+        return [{"k": k, "latency_ms": 1.0} for k in ks]
+    monkeypatch.setattr(latency, "time_blocks", fake)
+    latency.main(["--reps", "3", "--seed", "7"])
     latency.main([])
+    assert asked == [(3, 7), (200, 0)]
     df = pd.read_csv(tmp_path / "latency.csv")
     assert list(df.k) == cfg["selection"]["k_grid"]
     assert df.cpu.str.len().gt(0).all() and df.run_date.notna().all()

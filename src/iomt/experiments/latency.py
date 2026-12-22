@@ -1,6 +1,7 @@
 """CPU latency per block and the delay / latency / false-alarm Pareto front (amendment A10 section f).
 
-Timing uses synthetic windows only. Run it for the record on the A10 machine, on
+Timing uses synthetic windows only. The timed region starts from a ready window feature matrix: feature extraction
+is not in it. Run it for the record on the A10 machine, on
 mains power, with other programs closed: python -m iomt.experiments.latency
 
 Output: results/aggregated/latency.csv
@@ -24,29 +25,39 @@ from iomt.paths import AGG, ensure
 
 BLOCK_WINDOWS = 10
 # The detector copies its reference bag on every call, so the bag size is part of the latency.
-REF_BLOCKS = 5000     # about one device's benign reference part
-WARMUP = 5            # untimed calls before the timed ones
+REF_BLOCKS = 5753     # the median benign reference size of the devices, in blocks
+WARMUP = 5            # rounds left out of the sample before the timed ones
 COLUMNS = ["delay_s", "latency_ms", "false_alarms_per_hour"]
 
 
-def time_block(k: int, reps: int, seed: int = 0) -> dict:
-    """Median and quartiles (ms) to score one block of windows and take one conformal e-detector step."""
+def time_blocks(ks, reps: int, seed: int = 0) -> list[dict]:
+    """Per k, median and quartiles (ms) to score one block of windows and take one conformal e-detector step.
+
+    Each repetition times every k once, in a fresh seeded random order, so the order of k cannot create a trend."""
     cfg = P.load()
     rng = np.random.default_rng(seed)
-    X = rng.lognormal(size=(REF_BLOCKS * BLOCK_WINDOWS, k))
-    score = BenignScore(seed=seed).fit(X)
-    det = make("conformal_e", cfg).fit_reference(score.block_scores(X, BLOCK_WINDOWS))
-    h = det.theory_threshold(float(P.require(cfg, "detectors.nominal_arl_windows")) / BLOCK_WINDOWS)
-    score.clf.n_jobs = 1
-    blocks = rng.lognormal(size=(WARMUP + reps, BLOCK_WINDOWS, k))
-    ms = []
+    gamma = float(P.require(cfg, "detectors.nominal_arl_windows")) / BLOCK_WINDOWS
+    models = {}
+    for k in ks:
+        X = rng.lognormal(size=(REF_BLOCKS * BLOCK_WINDOWS, k))
+        score = BenignScore(seed=seed).fit(X)
+        det = make("conformal_e", cfg).fit_reference(score.block_scores(X, BLOCK_WINDOWS))
+        score.clf.n_jobs = 1
+        models[k] = score, det, det.theory_threshold(gamma)
+    ms = {k: [] for k in ks}
     with threadpool_limits(limits=1):
-        for x in blocks:
-            t0 = time.perf_counter_ns()
-            det.alarms(det.prepare(score.block_scores(x, BLOCK_WINDOWS), rng), h)
-            ms.append((time.perf_counter_ns() - t0) / 1e6)
-    q25, median, q75 = np.percentile(ms[WARMUP:], [25, 50, 75])
-    return {"k": k, "reps": reps, "latency_ms": float(median), "q25_ms": float(q25), "q75_ms": float(q75)}
+        for _ in range(WARMUP + reps):
+            for k in rng.permutation(ks).tolist():
+                score, det, h = models[k]
+                x = rng.lognormal(size=(BLOCK_WINDOWS, k))
+                t0 = time.perf_counter_ns()
+                det.alarms(det.prepare(score.block_scores(x, BLOCK_WINDOWS), rng), h)
+                ms[k].append((time.perf_counter_ns() - t0) / 1e6)
+    rows = []
+    for k in ks:
+        q25, median, q75 = np.percentile(ms[k][WARMUP:], [25, 50, 75])
+        rows.append({"k": k, "reps": reps, "latency_ms": float(median), "q25_ms": float(q25), "q75_ms": float(q75)})
+    return rows
 
 
 def pareto(df: pd.DataFrame) -> pd.DataFrame:
@@ -72,8 +83,8 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     cpu, today = cpu_name(), date.today().isoformat()
-    df = pd.DataFrame([{**time_block(k, a.reps, a.seed), "cpu": cpu, "run_date": today}
-                       for k in P.require(P.load(), "selection.k_grid")])
+    rows = time_blocks(P.require(P.load(), "selection.k_grid"), a.reps, a.seed)
+    df = pd.DataFrame([{**row, "cpu": cpu, "run_date": today} for row in rows])
     ensure(AGG)
     df.to_csv(AGG / "latency.csv", index=False)
     print(df.to_string(index=False))
