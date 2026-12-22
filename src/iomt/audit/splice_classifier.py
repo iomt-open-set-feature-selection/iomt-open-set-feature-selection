@@ -164,7 +164,8 @@ def decide(reject, rf_reject, power, rule):
 
 def signed_rule():
     """(rule bytes, their SHA-256, HEAD). Stops unless the protocol is the frozen one, CLEAN is committed and the rule at HEAD is
-    approved: exactly one CHANGELOG row holds its hash in the Change cell, approved by A and B as run_length_k.plan_sha requires."""
+    approved: exactly one CHANGELOG row has a Change cell that starts "A10 splice rule," and holds its hash and no other,
+    approved by A and B as run_length_k.plan_sha requires."""
     if P.sha256() != PROTOCOL_SHA:
         raise SystemExit("protocol.yaml is not the frozen protocol (cbaf6585)")
     rev = _git("rev-parse", "HEAD")
@@ -182,9 +183,10 @@ def signed_rule():
         raise SystemExit(f"{RULE_PATH} or {LOG_PATH} is missing at HEAD: the splice rule is not signed")
     sha = hashlib.sha256(rule.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")).hexdigest()     # as P.sha256 does
     lines = [r.lstrip() for r in log.decode("utf-8-sig").split("\n")]
-    found = [r for r in lines if r.startswith("|") and sha in re.findall(r"\b[0-9a-f]{64}\b", _cell(r, 2).lower())]
-    if len(found) != 1 or len(found[0].strip().strip("|").split("|")) != 6:
-        raise SystemExit(f"{LOG_PATH} needs exactly one 6-cell row with the rule hash {sha} in its Change cell")
+    found = [r for r in lines if r.startswith("|") and _cell(r, 2).startswith("A10 splice rule,")]
+    if (len(found) != 1 or len(found[0].strip().strip("|").split("|")) != 6
+            or re.findall(r"\b[0-9a-f]{64}\b", _cell(found[0], 2).lower()) != [sha]):
+        raise SystemExit(f"{LOG_PATH} needs exactly one 6-cell 'A10 splice rule,' row whose only hash is the rule hash {sha}")
     who = _cell(found[0], 4)
     if (not APPROVED.fullmatch(who) or ("(" in who and not re.search(r"[(;,] ?B: ", who))
             or re.search(r"pending|wait|withdr|revok|reject|\bnot\b", who, re.I)):

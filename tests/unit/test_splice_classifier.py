@@ -424,7 +424,7 @@ RULE_BYTES = yaml.safe_dump(RULE).encode()
 RULE_SHA = hashlib.sha256(RULE_BYTES).hexdigest()
 
 
-def _row(change=f"A10 e, splice rule {RULE_SHA}", why="x", who="A, B"):
+def _row(change=f"A10 splice rule, {RULE_SHA}", why="x", who="A, B"):
     return f"| 2026-12-27 | 3 | {change} | {why} | {who} | none |"
 
 
@@ -500,8 +500,10 @@ def test_guard_refuses_a_missing_folder(repo):
 
 
 @pytest.mark.parametrize("rows,match", [
-    ((), "exactly one"), ((_row(), _row()), "exactly one"), ((_row(change="A10 e " + "0" * 64),), "exactly one"),
-    ((_row(change="A10 e", why=RULE_SHA),), "exactly one"), ((_row(why="x | y"),), "exactly one"),
+    ((), "exactly one"), ((_row(), _row()), "exactly one"), ((_row(change="A10 splice rule, " + "0" * 64),), "exactly one"),
+    ((_row(change="A10 splice rule,", why=RULE_SHA),), "exactly one"), ((_row(why="x | y"),), "exactly one"),
+    ((_row(change=f"A11, ramps; B has not agreed splice rule {RULE_SHA}"),), "exactly one"),
+    ((_row(change=f"A10 splice rule, {RULE_SHA} replaces {'0' * 64}"),), "exactly one"),
     ((_row(who="A"),), "not approved"), ((_row(who="A (29 Nov); B pending"),), "not approved"),
     ((_row(who="A, B (B: Pending)"),), "not approved"), ((_row(who="A, B (A: 27 Dec)"),), "not approved")])
 def test_guard_refuses_an_unapproved_rule(repo, rows, match):
