@@ -14,4 +14,5 @@ Rules:
 
 - If the splice classifier beats chance on a stream group, drop those streams and list them in the JSON. Don't tune features to make it pass.
 - Proposed for A10 section e, not yet signed: if a group is `not_at_chance`, keep its streams in the primary analysis and report a second row without that capture file.
+- Proposed for A10 section e, not yet signed: each group also reports a session reference (the mean AUC with the attack side taken from the start of other benign sessions, and how many of them reach the real value). It is descriptive: no p-value, no effect on the status.
 - `block_size.json` is the only place block size comes from. A's detectors read it; nobody hard-codes a number.

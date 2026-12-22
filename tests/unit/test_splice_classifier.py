@@ -20,7 +20,7 @@ from iomt.contracts import features_for
 from iomt.validity import run_length_k as K
 
 FULL = {"test": "far_placebo_lr_one_sided", "groups": {"cap/A": ["d0", "d1"]}, "n_placebos": 19, "unit_windows": 10,
-        "side_windows": 1990, "min_units": 10, "reserved_windows": 3600}
+        "side_windows": 1990, "min_units": 10, "reserved_windows": 3600, "session_capture": "cap/S", "sessions": [1, 2]}
 RULE = FULL | {"unit_windows": 2, "side_windows": 40, "min_units": 5, "reserved_windows": 100}
 N_BENIGN = 38 * 41 + 100                                     # the smallest benign stream the small rule accepts
 N_REAL = 79395                                               # windows of a Benign_train stream
@@ -62,12 +62,17 @@ def make_item(cfg, tmp_path):
         pd.DataFrame({"t_start": np.arange(len(X), dtype=float), **{c: X[:, k] for k, c in enumerate(feats)}}).to_parquet(p)
         return str(p), hashlib.sha256(p.read_bytes()).hexdigest()
 
-    def make(sid, device, capture="cap/A", shift=0.0, seed=0, n_benign=N_BENIGN, n_attack=60, origin=40.0):
+    def make(sid, device, capture="cap/A", shift=0.0, seed=0, n_benign=N_BENIGN, n_attack=60, origin=40.0, session_shift=0.0,
+             n_session=50):
         rng = np.random.default_rng(seed)
         b, bs = file(sid + "_b", _ar(rng, n_benign, len(feats), 0.3))
         a, as_ = file(sid + "_a", _ar(rng, n_attack, len(feats), 0.3) + shift)
+        sessions = {}
+        for s in RULE["sessions"]:
+            p, h = file(f"{sid}_s{s}", _ar(np.random.default_rng([seed, s]), n_session, len(feats), 0.3) + session_shift)
+            sessions[s] = {"path": p, "sha256": h}
         return {"stream_id": sid, "capture_id": capture, "device_id": device, "benign_path": b, "benign_sha256": bs,
-                "attack_path": a, "attack_sha256": as_, "origin_t": origin}
+                "attack_path": a, "attack_sha256": as_, "origin_t": origin, "sessions": {"cap/S": sessions}}
     return make
 
 
@@ -216,7 +221,11 @@ def test_null_or_missing_rule_key_raises(cfg, tmp_path, key):
     ({"test": "label_rotation"}, "far_placebo"), ({"n_placebos": 18}, "n_placebos"), ({"n_placebos": 19.0}, "n_placebos"),
     ({"unit_windows": 0}, "unit_windows"), ({"side_windows": 1995}, "multiple"), ({"min_units": 4}, "min_units"),
     ({"reserved_windows": 1990}, "reserved_windows"), ({"groups": {}}, "groups"), ({"groups": {"cap/A": "d0"}}, "groups"),
-    ({"groups": {"cap/A": ["d0", "d0"]}}, "groups"), ({"groups": {"c a": ["d0"]}}, "groups")])
+    ({"groups": {"cap/A": ["d0", "d0"]}}, "groups"), ({"groups": {"c a": ["d0"]}}, "groups"),
+    ({"sessions": []}, "sessions"), ({"sessions": 1}, "sessions"), ({"sessions": [1, 1]}, "sessions"),
+    ({"sessions": [-1]}, "sessions"), ({"sessions": [1.0]}, "sessions"), ({"sessions": [True]}, "sessions"),
+    ({"sessions": [[1]]}, "sessions"), ({"session_capture": ""}, "session_capture"), ({"session_capture": 3}, "session_capture"),
+    ({"session_capture": "attacks/train/Benign_train"}, "session_capture")])
 def test_invalid_rule_raises(cfg, tmp_path, over, match):
     with pytest.raises(ValueError, match=match):
         _load(cfg, tmp_path, FULL | over)
@@ -264,18 +273,28 @@ def test_run_known_answer_and_jobs_1_and_4_byte_identical(cfg, paths, signed, ma
             check.check_tags(bad, rule_file)
 
 
+def _script_fits(monkeypatch, value=lambda t, clf: 0.5):
+    """Replace the fits (jobs=1): record the units of every split and return value(split, clf) for each stream. Split "0" is the
+    real one, "1".."19" are placebos, "s1".. are sessions."""
+    seen = {}
+
+    def worker(a):
+        path, tags, clf, forest, pairs = a
+        t = Path(path).stem.split("_")[-2]
+        seen[t, clf] = pairs
+        return [value(t, clf)] * len(pairs)
+    monkeypatch.setattr(S, "_worker", worker)
+    return seen
+
+
 @pytest.mark.parametrize("lr_rejects,rf_rejects,status", [(False, True, "not_assessable"), (True, False, "not_at_chance"),
                                                           (False, False, "at_chance")])
 def test_lr_decides_and_power_comes_from_lr(cfg, paths, signed, make_item, monkeypatch, lr_rejects, rf_rejects, status):
-    def worker(a):
-        path, tags, clf, forest, pairs = a
-        t = int(Path(path).stem.split("_")[-2])                                            # 0 is the real split
-        if t == 0:
-            v = 0.9 if {"lr": lr_rejects, "rf": rf_rejects}[clf] else 0.4
-        else:
-            v = 0.8 if clf == "rf" and t == 1 else 0.5        # equal lr placebos: power 1; one high rf placebo: power 1/19
-        return [v] * len(pairs)
-    monkeypatch.setattr(S, "_worker", worker)
+    def value(t, clf):
+        if t == "0":
+            return 0.9 if {"lr": lr_rejects, "rf": rf_rejects}[clf] else 0.4
+        return 0.8 if clf == "rf" and t == "1" else 0.5       # equal lr placebos: power 1; one high rf placebo: power 1/19
+    _script_fits(monkeypatch, value)
     g = S.run(cfg, [make_item("a0", "d0"), make_item("a1", "d1")], jobs=1)["groups"]["cap/A"]
     assert (g["reject"], g["rf"]["reject"], g["power"], g["status"]) == (lr_rejects, rf_rejects, 1.0, status)
 
@@ -288,6 +307,73 @@ def test_run_raises(cfg, paths, signed, make_item):
                           ([a0, a1, make_item("s4", "d7")], "not listed")):
         with pytest.raises(ValueError, match=match):
             S.run(cfg, inputs, jobs=1)
+
+
+def test_sessions_use_the_real_benign_side_and_the_real_unit_count(cfg, paths, signed, make_item, monkeypatch):
+    inputs = [make_item("a0", "d0"), make_item("a1", "d1", origin=25.0)]                   # 20 and 12 units of 2 windows
+    seen = _script_fits(monkeypatch)
+    S.run(cfg, inputs, jobs=1)
+    for s in RULE["sessions"]:
+        for i, (X, y), (X0, y0), n in zip(inputs, seen[f"s{s}", "lr"], seen["0", "lr"], (20, 12)):
+            assert (y == 1).sum() == (y0 == 1).sum() == n
+            assert np.array_equal(X[y == 0], X0[y0 == 0])
+            F = pd.read_parquet(i["sessions"]["cap/S"][s]["path"])[features_for(cfg)].to_numpy()[:2 * n]      # the first windows
+            assert X[y == 1] == pytest.approx((np.sign(F) * np.log1p(np.abs(F))).reshape(n, 2, -1).mean(axis=1))
+    assert {clf for t, clf in seen if t.startswith("s")} == {"lr"}
+
+
+def test_session_values_never_reach_the_verdict(cfg, paths, signed, make_item, monkeypatch):
+    inputs = [make_item("a0", "d0"), make_item("a1", "d1")]
+    for session_value, count in ((1.0, 2), (0.9, 2), (0.0, 0)):                            # above, tied with and below T = 0.9
+        _script_fits(monkeypatch, lambda t, clf: session_value if t.startswith("s") else 0.9 if t == "0" else 0.5)
+        g = S.run(cfg, inputs, jobs=1, force=True)["groups"]["cap/A"]
+        assert (g["p"], g["power"], g["status"]) == (0.05, 1.0, "not_at_chance")
+        assert g["n_sessions_at_or_above_T"] == count and [r["session"] for r in g["sessions"]] == [1, 2]
+        assert g["sessions"][0]["aucs"] == {"a0": session_value, "a1": session_value}
+
+
+def test_session_files_change_only_the_session_block(cfg, paths, signed, make_item, fast_forest):
+    out = []
+    for session_shift in (0.0, 4.0):
+        inputs = [make_item("a0", "d0", session_shift=session_shift), make_item("a1", "d1", session_shift=session_shift),
+                  make_item("x9", "d9", capture="cap/B", origin=7.0, session_shift=session_shift)]
+        out.append(S.run(cfg, inputs, jobs=1))
+    a, b = out
+    block = ("sessions", "n_sessions_at_or_above_T")
+    assert {k: v for k, v in a["groups"]["cap/A"].items() if k not in block} == \
+           {k: v for k, v in b["groups"]["cap/A"].items() if k not in block}
+    assert all(r["T"] > 0.95 for r in b["groups"]["cap/A"]["sessions"])
+    assert a["groups"]["cap/A"]["sessions"] != b["groups"]["cap/A"]["sessions"]
+    assert a["tags"]["input_set_sha256"] == b["tags"]["input_set_sha256"]
+    assert a["tags"]["session_set_sha256"] != b["tags"]["session_set_sha256"]
+    assert a["not_assessable"] == b["not_assessable"] and [r["stream_id"] for r in b["not_assessable"]] == ["x9"]
+    check = _check_module()
+    check.check(b)
+    b["groups"]["cap/A"]["n_sessions_at_or_above_T"] += 1
+    with pytest.raises(AssertionError):
+        check.check(b)
+
+
+def test_missing_or_short_session_raises(cfg, paths, signed, make_item):
+    a0 = make_item("a0", "d0")
+    gone = make_item("s1", "d1")
+    del gone["sessions"]["cap/S"][2]
+    none = {k: v for k, v in make_item("s2", "d1").items() if k != "sessions"}
+    moved = make_item("s3", "d1")
+    moved["sessions"]["cap/S"][1]["path"] = "no_such_file.parquet"
+    for other, match in ((gone, "no file for session 2"), (none, "no file for session 1"), (moved, "path for session 1"),
+                         (make_item("s4", "d1", n_session=39), "fewer than side_windows")):
+        with pytest.raises(ValueError, match=match):
+            S.run(cfg, [a0, other], jobs=1)
+    assert not S.OUT.exists()
+
+
+def test_edited_session_file_raises_on_its_hash(cfg, paths, signed, make_item):
+    inputs = [make_item("a0", "d0"), make_item("a1", "d1")]
+    f = Path(inputs[1]["sessions"]["cap/S"][2]["path"])
+    f.write_bytes(f.read_bytes() + b"x")
+    with pytest.raises(ValueError, match="SHA-256 of session 2"):
+        S.run(cfg, inputs, jobs=1)
 
 
 @pytest.mark.parametrize("key", ["benign_sha256", "attack_sha256"])
@@ -320,7 +406,7 @@ def test_checkpoints_are_reused_only_on_matching_tags(cfg, paths, signed, make_i
     calls = []
     monkeypatch.setattr(S, "split_auc", lambda *a: calls.append(1) or 0.5)
     inputs = [make_item("a0", "d0"), make_item("a1", "d1")]
-    every = 20 * 2 * 2                                                                     # splits x classifiers x streams
+    every = (20 * 2 + 2) * 2                                                               # (splits x classifiers + sessions) x streams
 
     def run(**kw):
         calls.clear()
@@ -393,11 +479,15 @@ def test_inputs_from_index(tmp_path):
     cols = "stream_id,kind,device_id,capture_id,file,sha256,delay_origin_t\n"
     (tmp_path / "i.csv").write_text(cols + "benign__d__attacks~train~Benign_train__s0,benign,d,attacks/train/Benign_train,b.parquet,bb,\n"
                                     "benign__d__other__s0,benign,d,other,o.parquet,oo,\n"
+                                    "benign__d__profiling~Active~Active__s3,benign,d,profiling/Active/Active,s.parquet,ss,\n"
                                     "attack__x,attack,d,attacks/train/X,a.parquet,aa,499.0\n", encoding="utf-8")
     (item,) = S.inputs_from_index(tmp_path, tmp_path / "i.csv")
     assert item == {"stream_id": "attack__x", "capture_id": "attacks/train/X", "device_id": "d",
                     "benign_path": str(tmp_path / "b.parquet"), "benign_sha256": "bb",
-                    "attack_path": str(tmp_path / "a.parquet"), "attack_sha256": "aa", "origin_t": 499.0}
+                    "attack_path": str(tmp_path / "a.parquet"), "attack_sha256": "aa", "origin_t": 499.0,
+                    "sessions": {c: {n: {"path": str(tmp_path / f), "sha256": h}} for c, n, f, h in
+                                 (("attacks/train/Benign_train", 0, "b.parquet", "bb"), ("other", 0, "o.parquet", "oo"),
+                                  ("profiling/Active/Active", 3, "s.parquet", "ss"))}}
 
 
 def test_slow_drift_makes_adjacent_placebo_halves_too_easy():

@@ -1,7 +1,8 @@
 """Splice artefacts: p, power and status in results/audit/splice_classifier.json follow from its stored AUCs and its rule.
 
 The tags name a commit and the committed rule file. Recomputed here, not by calling the module: p is the one-sided rank of the group-mean AUC among the placebo values; power is the
-share of placebos that would be above all others after adding the effect; status follows from p, the forest p and power."""
+share of placebos that would be above all others after adding the effect; status follows from p, the forest p and power. The
+session reference is recomputed too: each session's mean AUC and how many reach the real one."""
 import statistics
 
 import pytest
@@ -42,6 +43,12 @@ def check(art):
         else:
             status = "not_assessable"
         assert g["status"] == status, name
+        ids = {s["stream_id"] for s in g["streams"]}
+        assert [r["session"] for r in g["sessions"]] == rule["sessions"], name
+        for r in g["sessions"]:
+            assert set(r["aucs"]) == ids and r["T"] == pytest.approx(statistics.fmean(r["aucs"].values())), (name, r["session"])
+        T = statistics.fmean(s["lr"]["auc"] for s in g["streams"])
+        assert g["n_sessions_at_or_above_T"] == sum(r["T"] >= T - 1e-9 for r in g["sessions"]), name
 
 
 def test_tags_name_a_commit_and_the_committed_rule():

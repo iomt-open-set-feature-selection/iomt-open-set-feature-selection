@@ -67,7 +67,8 @@ def unit_counts():
 def sim_rule(counts):
     """The signed design at unit scale: 1990 windows -> 199 units, 3600 reserved -> 360, one unit per window."""
     rule = {"test": S.TEST, "groups": {g: list(n) for g, n in counts.items()}, "n_placebos": 19, "unit_windows": 1,
-            "side_windows": 199, "min_units": MIN_UNITS, "reserved_windows": 360}
+            "side_windows": 199, "min_units": MIN_UNITS, "reserved_windows": 360,
+            "session_capture": "profiling/Active/Active", "sessions": [1]}       # required keys; no simulation reads them
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / "rule.yaml"
         p.write_text(yaml.safe_dump(rule), encoding="utf-8")

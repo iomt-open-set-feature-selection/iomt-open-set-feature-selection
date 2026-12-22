@@ -8,6 +8,10 @@ sides are far apart in time, as at a real splice. Every side is scored out of sa
 AUC over the streams of a group, and p is its one-sided rank among the placebo values of the same statistic. Logistic regression
 decides. The gate 6 forest is reported; its rejection alone only stops a group from being called at chance.
 
+Session reference (descriptive; proposed, not signed yet): the same statistic with the attack side taken from the start of each
+listed benign session of session_capture, on the same device and with the unit count of the real split. It shows what a normal
+change of session gives. Logistic regression only; it has no p-value and never enters the test, the power or the status.
+
 A run needs the signed rule protocol/splice_classifier_rule.yaml at HEAD (see signed_rule) and a clean tree:
 
     python -m iomt.audit.splice_classifier --data <data/processed>
@@ -51,7 +55,8 @@ RULE_PATH = "protocol/splice_classifier_rule.yaml"     # fixed; read from HEAD, 
 LOG_PATH = "protocol/CHANGELOG.md"
 CLEAN = ("src", "protocol", "results/handoff")          # must be committed: code, rule and the input tables
 TEST = "far_placebo_lr_one_sided"
-RULE_KEYS = ("test", "groups", "n_placebos", "unit_windows", "side_windows", "min_units", "reserved_windows")
+RULE_KEYS = ("test", "groups", "n_placebos", "unit_windows", "side_windows", "min_units", "reserved_windows",
+             "session_capture", "sessions")
 BENIGN_CAPTURE = "attacks/train/Benign_train"
 FOLDS = 5        # contiguous folds per class
 EPS = 1e-9
@@ -220,21 +225,34 @@ def load_rule(src, cfg):
     if not (isinstance(g, dict) and g and all(isinstance(k, str) and SID.fullmatch(k.replace("/", "~")) and isinstance(v, list)
                                              and v and len(set(v)) == len(v) for k, v in g.items())):
         raise ValueError("splice rule groups must map capture_id to a list of distinct device ids")
+    s = r["sessions"]
+    if not (isinstance(s, list) and s and all(type(v) is int and v >= 0 for v in s) and len(set(s)) == len(s)):
+        raise ValueError("splice rule sessions must be a list of distinct session numbers >= 0")
+    if not isinstance(r["session_capture"], str) or r["session_capture"] in ("", BENIGN_CAPTURE):
+        raise ValueError(f"splice rule session_capture must be a capture_id other than {BENIGN_CAPTURE}")
     sc = "streams.splice_classifier."
     return {k: r[k] for k in RULE_KEYS} | {"alpha": alpha, "min_power": P.require(cfg, sc + "min_power"),
                                           "effect": P.require(cfg, sc + "effect")}
 
 
 def inputs_from_index(data_root=PROCESSED, index=INDEX):
-    """One input per attack stream of the feature-table index, paired with the device's Benign_train session 0."""
+    """One input per attack stream of the feature-table index, paired with the device's Benign_train session 0. Each input also
+    lists the device's benign session files (capture_id -> session number -> file), of which run reads the ones the rule names."""
     with open(index, encoding="utf-8", newline="") as f:
         table = list(csv.DictReader(f))
     root = Path(data_root)
     benign = {r["device_id"]: r for r in table
               if r["kind"] == "benign" and r["capture_id"] == BENIGN_CAPTURE and r["stream_id"].endswith("__s0")}
+    sessions = {}
+    for r in table:
+        number = re.search(r"__s(\d+)$", r["stream_id"])
+        if r["kind"] == "benign" and number:
+            sessions.setdefault(r["device_id"], {}).setdefault(r["capture_id"], {})[int(number[1])] = {
+                "path": str(root / r["file"]), "sha256": r["sha256"]}
     return [{"stream_id": a["stream_id"], "capture_id": a["capture_id"], "device_id": a["device_id"],
              "benign_path": str(root / benign[a["device_id"]]["file"]), "benign_sha256": benign[a["device_id"]]["sha256"],
-             "attack_path": str(root / a["file"]), "attack_sha256": a["sha256"], "origin_t": float(a["delay_origin_t"])}
+             "attack_path": str(root / a["file"]), "attack_sha256": a["sha256"], "origin_t": float(a["delay_origin_t"]),
+             "sessions": sessions.get(a["device_id"], {})}
             for a in table if a["kind"] == "attack"]
 
 
@@ -259,6 +277,13 @@ def _worker(a):
     return aucs
 
 
+def _local(path, who):
+    p = str(path)
+    if "://" in p or p.startswith(("\\\\", "//")) or not Path(p).is_file():
+        raise ValueError(f"path for {who} must be an existing local file, got {p!r}")
+    return p
+
+
 def _check_inputs(inputs):
     seen = set()
     for i in inputs:
@@ -268,22 +293,49 @@ def _check_inputs(inputs):
         if sid.lower() in seen:
             raise ValueError(f"stream_id {sid!r} is not unique (case-insensitive)")
         seen.add(sid.lower())
-        for p in (str(i["benign_path"]), str(i["attack_path"])):
-            if "://" in p or p.startswith(("\\\\", "//")) or not Path(p).is_file():
-                raise ValueError(f"path for {sid} must be an existing local file, got {p!r}")
+        for p in (i["benign_path"], i["attack_path"]):
+            _local(p, sid)
+
+
+def _verified(blobs, path, sha, what):
+    """The bytes of path, read once and checked against its SHA-256; the same bytes are tagged and parsed."""
+    p = str(path)
+    if p not in blobs:
+        blobs[p] = Path(p).read_bytes()
+    if hashlib.sha256(blobs[p]).hexdigest() != sha:
+        raise ValueError(f"SHA-256 of {what} does not match the index: {p}")
+    return blobs[p]
 
 
 def _read(inputs):
-    """path -> bytes, each file read once and checked against its SHA-256; the same bytes are tagged and parsed."""
+    """path -> bytes of every benign and attack file."""
     blobs = {}
     for i in inputs:
         for side in ("benign", "attack"):
-            p = str(i[side + "_path"])
-            if p not in blobs:
-                blobs[p] = Path(p).read_bytes()
-            if hashlib.sha256(blobs[p]).hexdigest() != i[side + "_sha256"]:
-                raise ValueError(f"SHA-256 of the {side} file of {i['stream_id']} does not match the index: {p}")
+            _verified(blobs, i[side + "_path"], i[side + "_sha256"], f"the {side} file of {i['stream_id']}")
     return blobs
+
+
+def _session_rows(members, rule, features, blobs):
+    """((stream_id, session) -> all windows of that session file, hash of the set) for the group devices and listed sessions."""
+    capture, side = rule["session_capture"], rule["side_windows"]
+    parsed, out, used = {}, {}, set()
+    for i in (i for items in members.values() for i in items):
+        for s in rule["sessions"]:
+            what = f"session {s} of {capture} on {i['device_id']}"
+            f = i.get("sessions", {}).get(capture, {}).get(s)
+            if f is None:
+                raise ValueError(f"no file for {what}")
+            p = _local(f["path"], what)
+            data = _verified(blobs, p, f["sha256"], what)
+            if p not in parsed:
+                parsed[p] = rows(pd.read_parquet(io.BytesIO(data)), features)
+            if len(parsed[p]) < side:
+                raise ValueError(f"{what} has {len(parsed[p])} windows, fewer than side_windows {side}")
+            out[i["stream_id"], s] = parsed[p]
+            used.add((i["device_id"], s, f["sha256"]))
+    sha = hashlib.sha256(json.dumps([capture, sorted(used)], separators=(",", ":")).encode("utf-8")).hexdigest()
+    return out, sha
 
 
 def _input_set_sha(inputs):
@@ -342,13 +394,19 @@ def run(cfg, inputs, jobs=None, force=False):
         if len({len(benign[i["stream_id"]]) for i in members[g]}) != 1:
             raise ValueError(f"group {g}: benign streams differ in length, so one cut time cannot serve all devices")
 
+    sessions, tags["session_set_sha256"] = _session_rows(members, rule, feats, blobs)
+
     ensure(RAW, OUT.parent)
     _limit_threads()
     forest, done, todo = _gate6(), {}, {}
     for g, items in members.items():
-        for t, j in enumerate([None, *range(rule["n_placebos"])]):        # t = 0 is the real split
-            pairs = [split(benign[i["stream_id"]], attack[i["stream_id"]], rule, j) for i in items]
-            for clf in ("lr", "rf"):
+        ids = [i["stream_id"] for i in items]
+        work = [(t, ("lr", "rf"), [split(benign[x], attack[x], rule, j) for x in ids])        # t = 0 is the real split
+                for t, j in enumerate([None, *range(rule["n_placebos"])])]
+        work += [(f"s{s}", ("lr",), [split(benign[x], sessions[x, s][:n_units(attack[x], rule) * rule["unit_windows"]], rule)
+                                     for x in ids]) for s in rule["sessions"]]
+        for t, clfs, pairs in work:
+            for clf in clfs:
                 f = RAW / f"{g.replace('/', '~')}_{t}_{clf}.json"
                 aucs = None if force else _cached(f, tags, len(items))
                 if aucs:
@@ -375,6 +433,10 @@ def run(cfg, inputs, jobs=None, force=False):
                    for s, i in enumerate(items)]
         groups[g] = res["lr"] | {"power": power, "status": decide(res["lr"]["reject"], res["rf"]["reject"], power, rule),
                                  "rf": res["rf"], "streams": streams}
+        # session reference: added after the verdict, which it never enters
+        ref = [{"session": s, "T": float(np.mean(done[g, f"s{s}", "lr"])),
+                "aucs": {i["stream_id"]: v for i, v in zip(items, done[g, f"s{s}", "lr"])}} for s in rule["sessions"]]
+        groups[g] |= {"sessions": ref, "n_sessions_at_or_above_T": sum(r["T"] >= res["lr"]["T"] - EPS for r in ref)}
     used = {i["stream_id"] for items in members.values() for i in items}
     left = []
     for i in sorted(inputs, key=lambda i: i["stream_id"]):
