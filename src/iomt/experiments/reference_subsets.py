@@ -5,7 +5,7 @@
 121 audit passes (held-out family recon, seed 0, all detectors and devices), saved under results/raw/reference_subsets
 as run_length_k saves its passes; read one with run_length_k.read_pass(..., folder=RAW). A saved pass with the current
 tags is skipped, so do not commit while it runs. Stops unless the A9 plan and A10 are signed, the tree is ready and the
-RQ6 output is committed.
+RQ6 output is committed and unchanged.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import numpy as np
 
 from iomt import protocol as P
 from iomt.contracts import features_for
-from iomt.paths import REPO_ROOT, RESULTS
+from iomt.paths import RESULTS
 from iomt.streams import load
 from iomt.validity import run_length as RL
 from iomt.validity import run_length_k as K
@@ -47,8 +47,7 @@ def guard() -> tuple[str, str]:
     plan = K.plan_sha(rev)
     K.check_ready(rev)
     K.require_signed(rev)
-    if not (REPO_ROOT / RQ6).is_file() or K._head(rev, RQ6) is None:
-        raise SystemExit(f"{RQ6} is not committed at HEAD: run and commit the RQ6 step first")
+    K.require_committed(rev, K.REPO_ROOT / RQ6)
     return rev, plan
 
 

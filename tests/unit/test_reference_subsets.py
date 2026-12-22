@@ -1,4 +1,6 @@
 """Reference subsets on synthetic data only. Real streams are blocked by the autouse fixture."""
+import hashlib
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -54,22 +56,42 @@ def test_own_folder():
     assert S.RAW == K.RESULTS / "raw" / "reference_subsets" and S.RAW != K.RAW
 
 
+def test_rq6_path():
+    assert S.RQ6 == "results/aggregated/rq6_self_audit.csv"
+
+
+def fake_git(monkeypatch, root, committed):
+    """K's git, for a tree at root whose commit REV holds the files in committed (path -> bytes)."""
+    sha = lambda data: hashlib.sha1(data).hexdigest()
+
+    def git(*a):
+        if a == ("rev-parse", "HEAD"):
+            return REV
+        if a[0] == "hash-object":
+            return sha((root / a[1]).read_bytes())
+        if a[0] == "rev-parse":
+            return sha(committed[a[1].removeprefix(REV + ":")])
+        return ""                                                            # cat-file, status, ls-files: clean
+    monkeypatch.setattr(K, "REPO_ROOT", root)
+    monkeypatch.setattr(K, "_git", git)
+    monkeypatch.setattr(K, "_head", lambda rev, path: committed.get(path))
+
+
 @pytest.fixture
 def ready(monkeypatch, tmp_path):
-    """Every guard passes; outputs and the A9 folders are in tmp_path."""
-    monkeypatch.setattr(K, "_git", lambda *a: REV)
+    """Every guard passes, with no rankings pin; outputs and the A9 folders are in tmp_path."""
+    (tmp_path / "results" / "aggregated").mkdir(parents=True)
+    (tmp_path / S.RQ6).write_text("x", encoding="utf-8")
+    committed = {S.RQ6: b"x"}
+    fake_git(monkeypatch, tmp_path, committed)
     monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
-    monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: None)
     monkeypatch.setattr(K, "require_signed", lambda rev: "s" * 64)
-    monkeypatch.setattr(K, "_head", lambda rev, path: b"x" if (rev, path) == (REV, S.RQ6) else None)
-    monkeypatch.setattr(S, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(K, "RANKINGS_TREE", None)                            # these passes read no ranking file
     monkeypatch.setattr(S, "RAW", tmp_path / "reference_subsets")
     monkeypatch.setattr(K, "RAW", tmp_path / "run_length_k")
     monkeypatch.setattr(K, "RANKINGS", tmp_path / "rankings")
     monkeypatch.setattr(K, "load_rankings", lambda cfg: pytest.fail("read results/rankings"))
-    (tmp_path / "results" / "aggregated").mkdir(parents=True)
-    (tmp_path / S.RQ6).write_text("x", encoding="utf-8")
-    return tmp_path
+    return tmp_path, committed
 
 
 @pytest.fixture
@@ -119,19 +141,25 @@ def test_run_saves_each_pass_and_resumes(ready, synth):
     assert calls == [6]
 
 
-@pytest.mark.parametrize("fails", ["plan_sha", "check_ready", "require_signed", "rq6 uncommitted", "rq6 absent"])
-def test_every_guard_refuses_before_data_is_read(ready, monkeypatch, fails):
+@pytest.mark.parametrize("fails,msg", [
+    ("plan_sha", "refused"), ("check_ready", "refused"), ("require_signed", "refused"),
+    *((f"rq6 {how}", "rq6_self_audit.* is not committed") for how in ("uncommitted", "changed", "absent"))])
+def test_every_guard_refuses_before_data_is_read(ready, monkeypatch, fails, msg):
+    root, committed = ready
+
     def refuse(*a, **kw):
         raise SystemExit("refused")
     if fails == "rq6 uncommitted":
-        monkeypatch.setattr(K, "_head", lambda rev, path: None)
+        committed.clear()
+    elif fails == "rq6 changed":
+        (root / S.RQ6).write_text("edited", encoding="utf-8")
     elif fails == "rq6 absent":
-        (ready / S.RQ6).unlink()
+        (root / S.RQ6).unlink()
     else:
         monkeypatch.setattr(K, fails, refuse)
     read = lambda *a, **kw: pytest.fail("data was read")
     for mod, name in ((load, "benign_segments"), (RL, "load_inventory"), (RL, "block_size"), (K, "resume_pass")):
         monkeypatch.setattr(mod, name, read)
-    with pytest.raises(SystemExit, match="refused" if not fails.startswith("rq6") else "rq6_self_audit"):
+    with pytest.raises(SystemExit, match=msg):
         S.run()
     assert not S.RAW.exists()
