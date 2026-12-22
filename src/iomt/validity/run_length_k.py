@@ -8,6 +8,11 @@ a fresh default_rng(seed) and every device in sorted order, exactly as run_lengt
     python -m iomt.validity.run_length_k run         # reproduce, then every other pass, then the tables
 
 Both commands stop at plan_sha() unless protocol/analysis_plan_A9.md is hashed in the A9 changelog row.
+`run` also stops at require_signed() unless A10 is hashed and signed.
+
+Each pass is saved under results/raw/run_length_k as <stem>.npz (block scores, rng state, calibrated thresholds; read it
+with read_pass) and <stem>.csv (audit rows). `run` skips a saved pass whose two files carry the current tags, so do
+not commit while it runs.
 """
 from __future__ import annotations
 
@@ -32,11 +37,14 @@ from iomt.validity import run_length as RL
 PROTOCOL_SHA = "cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9"
 GATE5_COMMIT = "ac635462fee8f712628a9d19abfbbe6411e65172"
 PLAN = REPO_ROOT / "protocol" / "analysis_plan_A9.md"
+PLAN_A10 = REPO_ROOT / "protocol" / "analysis_plan_amendment_a10.md"
 CHANGELOG = REPO_ROOT / "protocol" / "CHANGELOG.md"
 RANKINGS = RESULTS / "rankings"
 RAW = RESULTS / "raw" / "run_length_k"
 UNIT = ["device_id", "detector", "selector", "held_out_family", "k"]
 K_FULL = 39
+PARTS = ("ref", "tune", "audit")                          # the block scores a saved pass holds
+TEXT_TAGS = ("selector", "held_out_family", "protocol_sha256", "plan_sha256", "git_sha")
 # Tree hash of results/rankings in the commit that carries B's rankings; set it in a follow-up commit once they merge.
 RANKINGS_TREE = None
 RANDOM_SEED = 20260101       # random selector: SeedSequence([RANDOM_SEED, index of the family in sorted non_flood])
@@ -73,23 +81,40 @@ def plan_sha(rev: str) -> str:
         raise SystemExit("protocol/analysis_plan_A9.md missing at HEAD: the A9 analysis plan is not committed and hashed yet")
     if "[OPEN-B]" in plan.decode("utf-8-sig"):
         raise SystemExit("analysis_plan_A9.md still has an [OPEN-B] item (section 11)")
+    return _signed_sha(rev, plan, "A9")
+
+
+def require_signed(rev: str) -> str:
+    """SHA-256 of the A10 amendment; stop unless it has no open marker, is hashed in exactly one A10 changelog row and
+    approved there (same rules as plan_sha, read from commit rev)."""
+    plan = _head(rev, PLAN_A10.relative_to(REPO_ROOT).as_posix())
+    if plan is None:
+        raise SystemExit(f"protocol/{PLAN_A10.name} missing at HEAD: A10 is not committed and hashed yet")
+    text = plan.decode("utf-8-sig")
+    if "[B" in text or "[A:" in text:
+        raise SystemExit(f"{PLAN_A10.name} still has a [B or [A: marker")
+    return _signed_sha(rev, plan, "A10")
+
+
+def _signed_sha(rev: str, plan: bytes, amendment: str) -> str:
+    """The hash of plan; stop unless the one changelog row of this amendment holds it and is approved by A and B."""
     sha = hashlib.sha256(plan.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")).hexdigest()
     log = _head(rev, CHANGELOG.relative_to(REPO_ROOT).as_posix())
     if log is None:
         raise SystemExit("protocol/CHANGELOG.md missing at HEAD")
     lines = [r.lstrip() for r in log.decode("utf-8-sig").split("\n")]      # not splitlines: it also cuts on \x0b, \x1c, \x85 ...
-    rows = [r for r in lines if r.startswith("|") and _cell(r, 2).startswith("A9,")]
+    rows = [r for r in lines if r.startswith("|") and _cell(r, 2).startswith(f"{amendment},")]
     if len(rows) != 1:
-        raise SystemExit("CHANGELOG needs exactly one A9 row")
+        raise SystemExit(f"CHANGELOG needs exactly one {amendment} row")
     if len(rows[0].strip().strip("|").split("|")) != 6:
-        raise SystemExit("the A9 row must have exactly 6 cells (an escaped | shifts the columns)")
+        raise SystemExit(f"the {amendment} row must have exactly 6 cells (an escaped | shifts the columns)")
     if re.findall(r"\b[0-9a-f]{64}\b", _cell(rows[0], 2).lower()) != [sha]:
-        raise SystemExit(f"the Change cell of the A9 row must hold exactly one hash, the plan hash {sha}")
+        raise SystemExit(f"the Change cell of the {amendment} row must hold exactly one hash, the plan hash {sha}")
     who = _cell(rows[0], 4)
     # a bracket must hold a "B: " item (B's own date or PR); the denylist catches free text that withdraws the approval
     if (not APPROVED.fullmatch(who) or ("(" in who and not re.search(r"[(;,] ?B: ", who))
             or re.search(r"pending|wait|withdr|revok|reject|\bnot\b", who, re.I)):
-        raise SystemExit(f"the A9 row is not approved by A and B: {who!r}")
+        raise SystemExit(f"the {amendment} row is not approved by A and B: {who!r}")
     return sha
 
 
@@ -180,10 +205,11 @@ def device_roles() -> dict:
     return {h["device_id"]: h["role"] for h in RL.load_inventory()["hosts"] if "device_id" in h}
 
 
-def audit_pass(cfg, segments, features, seed, calib=None, b=None, roles=None) -> pd.DataFrame:
+def audit_pass(cfg, segments, features, seed, calib=None, b=None, roles=None, keep=None) -> pd.DataFrame:
     """One pass: a line-for-line copy of run_length.run()'s device loop, without the verdicts.
 
-    main reads block size, calibration and roles once and passes them in; None reads them here."""
+    main reads block size, calibration and roles once and passes them in; None reads them here. A dict passed as keep
+    is filled per audited device with what write_pass saves; the rows are the same with or without it."""
     b = RL.block_size() if b is None else b
     if calib is None:
         calib = RL.chosen_calibration(cfg)
@@ -198,13 +224,73 @@ def audit_pass(cfg, segments, features, seed, calib=None, b=None, roles=None) ->
             rows.append({"device_id": dev, "status": "too little benign data", "expected_alarms": 0.0,
                          "audit_excluded": excl})
             continue
+        state = None if keep is None else json.dumps(rng.bit_generator.state)   # before device_audit draws from it
         r = RL.device_audit(dev, bs, features, b, cfg, rng, calib, seed)
         rows.extend(r)
+        if keep is not None:
+            keep[dev] = {**{p: bs[p] for p in PARTS}, "features": list(features), "rng_state": state,
+                         "detectors": {x["detector"]: {"h": float(x["threshold"]), "reached": bool(x["calibration_reached"])}
+                                       for x in r if x["threshold_mode"] == "calibrated"}}
         for x in r:
             x["audit_excluded"] = excl
             if x["threshold_mode"] == "calibrated":
                 x["expected_alarms"] = x["audit_blocks"] / x["nominal_arl_blocks"]
     return pd.DataFrame(rows)
+
+
+def _stem(selector, family, k, seed) -> str:
+    return f"{selector}__{family}__k{k}__s{seed}"
+
+
+def _replace(path, write) -> None:
+    """write(tmp), then move tmp over path, so path is never half written."""
+    tmp = path.with_name(path.name + ".tmp")
+    write(tmp)
+    os.replace(tmp, path)
+
+
+def write_pass(df, kept, tags, features, folder) -> None:
+    """Save one pass for read_pass: <stem>.npz first, then <stem>.csv. kept is audit_pass's keep dict."""
+    arrays, devices = {}, {}
+    for i, (dev, d) in enumerate(kept.items()):
+        for p in PARTS:
+            arrays |= {f"d{i}_{p}_{j}": np.asarray(x, np.float64) for j, x in enumerate(d[p])}
+        devices[dev] = {"key": f"d{i}", "n": {p: len(d[p]) for p in PARTS}, "rng_state": json.loads(d["rng_state"]),
+                        "detectors": d["detectors"]}
+    arrays["meta"] = np.array(json.dumps({"features": features, "tags": tags, "devices": devices}))
+    path = folder / _stem(tags["selector"], tags["held_out_family"], tags["k"], tags["seed"])
+    ensure(folder)
+
+    def npz(tmp):
+        with open(tmp, "wb") as f:                  # a path would get .npz appended by np.savez
+            np.savez(f, **arrays)
+    _replace(path.with_name(path.name + ".npz"), npz)
+    _replace(path.with_name(path.name + ".csv"), lambda tmp: df.to_csv(tmp, index=False))
+
+
+def read_pass(selector, family, k, seed, folder=RAW) -> dict:
+    """One saved pass, from its npz only (never the CSV; k = 39 is selector and family 'none').
+
+    Score lists follow benign_segments() order, without parts under one block; devices with too little data are absent.
+    h is the calibrated threshold."""
+    with np.load(folder / f"{_stem(selector, family, k, seed)}.npz", allow_pickle=False) as z:
+        meta = json.loads(z["meta"].item())
+        devices = {dev: {**{p: [z[f"{d['key']}_{p}_{j}"] for j in range(d["n"][p])] for p in PARTS},
+                         "rng_state": d["rng_state"], "detectors": d["detectors"]}
+                   for dev, d in meta["devices"].items()}
+    return {"features": meta["features"], "tags": meta["tags"], "devices": devices}
+
+
+def resume_pass(tags, folder) -> pd.DataFrame | None:
+    """The saved rows of the pass with these tags, or None (recompute) unless both files are readable and carry them."""
+    key = (tags["selector"], tags["held_out_family"], tags["k"], tags["seed"])
+    try:
+        saved = read_pass(*key, folder=folder)["tags"]
+        df = pd.read_csv(folder / f"{_stem(*key)}.csv", float_precision="round_trip", dtype=dict.fromkeys(TEXT_TAGS, str))
+        same = saved == tags and all(set(df[c]) == {v} for c, v in tags.items())
+    except Exception:                               # missing or damaged in any way: recomputing is always safe
+        return None
+    return df if same else None
 
 
 def reproduction_diffs(new: pd.DataFrame, old: pd.DataFrame) -> list[str]:
@@ -288,6 +374,8 @@ def main(argv=None):
     rev = _git("rev-parse", "HEAD")                 # one commit for the guard, the readiness check and git_sha
     plan = plan_sha(rev)
     check_ready(rev, a.cmd == "run")
+    if a.cmd == "run":
+        require_signed(rev)
     cfg = P.load()
     rankings = load_rankings(cfg) if a.cmd == "run" else []
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "git_sha": rev}
@@ -296,22 +384,23 @@ def main(argv=None):
     seeds = P.require(cfg, "selection.seeds")
     b, calib, roles = RL.block_size(), RL.chosen_calibration(cfg), device_roles()   # read once, not once per pass
 
-    def save(df):
-        r = df.iloc[0]
-        ensure(RAW)
-        df.to_csv(RAW / f"{r.selector}__{r.held_out_family}__k{r.k}__s{r.seed}.csv", index=False)
-
-    def one_pass(selector, family, features, seed, to_disk=True):
-        df = audit_pass(cfg, segments, features, seed, calib, b, roles)
+    def one_pass(selector, family, features, seed, base=False):
+        """Rows, tags and kept arrays of one pass. base is always recomputed and left for the caller to save."""
+        tag = {**tags, "selector": selector, "held_out_family": family, "k": len(features), "seed": seed}
+        df, kept = None if base else resume_pass(tag, RAW), {}
+        if df is not None:
+            print(f"{selector} {family} k={len(features)} seed={seed} already saved", flush=True)
+            return df, tag, kept
+        df = audit_pass(cfg, segments, features, seed, calib, b, roles, keep=kept)
         df = df.assign(selector=selector, held_out_family=family, k=len(features), seed=seed, **tags)
         if len(features) < K_FULL:
             df = df[df.threshold_mode != "theory"]      # theory rows are reported at k = 39 only
-        if to_disk:
-            save(df)
+        if not base:
+            write_pass(df, kept, tag, features, RAW)
         print(f"{selector} {family} k={len(features)} seed={seed} done", flush=True)
-        return df
+        return df, tag, kept
 
-    base = one_pass("none", "none", feats, 0, to_disk=False)   # written only once it reproduces gate 5
+    base, base_tag, base_kept = one_pass("none", "none", feats, 0, base=True)   # written only once it reproduces gate 5
     old = subprocess.run(["git", "show", f"{GATE5_COMMIT}:results/aggregated/run_length.csv"], cwd=REPO_ROOT,
                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
     old = pd.read_csv(io.StringIO(old))
@@ -323,12 +412,12 @@ def main(argv=None):
     print("reproduction check passed: k = 39, seed 0 equals gate 5")
     if a.cmd == "reproduce":
         return
-    save(base)
-    frames = [base] + [one_pass("none", "none", feats, s) for s in seeds if s != 0]
+    write_pass(base, base_kept, base_tag, feats, RAW)
+    frames = [base] + [one_pass("none", "none", feats, s)[0] for s in seeds if s != 0]
     for r in rankings:
         for k in P.require(cfg, "selection.k_grid"):
             if k < K_FULL:
-                frames += [one_pass(r["selector"], r["held_out_family"], subset(r["ranking"], k, cfg), s) for s in seeds]
+                frames += [one_pass(r["selector"], r["held_out_family"], subset(r["ranking"], k, cfg), s)[0] for s in seeds]
     allrows = pd.concat(frames, ignore_index=True)
     pooled = pool_seeds(allrows, seeds, int(P.require(cfg, "validity.min_alarms_for_audit")))
     ensure(AGG)
