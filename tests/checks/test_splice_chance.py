@@ -1,13 +1,21 @@
 """Splice artefacts: p, power and status in results/audit/splice_classifier.json follow from its stored AUCs and its rule.
 
-Recomputed here, not by calling the module: p is the one-sided rank of the group-mean AUC among the placebo values; power is the
+The tags name a commit and the committed rule file. Recomputed here, not by calling the module: p is the one-sided rank of the group-mean AUC among the placebo values; power is the
 share of placebos that would be above all others after adding the effect; status follows from p, the forest p and power."""
 import statistics
 
 import pytest
 from conftest import ROOT, load_artifact
 
+from iomt import protocol as P
+
 ART = ROOT / "results" / "audit" / "splice_classifier.json"
+RULE = ROOT / "protocol" / "splice_classifier_rule.yaml"
+
+
+def check_tags(art, rule_file=RULE):
+    assert art["tags"]["git_sha"], "the artefact names no commit"
+    assert rule_file.is_file() and art["tags"]["rule_sha256"] == P.sha256(rule_file), "not made under the committed rule file"
 
 
 def check(art):
@@ -34,6 +42,10 @@ def check(art):
         else:
             status = "not_assessable"
         assert g["status"] == status, name
+
+
+def test_tags_name_a_commit_and_the_committed_rule():
+    check_tags(load_artifact(ART))
 
 
 def test_status_follows_from_the_stored_aucs():

@@ -8,7 +8,9 @@ sides are far apart in time, as at a real splice. Every side is scored out of sa
 AUC over the streams of a group, and p is its one-sided rank among the placebo values of the same statistic. Logistic regression
 decides. The gate 6 forest is reported; its rejection alone only stops a group from being called at chance.
 
-    python -m iomt.audit.splice_classifier --rule protocol/splice_classifier_rule.yaml --data <data/processed>
+A run needs the signed rule protocol/splice_classifier_rule.yaml at HEAD (see signed_rule) and a clean tree:
+
+    python -m iomt.audit.splice_classifier --data <data/processed>
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -38,12 +41,15 @@ from iomt import protocol as P
 from iomt.contracts import features_for
 from iomt.paths import AUDIT, HANDOFF, PROCESSED, REPO_ROOT, RESULTS, ensure
 from iomt.streams import load
-from iomt.validity.run_length_k import _git
+from iomt.validity.run_length_k import APPROVED, PROTOCOL_SHA, _cell, _git, _head
 
 GATE6 = REPO_ROOT / "protocol" / "gate6.yaml"
 INDEX = HANDOFF / "feature_tables_index.csv"
 RAW = RESULTS / "raw" / "splice"
 OUT = AUDIT / "splice_classifier.json"
+RULE_PATH = "protocol/splice_classifier_rule.yaml"     # fixed; read from HEAD, never from the working tree
+LOG_PATH = "protocol/CHANGELOG.md"
+CLEAN = ("src", "protocol", "results/handoff")          # must be committed: code, rule and the input tables
 TEST = "far_placebo_lr_one_sided"
 RULE_KEYS = ("test", "groups", "n_placebos", "unit_windows", "side_windows", "min_units", "reserved_windows")
 BENIGN_CAPTURE = "attacks/train/Benign_train"
@@ -136,6 +142,8 @@ def split_auc(X, y, clf="lr", forest=None):
 
 def group_test(T, placebos, alpha):
     """One-sided rank of T among the placebo values: p = (1 + #{placebo >= T}) / (n + 1)."""
+    if not np.isfinite([T, *placebos]).all():                       # NaN >= T is False, so it would count as below T
+        raise ValueError("T or a placebo AUC is not finite")
     p = (1 + sum(q >= T - EPS for q in placebos)) / (len(placebos) + 1)
     return {"p": float(p), "reject": bool(p <= alpha), "excess": float(T - np.mean(placebos))}
 
@@ -154,9 +162,40 @@ def decide(reject, rf_reject, power, rule):
     return "at_chance" if not rf_reject and power >= rule["min_power"] else "not_assessable"
 
 
-def load_rule(path, cfg):
-    """The rule file plus the protocol values the decision uses. A null, missing or invalid key raises."""
-    r = yaml.safe_load(Path(path).read_text(encoding="utf-8-sig"))
+def signed_rule():
+    """(rule bytes, their SHA-256, HEAD). Stops unless the protocol is the frozen one, CLEAN is committed and the rule at HEAD is
+    approved: exactly one CHANGELOG row holds its hash in the Change cell, approved by A and B as run_length_k.plan_sha requires."""
+    if P.sha256() != PROTOCOL_SHA:
+        raise SystemExit("protocol.yaml is not the frozen protocol (cbaf6585)")
+    rev = _git("rev-parse", "HEAD")
+    for p in CLEAN:                 # git status and ls-files print nothing for a path that is not there, so a rename would pass
+        try:
+            _git("cat-file", "-e", f"{rev}:{p}")
+        except subprocess.CalledProcessError:
+            raise SystemExit(f"{p} does not exist at {rev}")
+    if _git("status", "--porcelain", "--untracked-files=all", "--", *CLEAN):
+        raise SystemExit(f"uncommitted or untracked files under {', '.join(CLEAN)}; commit before running")
+    if [l for l in _git("ls-files", "-v", "--", *CLEAN).splitlines() if not l.startswith("H")]:
+        raise SystemExit(f"a file under {', '.join(CLEAN)} is assume-unchanged or skip-worktree")
+    rule, log = _head(rev, RULE_PATH), _head(rev, LOG_PATH)
+    if rule is None or log is None:
+        raise SystemExit(f"{RULE_PATH} or {LOG_PATH} is missing at HEAD: the splice rule is not signed")
+    sha = hashlib.sha256(rule.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")).hexdigest()     # as P.sha256 does
+    lines = [r.lstrip() for r in log.decode("utf-8-sig").split("\n")]
+    found = [r for r in lines if r.startswith("|") and sha in re.findall(r"\b[0-9a-f]{64}\b", _cell(r, 2).lower())]
+    if len(found) != 1 or len(found[0].strip().strip("|").split("|")) != 6:
+        raise SystemExit(f"{LOG_PATH} needs exactly one 6-cell row with the rule hash {sha} in its Change cell")
+    who = _cell(found[0], 4)
+    if (not APPROVED.fullmatch(who) or ("(" in who and not re.search(r"[(;,] ?B: ", who))
+            or re.search(r"pending|wait|withdr|revok|reject|\bnot\b", who, re.I)):
+        raise SystemExit(f"the CHANGELOG row of the splice rule is not approved by A and B: {who!r}")
+    return rule, sha, rev
+
+
+def load_rule(src, cfg):
+    """A rule (a path, or the file's bytes) plus the protocol values the decision uses. A null, missing or invalid key raises.
+    This only parses; a real run takes its rule from signed_rule."""
+    r = yaml.safe_load((src if isinstance(src, bytes) else Path(src).read_bytes()).decode("utf-8-sig"))
     for k in RULE_KEYS:
         if not isinstance(r, dict) or r.get(k) is None:
             raise ValueError(f"splice rule '{k}' is null or missing: B sets it before the run")
@@ -246,31 +285,36 @@ def _read(inputs):
 
 
 def _input_set_sha(inputs):
-    parts = [[i["stream_id"], i["benign_sha256"], i["attack_sha256"], i["origin_t"]] for i in inputs]     # hashes checked by _read
+    keys = ("stream_id", "capture_id", "device_id", "benign_sha256", "attack_sha256", "origin_t")   # hashes checked by _read
+    parts = [[i[k] for k in keys] for i in inputs]
     return hashlib.sha256(json.dumps(sorted(parts), separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _tags(rule_path, inputs):
-    dirty = bool(_git("status", "--porcelain", "--", "src", "protocol"))
-    return {"protocol_sha256": P.sha256(), "rule_sha256": P.sha256(rule_path), "gate6_sha256": P.sha256(GATE6),
-            "input_set_sha256": _input_set_sha(inputs), "git_sha": None if dirty else _git("rev-parse", "HEAD"),
-            "sklearn": sklearn.__version__, "numpy": np.__version__}
+def _tags(rule_sha, rev, inputs):
+    return {"protocol_sha256": P.sha256(), "rule_sha256": rule_sha, "gate6_sha256": P.sha256(GATE6),
+            "input_set_sha256": _input_set_sha(inputs), "git_sha": rev, "sklearn": sklearn.__version__, "numpy": np.__version__}
 
 
-def _cached(f, tags, reuse):
-    ck = json.loads(f.read_text(encoding="utf-8")) if reuse and f.exists() else None
-    return ck if ck and ck["tags"] == tags else None
+def _cached(f, tags, n):
+    """The n AUCs of a checkpoint with these tags, else None: a missing, stale or corrupt file is recomputed."""
+    try:
+        ck = json.loads(f.read_text(encoding="utf-8"))
+        aucs = ck["aucs"]
+        if ck["tags"] == tags and len(aucs) == n and all(isinstance(v, float) and 0 <= v <= 1 for v in aucs):
+            return aucs
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
-def run(cfg, rule_path, inputs, jobs=None, force=False, tags=None):
-    """inputs: as inputs_from_index returns them. tags are injectable for tests. Checkpoints (one per group, split and classifier)
-    are reused only when every tag matches; a dirty src or protocol tree has git_sha None and nothing is reused."""
-    rule = load_rule(rule_path, cfg)
+def run(cfg, inputs, jobs=None, force=False):
+    """inputs: as inputs_from_index returns them. Checkpoints (one per group, split and classifier) are reused only when every
+    tag matches. Stops unless signed_rule passes, so every artefact names a commit and an approved rule."""
+    data, rule_sha, rev = signed_rule()
+    rule = load_rule(data, cfg)
     _check_inputs(inputs)
     blobs = _read(inputs)
-    if tags is None:
-        tags = _tags(rule_path, inputs)
-    reuse = not force and not ("git_sha" in tags and tags["git_sha"] is None)
+    tags = _tags(rule_sha, rev, inputs)
 
     feats = features_for(cfg)
 
@@ -284,6 +328,10 @@ def run(cfg, rule_path, inputs, jobs=None, force=False, tags=None):
         if any(len(v) != 1 for v in found):
             raise ValueError(f"group {g}: every listed device needs exactly one stream in the inputs")
         members[g] = sorted((v[0] for v in found), key=lambda i: i["stream_id"])
+        left_out = [i["stream_id"] for i in inputs if i["capture_id"] == g and i["device_id"] not in devices
+                    and n_units(attack[i["stream_id"]], rule) >= rule["min_units"]]
+        if left_out:
+            raise ValueError(f"group {g}: {left_out} have min_units but their devices are not listed")
         for i in members[g]:
             sid = i["stream_id"]
             if n_units(attack[sid], rule) < rule["min_units"]:
@@ -300,9 +348,9 @@ def run(cfg, rule_path, inputs, jobs=None, force=False, tags=None):
             pairs = [split(benign[i["stream_id"]], attack[i["stream_id"]], rule, j) for i in items]
             for clf in ("lr", "rf"):
                 f = RAW / f"{g.replace('/', '~')}_{t}_{clf}.json"
-                ck = _cached(f, tags, reuse)
-                if ck:
-                    done[g, t, clf] = ck["aucs"]
+                aucs = None if force else _cached(f, tags, len(items))
+                if aucs:
+                    done[g, t, clf] = aucs
                 else:
                     todo[g, t, clf] = (str(f), tags, clf, forest, pairs)
     n = min(jobs or os.cpu_count(), len(todo))
@@ -326,22 +374,24 @@ def run(cfg, rule_path, inputs, jobs=None, force=False, tags=None):
         groups[g] = res["lr"] | {"power": power, "status": decide(res["lr"]["reject"], res["rf"]["reject"], power, rule),
                                  "rf": res["rf"], "streams": streams}
     used = {i["stream_id"] for items in members.values() for i in items}
-    out = {"tags": tags, "rule": rule, "groups": groups,
-           "not_assessable": [{"stream_id": i["stream_id"], "capture_id": i["capture_id"], "device_id": i["device_id"],
-                               "n_units": n_units(attack[i["stream_id"]], rule)}
-                              for i in sorted(inputs, key=lambda i: i["stream_id"]) if i["stream_id"] not in used]}
+    left = []
+    for i in sorted(inputs, key=lambda i: i["stream_id"]):
+        if i["stream_id"] not in used:
+            n = n_units(attack[i["stream_id"]], rule)
+            left.append({"stream_id": i["stream_id"], "capture_id": i["capture_id"], "device_id": i["device_id"], "n_units": n,
+                         "reason": "fewer than min units" if n < rule["min_units"] else "capture not in a group"})
+    out = {"tags": tags, "rule": rule, "groups": groups, "not_assessable": left}
     _write(OUT, out)
     return out
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--rule", required=True, help="rule YAML (B signs it)")
     ap.add_argument("--data", default=PROCESSED, help="data/processed folder that holds the stream parquets")
     ap.add_argument("--jobs", type=int, default=None)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
-    out = run(P.load(), a.rule, inputs_from_index(a.data), a.jobs, a.force)
+    out = run(P.load(), inputs_from_index(a.data), a.jobs, a.force)
     print(", ".join(f"{g}: {v['status']}" for g, v in out["groups"].items()), f"-> {OUT}")
 
 

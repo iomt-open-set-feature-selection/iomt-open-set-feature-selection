@@ -12,5 +12,6 @@ Checks the data before anyone trusts a delay number. These outputs form contribu
 
 Rules:
 
-- If a group is `not_at_chance`, keep its streams in the primary analysis and report a second row without that capture file (proposed for A10 section e, not yet signed). Don't tune features to make it pass.
+- If the splice classifier beats chance on a stream group, drop those streams and list them in the JSON. Don't tune features to make it pass.
+- Proposed for A10 section e, not yet signed: if a group is `not_at_chance`, keep its streams in the primary analysis and report a second row without that capture file.
 - `block_size.json` is the only place block size comes from. A's detectors read it; nobody hard-codes a number.

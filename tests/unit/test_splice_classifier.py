@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -12,9 +13,11 @@ import pandas as pd
 import pytest
 import yaml
 from scipy.signal import lfilter
+from sklearn.linear_model import LogisticRegression
 
 from iomt.audit import splice_classifier as S
 from iomt.contracts import features_for
+from iomt.validity import run_length_k as K
 
 FULL = {"test": "far_placebo_lr_one_sided", "groups": {"cap/A": ["d0", "d1"]}, "n_placebos": 19, "unit_windows": 10,
         "side_windows": 1990, "min_units": 10, "reserved_windows": 3600}
@@ -43,12 +46,11 @@ def fast_forest(monkeypatch):
 
 
 @pytest.fixture
-def rule_file(tmp_path):
-    def make(**over):
-        p = tmp_path / "rule.yaml"
-        p.write_text(yaml.safe_dump(RULE | over), encoding="utf-8")
-        return p
-    return make
+def signed(monkeypatch):
+    """run() sees RULE as the approved rule at commit abc123; test_guard_* check signed_rule itself."""
+    data = yaml.safe_dump(RULE).encode()
+    monkeypatch.setattr(S, "signed_rule", lambda: (data, hashlib.sha256(data).hexdigest(), "abc123"))
+    return data
 
 
 @pytest.fixture
@@ -233,91 +235,157 @@ def _check_module():
     return m
 
 
-def test_run_known_answer_and_jobs_1_and_4_byte_identical(cfg, paths, rule_file, make_item, fast_forest, monkeypatch):
+def test_run_known_answer_and_jobs_1_and_4_byte_identical(cfg, paths, signed, make_item, fast_forest, monkeypatch):
     inputs = [make_item("a0", "d0", shift=4.0, seed=0), make_item("a1", "d1", shift=4.0, seed=1),
-              make_item("x9", "d9", capture="cap/B", seed=2, origin=7.0)]
+              make_item("x9", "d9", capture="cap/B", seed=2, origin=7.0),
+              make_item("y9", "d8", capture="cap/B", seed=3, origin=40.0)]
     blobs = []
     for jobs in (1, 4):
         monkeypatch.setattr(S, "RAW", paths / f"raw{jobs}")
-        S.run(cfg, rule_file(), inputs, jobs=jobs, tags={"t": 1})
+        S.run(cfg, inputs, jobs=jobs)
         blobs.append(S.OUT.read_bytes())
     assert blobs[0] == blobs[1]
     art = json.loads(blobs[0])
     g = art["groups"]["cap/A"]
     assert g["T"] > 0.95 and g["p"] == 0.05 and g["status"] == "not_at_chance" and len(g["placebos"]) == 19
     assert g["rf"]["p"] == 0.05 and [s["stream_id"] for s in g["streams"]] == ["a0", "a1"]
-    assert art["not_assessable"] == [{"stream_id": "x9", "capture_id": "cap/B", "device_id": "d9", "n_units": 3}]
-    _check_module().check(art)
+    assert art["not_assessable"] == [
+        {"stream_id": "x9", "capture_id": "cap/B", "device_id": "d9", "n_units": 3, "reason": "fewer than min units"},
+        {"stream_id": "y9", "capture_id": "cap/B", "device_id": "d8", "n_units": 20, "reason": "capture not in a group"}]
+    assert art["tags"]["git_sha"] == "abc123" and art["tags"]["rule_sha256"] == hashlib.sha256(signed).hexdigest()
+    check = _check_module()
+    check.check(art)
+    (paths / "signed.yaml").write_bytes(signed)
+    check.check_tags(art, paths / "signed.yaml")
+    for bad, rule_file in (({**art, "tags": art["tags"] | {"git_sha": None}}, paths / "signed.yaml"),
+                           ({**art, "tags": art["tags"] | {"rule_sha256": "0" * 64}}, paths / "signed.yaml"),
+                           (art, paths / "no_rule.yaml")):
+        with pytest.raises(AssertionError):
+            check.check_tags(bad, rule_file)
 
 
-def test_run_raises(cfg, paths, rule_file, make_item):
-    a0 = make_item("a0", "d0")
-    for other, match in ((make_item("a1", "d1", origin=8.0), "fewer than min_units"),
-                         (make_item("a2", "d1", n_benign=N_BENIGN + 1), "differ in length"),
-                         (make_item("a3", "d7"), "exactly one stream")):
+@pytest.mark.parametrize("lr_rejects,rf_rejects,status", [(False, True, "not_assessable"), (True, False, "not_at_chance"),
+                                                          (False, False, "at_chance")])
+def test_lr_decides_and_power_comes_from_lr(cfg, paths, signed, make_item, monkeypatch, lr_rejects, rf_rejects, status):
+    def worker(a):
+        path, tags, clf, forest, pairs = a
+        t = int(Path(path).stem.split("_")[-2])                                            # 0 is the real split
+        if t == 0:
+            v = 0.9 if {"lr": lr_rejects, "rf": rf_rejects}[clf] else 0.4
+        else:
+            v = 0.8 if clf == "rf" and t == 1 else 0.5        # equal lr placebos: power 1; one high rf placebo: power 1/19
+        return [v] * len(pairs)
+    monkeypatch.setattr(S, "_worker", worker)
+    g = S.run(cfg, [make_item("a0", "d0"), make_item("a1", "d1")], jobs=1)["groups"]["cap/A"]
+    assert (g["reject"], g["rf"]["reject"], g["power"], g["status"]) == (lr_rejects, rf_rejects, 1.0, status)
+
+
+def test_run_raises(cfg, paths, signed, make_item):
+    a0, a1 = make_item("a0", "d0"), make_item("a1", "d1")
+    for inputs, match in (([a0, make_item("s1", "d1", origin=8.0)], "fewer than min_units"),
+                          ([a0, make_item("s2", "d1", n_benign=N_BENIGN + 1)], "differ in length"),
+                          ([a0, make_item("s3", "d7")], "exactly one stream"),
+                          ([a0, a1, make_item("s4", "d7")], "not listed")):
         with pytest.raises(ValueError, match=match):
-            S.run(cfg, rule_file(), [a0, other], jobs=1, tags={"t": 1})
+            S.run(cfg, inputs, jobs=1)
 
 
 @pytest.mark.parametrize("key", ["benign_sha256", "attack_sha256"])
-def test_sha_mismatch_raises(cfg, paths, rule_file, make_item, key):
+def test_sha_mismatch_raises(cfg, paths, signed, make_item, key):
     with pytest.raises(ValueError, match="SHA-256"):
-        S.run(cfg, rule_file(), [make_item("a0", "d0") | {key: "0" * 64}], jobs=1, tags={"t": 1})
+        S.run(cfg, [make_item("a0", "d0") | {key: "0" * 64}], jobs=1)
 
 
 @pytest.mark.parametrize("sid", ["", "a b", "a/b", "..\\x", "a:b", "é", "a\n", "s;x"])
-def test_bad_stream_id_raises(cfg, paths, rule_file, make_item, sid):
+def test_bad_stream_id_raises(cfg, paths, signed, make_item, sid):
     with pytest.raises(ValueError, match="stream_id"):
-        S.run(cfg, rule_file(), [make_item("a0", "d0") | {"stream_id": sid}], jobs=1, tags={"t": 1})
+        S.run(cfg, [make_item("a0", "d0") | {"stream_id": sid}], jobs=1)
 
 
-def test_duplicate_stream_id_ignoring_case_raises(cfg, paths, rule_file, make_item):
+def test_duplicate_stream_id_ignoring_case_raises(cfg, paths, signed, make_item):
     a = make_item("abc", "d0")
     with pytest.raises(ValueError, match="unique"):
-        S.run(cfg, rule_file(), [a, a | {"stream_id": "ABC"}], jobs=1, tags={"t": 1})
+        S.run(cfg, [a, a | {"stream_id": "ABC"}], jobs=1)
 
 
 @pytest.mark.parametrize("key", ["benign_path", "attack_path"])
 @pytest.mark.parametrize("path", ["http://x/y.parquet", "file:///c/y.parquet", "\\\\server\\share\\y.parquet",
                                   "//server/share/y.parquet", "no_such_file.parquet", "."])
-def test_non_local_or_missing_path_raises(cfg, paths, rule_file, make_item, key, path):
+def test_non_local_or_missing_path_raises(cfg, paths, signed, make_item, key, path):
     with pytest.raises(ValueError, match="path"):
-        S.run(cfg, rule_file(), [make_item("a0", "d0") | {key: path}], jobs=1, tags={"t": 1})
+        S.run(cfg, [make_item("a0", "d0") | {key: path}], jobs=1)
 
 
-def test_checkpoints_are_reused_only_on_matching_tags_and_a_clean_tree(cfg, paths, rule_file, make_item, fast_forest, monkeypatch):
-    calls, status = [], {"v": ""}
+def test_checkpoints_are_reused_only_on_matching_tags(cfg, paths, signed, make_item, monkeypatch):
+    calls = []
     monkeypatch.setattr(S, "split_auc", lambda *a: calls.append(1) or 0.5)
-    monkeypatch.setattr(S, "_git", lambda *a: status["v"] if a[0] == "status" else "abc123")
     inputs = [make_item("a0", "d0"), make_item("a1", "d1")]
     every = 20 * 2 * 2                                                                     # splits x classifiers x streams
 
     def run(**kw):
         calls.clear()
-        out = S.run(cfg, rule_file(), inputs, jobs=1, **kw)
+        out = S.run(cfg, inputs, jobs=1, **kw)
         return len(calls), out["tags"]
 
     n, tags = run()
     assert n == every and tags["git_sha"] == "abc123" and tags["gate6_sha256"] == S.P.sha256(S.GATE6)
     assert {"sklearn", "numpy", "input_set_sha256", "rule_sha256", "protocol_sha256"} <= set(tags)
-    assert run()[0] == 0                                                                   # clean tree, same tags
+    assert run()[0] == 0                                                                   # same tags
     assert run(force=True)[0] == every
-    assert run(tags={"v": 2})[0] == every
+    ck = sorted((paths / "raw").glob("*.json"))[:5]
+    whole = json.loads(ck[0].read_text(encoding="utf-8"))
+    for f, text in zip(ck, ['{"tags": ', "[]", json.dumps({"tags": whole["tags"]}), json.dumps(whole | {"aucs": [0.5]}),
+                            json.dumps(whole | {"aucs": [None, 0.5]})]):
+        f.write_text(text, encoding="utf-8")
+    assert run()[0] == 5 * 2                                                               # corrupt: recomputed, no crash
     inputs[0] = make_item("a0", "d0", seed=5)                                              # changed input bytes
     n, tags2 = run()
     assert n == every and tags2["input_set_sha256"] != tags["input_set_sha256"]
-    status["v"] = " M src/iomt/x.py"
-    run()
-    n, tags3 = run()
-    assert tags3["git_sha"] is None and n == every                                         # dirty: never reused
     assert not list(paths.rglob("*.tmp"))
 
 
-def test_threads_are_limited_in_the_parent(cfg, paths, rule_file, make_item, monkeypatch):
+@pytest.mark.parametrize("key", ["stream_id", "capture_id", "device_id", "benign_sha256", "attack_sha256", "origin_t"])
+def test_input_tag_covers(make_item, key):
+    a = make_item("a0", "d0")
+    assert S._input_set_sha([a]) != S._input_set_sha([a | {key: "other"}])
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_group_test_refuses_non_finite_values(bad):
+    for T, q in ((bad, [0.5] * 19), (0.7, [0.5] * 18 + [bad])):
+        with pytest.raises(ValueError, match="finite"):
+            S.group_test(T, q, 0.05)
+
+
+def test_unit_is_the_mean_of_the_logs_not_the_log_of_the_mean():
+    rule = FULL | {"side_windows": 10}
+    benign, attack = np.zeros((30, 1)), np.zeros((10, 1))
+    benign[22] = attack[3] = 1000.0                                                        # a burst in one window of ten
+    X, y = S.split(benign, attack, rule)
+    assert y.tolist() == [0, 1] and X[:, 0] == pytest.approx([np.log1p(1000) / 10] * 2)    # 0.69; log of the mean is 4.62
+
+
+def test_lr_is_standardised_balanced_and_c_0_1():
+    """oos_scores against the same folds written out, on unscaled and unbalanced data."""
+    rng = np.random.default_rng(0)
+    y = np.r_[np.zeros(60, int), np.ones(20, int)]
+    X = _ar(rng, 80, 3, 0.0) * [1.0, 30.0, 0.05] + [5.0, -40.0, 0.2]
+    X[60:, 0] += 1.0
+    folds = [np.concatenate(p) for p in zip(np.array_split(np.arange(60), 5), np.array_split(np.arange(60, 80), 5))]
+    want = np.empty(80)
+    for te in folds:
+        tr = np.setdiff1d(np.arange(80), te)
+        Z = (X - X[tr].mean(axis=0)) / X[tr].std(axis=0)
+        m = LogisticRegression(C=0.1, class_weight="balanced", max_iter=500).fit(Z[tr], y[tr])
+        want[te] = m.decision_function(Z[te])
+    assert S.oos_scores(X, y, gap=0) == pytest.approx(want, abs=1e-6)
+
+
+def test_threads_are_limited_in_the_parent(cfg, paths, signed, make_item, monkeypatch):
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         monkeypatch.setenv(v, "8")
     monkeypatch.setattr(S, "split_auc", lambda *a: 0.5)
-    S.run(cfg, rule_file(), [make_item("a0", "d0"), make_item("a1", "d1")], jobs=1, tags={"t": 1})
+    S.run(cfg, [make_item("a0", "d0"), make_item("a1", "d1")], jobs=1)
     assert [os.environ[v] for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")] == ["1", "1", "1"]
 
 
@@ -343,3 +411,108 @@ def test_slow_drift_makes_adjacent_placebo_halves_too_easy():
     # adjacent: segment 2j against segment 2j + 1, through the real split of the stream cut just after segment 2j
     near = [S.split_auc(*S.split(x[:2 * j * 200 + 200], x[(2 * j + 1) * 200:(2 * j + 1) * 200 + 199], rule)) for j in range(19)]
     assert np.mean(far) - np.mean(near) > 0.03
+
+
+# --- the signing guard, on a real throwaway repository ------------------------------------------
+
+def _g(root, *a):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", *a],
+                   cwd=root, check=True, capture_output=True, env=K._git_env())
+
+
+RULE_BYTES = yaml.safe_dump(RULE).encode()
+RULE_SHA = hashlib.sha256(RULE_BYTES).hexdigest()
+
+
+def _row(change=f"A10 e, splice rule {RULE_SHA}", why="x", who="A, B"):
+    return f"| 2026-12-27 | 3 | {change} | {why} | {who} | none |"
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A clean repository with the rule committed and approved. write(path, bytes) and commit() change it."""
+    root = tmp_path / "repo"
+    for d in ("src", "protocol", "results/handoff"):
+        (root / d).mkdir(parents=True)
+        (root / d / "f.txt").write_bytes(b"x\n")
+
+    class Repo:
+        path = root
+
+        def write(self, name, data):
+            (root / name).write_bytes(data)
+
+        def log(self, *rows):
+            self.write(S.LOG_PATH, ("\n".join(["| Date | Version | Change | Why | Approved by | Invalidates |",
+                                              "|---|---|---|---|---|---|", *rows]) + "\n").encode())
+
+        def commit(self):
+            _g(root, "add", "-A")
+            _g(root, "commit", "-q", "--no-verify", "--allow-empty", "-m", "c")
+
+    r = Repo()
+    r.write(S.RULE_PATH, RULE_BYTES)
+    r.log(_row())
+    _g(root, "init", "-q")
+    r.commit()
+    monkeypatch.setattr(K, "REPO_ROOT", root)                                              # where _git and _head run
+    return r
+
+
+def test_guard_accepts_the_approved_rule(repo):
+    data, sha, rev = S.signed_rule()
+    assert data == RULE_BYTES and sha == RULE_SHA and len(rev) == 40
+    repo.log(_row(who="A, B (B: 27 Dec)"))
+    repo.commit()
+    assert S.signed_rule()[1] == RULE_SHA
+
+
+@pytest.mark.parametrize("folder", ["src", "protocol", "results/handoff"])
+@pytest.mark.parametrize("name", ["f.txt", "new.txt"])
+def test_guard_refuses_a_dirty_tree(repo, folder, name):
+    repo.write(f"{folder}/{name}", b"changed\n")
+    with pytest.raises(SystemExit, match="uncommitted"):
+        S.signed_rule()
+
+
+def test_guard_refuses_a_hidden_edit(repo):
+    _g(repo.path, "update-index", "--assume-unchanged", "src/f.txt")
+    repo.write("src/f.txt", b"changed\n")
+    with pytest.raises(SystemExit, match="assume-unchanged"):
+        S.signed_rule()
+
+
+def test_guard_refuses_an_absent_or_uncommitted_rule(repo):
+    (repo.path / S.RULE_PATH).unlink()
+    repo.commit()
+    with pytest.raises(SystemExit, match="missing"):
+        S.signed_rule()
+    repo.write(S.RULE_PATH, RULE_BYTES)                                                    # there, but not committed
+    with pytest.raises(SystemExit, match="uncommitted"):
+        S.signed_rule()
+
+
+def test_guard_refuses_a_missing_folder(repo):
+    (repo.path / "results/handoff/f.txt").unlink()
+    repo.commit()
+    with pytest.raises(SystemExit, match="does not exist"):
+        S.signed_rule()
+
+
+@pytest.mark.parametrize("rows,match", [
+    ((), "exactly one"), ((_row(), _row()), "exactly one"), ((_row(change="A10 e " + "0" * 64),), "exactly one"),
+    ((_row(change="A10 e", why=RULE_SHA),), "exactly one"), ((_row(why="x | y"),), "exactly one"),
+    ((_row(who="A"),), "not approved"), ((_row(who="A (29 Nov); B pending"),), "not approved"),
+    ((_row(who="A, B (B: Pending)"),), "not approved"), ((_row(who="A, B (A: 27 Dec)"),), "not approved")])
+def test_guard_refuses_an_unapproved_rule(repo, rows, match):
+    repo.log(*rows)
+    repo.commit()
+    with pytest.raises(SystemExit, match=match):
+        S.signed_rule()
+
+
+def test_refused_run_writes_nothing(cfg, paths, repo, make_item):
+    repo.write("src/new.py", b"")
+    with pytest.raises(SystemExit):
+        S.run(cfg, [make_item("a0", "d0"), make_item("a1", "d1")], jobs=1)
+    assert not S.OUT.exists() and not S.RAW.exists()
