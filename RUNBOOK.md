@@ -58,7 +58,7 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 - Do not commit while step 4, 8, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
 - After step 4 starts, each change to analysis code, the statistics code included, needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after.
-- Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commit of step 5. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only together with the blind file of step 5, or after it.
+- Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
 - Use the same machine and the same Python environment for steps 4, 8, 9 and 10.
 
 ### Run day
@@ -77,7 +77,7 @@ Do not use a GPU for these runs. A GPU forest gives other numbers, and gate 5 is
 ### Step 1. Freeze the inputs and sign
 
 1. Put the rankings in `results/rankings/`. There is one file for each selector and each held-out family. Merge them. Late rankings delay step 2, not the signature.
-2. Run `git rev-parse HEAD:results/rankings`. Put the value in `RANKINGS_TREE` in `src/iomt/validity/run_length_k.py`. Commit this change alone.
+2. Run `git rev-parse HEAD:results/rankings`. Put the value in `RANKINGS_TREE` in `src/iomt/validity/run_length_k.py`. Commit this change alone. B reviews this commit (A9 section 11, item 3b).
 3. Add `protocol/splice_classifier_rule.yaml`.
 4. When the open questions of A10 are answered, update the branch `a/stage-2-chain` and push it. Add a row of its own to `protocol/CHANGELOG.md` that gives its commit SHA.
 5. If A10 keeps the RQ1 prediction: B writes the estimator code, A reviews it, and B commits it. A CHANGELOG row of its own gives its commit SHA. A10 names this row.
@@ -97,7 +97,7 @@ After the rankings and the pin are merged, also check the pin:
 python -c "from iomt.validity import run_length_k as K; K.check_ready(K._git('rev-parse', 'HEAD'), True); print('pinned')"
 ```
 
-The harm rules are not part of this step. See step 11.
+The harm rules are not part of this step. See step 8.
 
 Commit: all files of this step.
 
@@ -110,7 +110,7 @@ Stops and recovery (the later steps show them):
 ### Run branch
 
 1. Cut `a/stage-2-runs` from `origin/main` after these are merged: PR #12, the rankings, the per-k run code, the splice check, PR #8 and the pin.
-2. Push each commit at once, but not the two per-k tables of step 4. After you commit the tables, push nothing more until step 5 is committed, because a push also sends the tables.
+2. Push each commit at once, but not the two per-k tables of step 4. After you commit the tables, push nothing more until the commits of step 5 are made (the blind file and, if A10 keeps the RQ1 prediction, the prediction output), because a push also sends the tables.
 3. Merge `main` into this branch only when step 4 is finished.
 4. Never squash this branch.
 
@@ -166,8 +166,8 @@ Stops and recovery:
 - `rq6_self_audit.csv exists`: step 5 is done. To repeat step 4, do the full reset.
 - A stopped run: run the command again at the same commit. You can use another N. It computes the first pass again. It does not repeat the other saved passes.
 - `pass ... failed`: the message names the pass. The finished passes stay. Correct the cause. Then run the command again.
-- `a worker process stopped`: use a smaller N. Then run the command again.
-- If you kill the main process, its worker processes stay and each holds about 1 GB. Find them in PowerShell with `Get-CimInstance Win32_Process -Filter "Name='python.exe' AND CommandLine like '%multiprocessing-fork%'" | Select-Object ProcessId, CommandLine`. Stop each one whose `parent_pid` no longer runs: `Stop-Process -Id <ProcessId>`.
+- `a worker process stopped`: use a smaller N. Then run the command again. It computes the passes that were running again.
+- If you kill the main process, its worker processes stay and each holds about 1 GB. Find them in PowerShell with `Get-CimInstance Win32_Process -Filter "Name='python.exe' AND CommandLine like '%multiprocessing-fork%'" | Select-Object ProcessId, CommandLine`. Stop each one whose `parent_pid` no longer runs: `Stop-Process -Id <ProcessId>`. A file of about 1 GB (`per_k_ctx_*.pkl`) then also stays in `$env:TEMP`: delete it.
 
 ### Step 5. Self-audit, blind part
 
@@ -177,7 +177,9 @@ python -m iomt.validity.self_audit blind
 
 Commit: `results/aggregated/rq6_self_audit.csv` and `results/aggregated/run_length_k_passes.sha256`.
 
-If A10 keeps the RQ1 prediction: B commits the prediction output before anyone opens the per-k tables, and before step 8. It holds only the KL values and the predicted inflation. Do not commit it while step 4 runs.
+If A10 keeps the RQ1 prediction: B commits the prediction output before anyone opens the per-k tables, and before step 8. It holds only the KL values and the predicted inflation. Do not commit it while step 4 runs. Push the two per-k tables only after this commit too.
+
+Before anyone opens the per-k tables, add two rows to `protocol/CHANGELOG.md` and commit them: one row for the decision on part m (reference subsets) and one row for the decision on A9 section 8(e). Each row says if we run that part. Their Change cells must not start with `A9,` or `A10,`.
 
 Stops and recovery:
 
@@ -203,8 +205,10 @@ Stops and recovery:
 ### Step 7. Testability
 
 ```
-python -m iomt.validity.testability
+python -m iomt.validity.testability --drop-capture <capture_id>
 ```
+
+Give `--drop-capture` once for each capture file that M9 rejects (`results/audit/splice_classifier.json`). The command then prints the counts with and without these captures. If M9 rejects no capture, run it without this option.
 
 Commit: nothing. The command only prints.
 
@@ -214,7 +218,12 @@ Stops and recovery:
 
 ### Step 8. Delays
 
-Before this step, the statistics code is merged and tested on a synthetic `delay.csv`. A CHANGELOG row of its own gives its merge commit.
+Before this step:
+
+1. The statistics code is merged and tested on a synthetic `delay.csv`. A CHANGELOG row of its own gives its merge commit.
+2. Make `protocol/harm_rules.md` final. Get its SHA-256 as in step 1, item 6.
+3. Add a row of its own to `protocol/CHANGELOG.md`. Its Change cell starts with `A10 harm rules,` and has only this hash. A10 names this row.
+4. A and B sign the row, before the delays and before any harm count. Commit.
 
 ```
 python -m iomt.experiments.delay run
@@ -229,6 +238,8 @@ Stops and recovery:
 - A stopped run: run the command again. It uses the saved passes in `results/raw/delay/`.
 
 ### Step 9. Reference subsets
+
+Run this step only if the CHANGELOG row for part m says so.
 
 ```
 python -m iomt.experiments.reference_subsets run
@@ -256,11 +267,7 @@ Stops and recovery:
 
 ### Step 11. Harm points
 
-Before this step:
-
-1. Make `protocol/harm_rules.md` final. Get its SHA-256 as in step 1, item 6.
-2. Add a row of its own to `protocol/CHANGELOG.md`. Its Change cell starts with `A10 harm rules,` and has only this hash. A10 names this row.
-3. A and B sign the row before any harm count. Commit.
+The `A10 harm rules,` row of step 8 must be signed.
 
 ```
 python -m iomt.experiments.harm_points
@@ -281,10 +288,10 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
 
 1. A and B agree to the reset.
 2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again.
-3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes and the delay tables from the commit and from disk:
+3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table and the delay tables from the commit and from disk:
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.

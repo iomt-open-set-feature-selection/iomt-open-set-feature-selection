@@ -132,6 +132,7 @@ Handoff artefacts go through a PR like code. If B's block size changes, A sees i
 | `audit/autocorr.py` | B | Autocorrelation and block size | validity |
 | `detectors/` | A | Conformal e-detector, CUSUM, fixed threshold, benign-only score | RQ1 |
 | `validity/run_length.py` | A | Run-length audit | validity |
+| `validity/run_length_k.py` | A | Run-length audit at each k (A9) | validity |
 | `selection/` | B | Three selectors, k sweep, held-out family | RQ1, RQ3 |
 | `closedset/` | B | Closed-set baselines at each k | RQ1 contrast |
 | `experiments/delay.py`, `experiments/sweep.py` | A | RQ1 delay-cost curves | **RQ1 (novel 1)** |
