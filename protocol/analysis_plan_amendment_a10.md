@@ -88,7 +88,7 @@ If no cell is testable, the paper has no confirmatory claim about delay. It repo
 
 [B: Do you agree to keep the A9 §7 primary and to state its power?]
 
-We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
+We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. The largest standard error in this table is 0.05. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
 
 | Usual delay | Signal | True inflation 1.5, confirmed (31 / 23) | True inflation 2, confirmed (31 / 23) | No change, confirmed (31 / 23) |
 |---|---|---|---|---|
@@ -98,7 +98,7 @@ We checked the power on synthetic delays before any real delay existed (results/
 | 60 s | stops | 0.81 / 0.42 | 0.91 / 0.51 | 0.09 / 0.03 |
 | 120 s | continues | 0.98 / 0.80 | 1.00 / 0.90 | 0.57 / 0.30 |
 | 120 s | stops | 0.12 / 0.01 | 0.14 / 0.01 | 0.00 / 0.00 |
-| 300 s | continues | 0.33 / 0.07 | 0.38 / 0.09 | 0.05 / 0.01 |
+| 300 s | continues | 0.34 / 0.07 | 0.44 / 0.10 | 0.05 / 0.01 |
 | 300 s | stops | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 |
 
 The main reason for the loss is censoring: 12 of the 31 attacks have 150 s or less between the delay origin and the capture end, and the median attacker is active for 93 s.
