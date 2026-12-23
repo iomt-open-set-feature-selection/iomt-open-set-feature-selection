@@ -37,7 +37,7 @@ We compute no delay, ρ or test output before both authors sign this text.
 | M3a. Detector state, censoring value, random draws | A | A, B |
 | M3b. Censoring and A9 §8 statistics | B | A, B |
 | Harm count | A | A, B |
-| Claim table | A | A, B |
+| Claim table and power | A | A, B |
 
 ## Order of steps
 
@@ -83,6 +83,14 @@ This table uses only the decisions of A9 §7. It adds no test. A "cell" is one s
 | M9 is "not assessable" for a capture | The claim stays. The same paragraph says that the splice was not cleared for this capture |
 
 If no cell is testable, the paper has no confirmatory claim about delay. It reports the audit, RQ6 and the descriptive delays.
+
+## Power of the primary analysis
+
+[B: Do you agree to keep the A9 §7 primary and to state its power?]
+
+We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). It depends on the usual delay at 39 features, which we do not know. With 31 attacks and a usual delay of 60 s, the tests confirm a true inflation of 1.5 in about all cells, and "no change" in about 9 of 10 cells. With a usual delay of 300 s, they confirm an inflation of 2 in about half of the cells, and "no change" almost never. The reason is censoring: 12 of the 31 captures leave 150 s or less after the delay origin, and the median attacker is active for 93 s.
+
+We keep the A9 §7 primary. The paper states this power beside the result. A cell without a confirmed result is "not shown", not "no difference". The delays are recorded in steps of 10 s, so each claim is about the recorded delay.
 
 ## a. Closed-set accuracy against audited delay (X1)
 
@@ -281,7 +289,7 @@ A's idea of an attacker who hides in the dropped features is an input.
 
 ## h. Testability
 
-[B: Do you agree with this paragraph? It is important.] A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. Each test needs at least 11 non-zero pairs, because the normal approximation is not reliable below that. No delay exists at this date.
+[B: Do you agree with this paragraph? It is important.] A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. The attainable minimum p is never smaller than 2/2^m for the difference test and 1/2^m for the equivalence test, where m is the number of non-zero pairs of that test. With Holm over 30, the difference test then needs 11 pairs and the equivalence test needs 10. The normal approximation alone can give a smaller value when many pairs are tied. No delay exists at this date.
 
 For the rest, testability is the A9 §7 definition. We count it for the primary analysis, and again without the captures that M9 rejects.
 A cell that is not testable uses the declared fallback: median, IQR and n.
@@ -373,6 +381,10 @@ A8 fixes the delay origin and the restart after an alarm. It does not fix how lo
 ## M3b. Censoring and A9 §8 statistics
 
 [B: your text.]
+
+**A9 §8(a), confidence intervals.** [B: Do you agree?] Only the broker has malformed_mqtt attacks, so about one third of the device resamples lose this family. A9 discards a refit that loses a factor level. We count the lost refits for each term: malformed_mqtt then gets no interval, and the other terms keep these refits.
+
+**A9 §8 worst case.** [B: Do you agree?] The censored pairs take the extreme rank against the direction of the estimate, for "longer" and for "earlier".
 
 **A9 §8(e), contiguous calibration.** [B: Do you agree?] We run it after the primary analysis, with its own passes and delays. It does not replace the primary. We decide before step 7 whether we run it, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
 
