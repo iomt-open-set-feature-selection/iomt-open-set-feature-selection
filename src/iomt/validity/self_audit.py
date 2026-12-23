@@ -1,5 +1,7 @@
 """RQ6 self-audit (amendment A10 section d), on the block scores saved by run_length_k.
 
+Section d is open with the co-author: Q4 (the saved block scores) and Q5 (the second-half count, `compare`).
+
     python -m iomt.validity.self_audit blind     # reject or not, per pass and device; then a person commits the file
     python -m iomt.validity.self_audit compare   # second-half alarms; refuses until that file is committed
 
@@ -38,7 +40,7 @@ LAMBDAS = (0.25, 0.5, 0.75, 1.0)
 RESAMPLES, QUANTILE = 200, 95
 BLOCK_LENGTHS = (30, 90)                    # primary, sensitivity; their rng parts are 2 and 3 (tune 0, audit 1)
 RNG_KEY = (20260101, 5)
-# A10 section d: a device is assessable if this share of its audit part holds min_alarms_for_audit expected alarms
+# A10 section d (open): a device is assessable if this share of its audit part holds min_alarms_for_audit expected alarms
 ASSESSABLE_SHARE = 1.0
 CAMERAS = ("Blink_Camera", "Ecobee_Camera", "M1T_Camera", "Owltron_Camera")    # the other audited devices are controls
 N_CONTROLS = 6
@@ -227,7 +229,7 @@ def _write(rows: list[dict], name: str) -> None:
 
 
 def reading(rows: list[dict], audited: set[str]) -> dict:
-    """The A10 section d rule on the k = 39, seed 0 rows.
+    """The A10 section d rule (open) on the k = 39, seed 0 rows.
 
     Returns {block length: (camera rejects, control rejects, separates)}."""
     out = {}
@@ -288,7 +290,7 @@ def compare(processes: int = 4) -> None:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="RQ6 self-audit (amendment A10 section d)")
+    ap = argparse.ArgumentParser(description="RQ6 self-audit (amendment A10 section d, open)")
     ap.add_argument("cmd", choices=["blind", "compare"])
     ap.add_argument("--processes", type=int, default=4)
     a = ap.parse_args(argv)
