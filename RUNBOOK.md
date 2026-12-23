@@ -110,7 +110,7 @@ Stops and recovery (the later steps show them):
 ### Run branch
 
 1. Cut `a/stage-2-runs` from `origin/main` after these are merged: PR #12, the rankings, the per-k run code, the splice check, PR #8 and the pin.
-2. Push each commit at once, but not the two per-k tables of step 4. After you commit the tables, push nothing more until the commits of step 5 are made (the blind file and, if A10 keeps the RQ1 prediction, the prediction output), because a push also sends the tables.
+2. Push each commit at once, but not the two per-k tables of step 4. After you commit the tables, push nothing more until the commits of step 5 are made (the blind file with the two decision rows and, if A10 keeps the RQ1 prediction, the prediction output), because a push also sends the tables.
 3. Merge `main` into this branch only when step 4 is finished.
 4. Never squash this branch.
 
@@ -175,11 +175,11 @@ Stops and recovery:
 python -m iomt.validity.self_audit blind
 ```
 
-Commit: `results/aggregated/rq6_self_audit.csv` and `results/aggregated/run_length_k_passes.sha256`.
+Commit: `results/aggregated/rq6_self_audit.csv`, `results/aggregated/run_length_k_passes.sha256` and the two decision rows in `protocol/CHANGELOG.md` (see below).
 
 If A10 keeps the RQ1 prediction: B commits the prediction output before anyone opens the per-k tables, and before step 8. It holds only the KL values and the predicted inflation. Do not commit it while step 4 runs. Push the two per-k tables only after this commit too.
 
-Before anyone opens the per-k tables, add two rows to `protocol/CHANGELOG.md` and commit them: one row for the decision on part m (reference subsets) and one row for the decision on A9 section 8(e). Each row says if we run that part. Their Change cells must not start with `A9,` or `A10,`.
+After the command, add two rows to `protocol/CHANGELOG.md`: one row for the decision on part m (reference subsets) and one row for the decision on A9 section 8(e). Each row says if we run that part. Their Change cells must not start with `A9,` or `A10,`. Commit the two rows in the same commit as the blind file, before you push.
 
 Stops and recovery:
 
@@ -287,7 +287,7 @@ Stops and recovery:
 Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 refuse to run.
 
 1. A and B agree to the reset.
-2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again.
+2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again. After a result is visible, this row alone is not sufficient: repeat the run only if the code or the data had a defect, write a new dated amendment that gives the reason, and report both results in the paper (A10, "New run").
 3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table and the delay tables from the commit and from disk:
 
 ```
