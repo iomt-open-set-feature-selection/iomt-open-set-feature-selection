@@ -88,7 +88,20 @@ If no cell is testable, the paper has no confirmatory claim about delay. It repo
 
 [B: Do you agree to keep the A9 §7 primary and to state its power?]
 
-We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). It depends on the usual delay at 39 features, which we do not know. With 31 attacks and a usual delay of 60 s, the tests confirm a true inflation of 1.5 in about all cells, and "no change" in about 9 of 10 cells. With a usual delay of 300 s, they confirm an inflation of 2 in about half of the cells, and "no change" almost never. The reason is censoring: 12 of the 31 captures leave 150 s or less after the delay origin, and the median attacker is active for 93 s.
+We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 attacks. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. We expect the real case to be between the two.
+
+| Usual delay | Signal | True inflation 1.5, confirmed | True inflation 2, confirmed | No change, confirmed |
+|---|---|---|---|---|
+| 30 s | continues | 1.00 | 1.00 | 0.97 |
+| 30 s | stops | 1.00 | 1.00 | 0.54 |
+| 60 s | continues | 1.00 | 1.00 | 0.92 |
+| 60 s | stops | 0.81 | 0.91 | 0.09 |
+| 120 s | continues | 0.98 | 1.00 | 0.57 |
+| 120 s | stops | 0.12 | 0.14 | 0.00 |
+| 300 s | continues | 0.33 | 0.38 | 0.05 |
+| 300 s | stops | 0.00 | 0.00 | 0.00 |
+
+The power is lower with fewer matched attacks. The main reason for the loss is censoring: 12 of the 31 captures leave 150 s or less after the delay origin, and the median attacker is active for 93 s.
 
 We keep the A9 §7 primary. The paper states this power beside the result. A cell without a confirmed result is "not shown", not "no difference". The delays are recorded in steps of 10 s, so each claim is about the recorded delay.
 
