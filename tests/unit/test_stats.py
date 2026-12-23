@@ -338,6 +338,39 @@ def test_leave_one_capture_out_miss_rates_unmatched(cfg, planted):
     assert S.unmatched(pairs.assign(status="unmatched_band")).n_pairs.sum() == len(pairs)
 
 
+def test_low_ceiling_is_a_ceiling_under_1_25(cfg):
+    delays, pairs, attacks = world(cfg)
+    delays["delay_s"] = 1000.0
+    delays["observable_s"] = 1250.0                                    # ceiling exactly 1.25: not low
+    a = attacks.attack_id[0]
+    delays.loc[delays.attack_id == a, "observable_s"] = 1240.0
+    rho = S.attack_rho(delays, pairs, attacks, cfg)
+    assert set(rho.attack_id[rho.low_ceiling]) == {a}
+
+
+@pytest.mark.parametrize("column", ["censoring_value_s", "delay_origin_t", "attacker_active_s", "observable_s"])
+def test_an_attack_has_one_value_per_fixed_column(cfg, column):
+    delays, pairs, attacks = world(cfg)
+    delays.loc[0, column] += 10
+    with pytest.raises(ValueError, match="one value per attack"):
+        S.attack_rho(delays, pairs, attacks, cfg)
+
+
+@pytest.mark.parametrize("k, held_out", [(6, "arp_spoofing"), (39, "recon")])
+def test_another_family_s_ranking_is_refused(cfg, k, held_out):
+    delays, pairs, attacks = world(cfg)
+    delays.loc[(delays.family == "recon") & (delays.k == k), "held_out_family"] = held_out
+    with pytest.raises(ValueError, match="another family's ranking"):
+        S.attack_rho(delays, pairs, attacks, cfg)
+
+
+def test_the_device_level_row_takes_the_median_of_each_device():
+    # median ratio 1.10 ... 1.17 on every device; the mean of the logs changes sign from device to device
+    ratios = [r for i in range(8) for r in (1.1 + 0.01 * i, 1.1 + 0.01 * i, 0.2 if i % 2 else 5.0)]
+    devices = [f"d{i}" for i in range(8) for _ in range(3)]
+    assert S.cell(table(ratios, devices=devices), 0.05 / 30, n_boot=0)["p_device"] == 2 / 2 ** 8
+
+
 def censor(rho, arm, attack, **where):
     """rho with one arm censored for one attack in the rows that match where."""
     hit = rho.attack_id == attack
