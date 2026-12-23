@@ -1,5 +1,6 @@
 """A9 per-k audit code on synthetic data only. Real streams are blocked by the autouse fixture."""
 import copy
+import io
 import json
 import subprocess
 import types
@@ -273,7 +274,8 @@ def test_check_ready_refuses_files_git_hides(monkeypatch):
 
 def test_check_ready_pins_the_rankings_tree_for_run_only(monkeypatch):
     fake_git(monkeypatch)
-    assert K.RANKINGS_TREE is None and K.check_ready(REV) is None          # reproduce does not need the pin
+    monkeypatch.setattr(K, "RANKINGS_TREE", None)                          # not the committed pin
+    assert K.check_ready(REV) is None                                       # reproduce does not need the pin
     for pin in (None, "x" * 40):
         monkeypatch.setattr(K, "RANKINGS_TREE", pin)
         with pytest.raises(SystemExit, match="pinned tree"):
@@ -295,6 +297,32 @@ def test_main_asks_for_the_pin_only_on_run(cmd, need, monkeypatch):
     with pytest.raises(SystemExit, match="stop"):
         K.main([cmd])
     assert seen == [REV, REV, need]                                         # HEAD resolved once, passed to both
+
+
+def test_require_committed(tmp_path, monkeypatch):
+    def git(*a):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a],
+                       cwd=tmp_path, check=True, capture_output=True, env=K._git_env())
+    monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    git("init", "-q")
+    git("config", "core.autocrlf", "true")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    out = tmp_path / "out.csv"
+    out.write_bytes(b"a,b\n1,2\n")
+    refused = lambda: pytest.raises(SystemExit, match="out.csv is not committed at HEAD and unchanged")
+    with refused():
+        K.require_committed("HEAD", out)                                    # on disk, missing at HEAD
+    git("add", "out.csv")
+    git("commit", "-q", "-m", "output")
+    assert K.require_committed("HEAD", out) is None
+    out.write_bytes(b"a,b\r\n1,2\r\n")                                       # git would store the same content
+    assert K.require_committed("HEAD", out) is None
+    out.write_bytes(b"a,b\n1,3\n")
+    with refused():
+        K.require_committed("HEAD", out)                                    # changed on disk
+    out.unlink()
+    with refused():
+        K.require_committed("HEAD", out)                                    # missing on disk
 
 
 # --- 2. refusal before any data ---------------------------------------------------------------
@@ -564,6 +592,8 @@ def e2e(monkeypatch, tmp_path, synth, cfg):
     monkeypatch.setattr(K, "_git", lambda *a: "g" * 40)                     # HEAD
     monkeypatch.setattr(K, "plan_sha", lambda rev: "p" * 64)
     monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: None)
+    monkeypatch.setattr(K, "require_signed", lambda rev: "s" * 64)
+    monkeypatch.setattr(K, "_head", lambda rev, path: None)                 # no RQ6 output at HEAD
     monkeypatch.setattr(K.load, "benign_segments", lambda: synth)
     for name in ("RAW", "AGG", "RANKINGS"):
         monkeypatch.setattr(K, name, tmp_path / name.lower())
@@ -577,6 +607,7 @@ def e2e(monkeypatch, tmp_path, synth, cfg):
     def git_show(old):
         def fake(cmd, **kw):
             assert cmd[:2] == ["git", "show"] and cmd[2].startswith(K.GATE5_COMMIT + ":") and kw["encoding"] == "utf-8"
+            assert kw["env"] == K._git_env()
             return types.SimpleNamespace(stdout=old.to_csv(index=False))
         monkeypatch.setattr(K.subprocess, "run", fake)
     return types.SimpleNamespace(tmp=tmp_path, gate5=gate5, calls=calls, git_show=git_show)
@@ -590,15 +621,27 @@ def test_main_run_end_to_end(e2e):
         ("none", "none", 39, 0), ("none", "none", 39, 1), ("mi", "recon", 6, 0), ("mi", "recon", 6, 1)}
     assert e2e.calls == [0, 1, 0, 1]
     assert (allrows.plan_sha256 == "p" * 64).all() and (allrows.git_sha == "g" * 40).all()
-    assert (allrows.protocol_sha256 == P.sha256()).all()
+    assert (allrows.protocol_sha256 == P.sha256()).all() and (allrows.a10_sha256 == "s" * 64).all()
     assert (allrows[allrows.k == 39].threshold_mode == "theory").any()
     assert not (allrows[allrows.k < 39].threshold_mode == "theory").any()
     assert sorted(f.name for f in (e2e.tmp / "raw").iterdir()) == [
-        "mi__recon__k6__s0.csv", "mi__recon__k6__s1.csv", "none__none__k39__s0.csv", "none__none__k39__s1.csv"]
+        f"{stem}.{ext}" for stem in ("mi__recon__k6__s0", "mi__recon__k6__s1", "none__none__k39__s0", "none__none__k39__s1")
+        for ext in ("csv", "npz")]
     pairs = pd.read_csv(e2e.tmp / "agg" / "run_length_k_pairs.csv")
     assert len(pairs) and set(pairs.k) == {6} and set(pairs.selector) == {"mi"}
     assert {"E", "false_alarms_per_hour", "false_alarms_per_hour_39", "status"} <= set(pairs.columns)
     assert (pairs.plan_sha256 == "p" * 64).all() and (pairs.git_sha == "g" * 40).all()
+    assert (pairs.a10_sha256 == "s" * 64).all()
+    assert K.read_pass("mi", "recon", 6, 1, folder=e2e.tmp / "raw")["tags"]["a10_sha256"] == "s" * 64
+
+
+def test_main_run_writes_the_two_tables_through_replace_pairs_last(e2e, monkeypatch):
+    e2e.git_show(e2e.gate5)
+    names, real = [], K._replace
+    monkeypatch.setattr(K, "_replace", lambda path, write: names.append(path.name) or real(path, write))
+    K.main(["run"])
+    assert names[-2:] == ["run_length_k.csv", "run_length_k_pairs.csv"]
+    assert sorted(f.name for f in (e2e.tmp / "agg").iterdir()) == names[-2:]
 
 
 def test_main_reads_block_size_calibration_and_inventory_once(e2e, monkeypatch):
@@ -641,3 +684,318 @@ def test_main_run_stops_when_the_reproduction_differs(e2e):
         K.main(["run"])
     assert e2e.calls == [0]                                                 # one pass, then stop
     assert not (e2e.tmp / "raw").exists() and not (e2e.tmp / "agg").exists()
+
+
+# --- 12. the pass files --------------------------------------------------------------------------
+
+def tags_for(**over):
+    return {"protocol_sha256": "1" * 64, "plan_sha256": "2" * 64, "a10_sha256": "5" * 64, "git_sha": "3" * 40,
+            "selector": "mi",
+            "held_out_family": "recon", "k": 12, "seed": 3} | over
+
+
+def save_pass(folder, cfg, segments, k=12, seed=3):
+    """audit_pass + write_pass, tagged as main tags them."""
+    feats = K.subset(shuffled(cfg, 1), k, cfg)
+    tags, kept = tags_for(k=k, seed=seed), {}
+    df = K.audit_pass(cfg, segments, feats, seed, keep=kept)
+    df = df.assign(selector="mi", held_out_family="recon", k=k, seed=seed,
+                   **{c: tags[c] for c in ("protocol_sha256", "plan_sha256", "a10_sha256", "git_sha")})
+    K.write_pass(df, kept, tags, feats, folder)
+    return df, kept, tags, feats
+
+
+@pytest.mark.parametrize("k", [12, 39])
+def test_keep_does_not_change_the_rows(synth, cfg, k):
+    feats, kept = K.subset(shuffled(cfg, 1), k, cfg), {}
+    plain = K.audit_pass(cfg, synth, feats, 2)
+    pd.testing.assert_frame_equal(K.audit_pass(cfg, synth, feats, 2, keep=kept), plain, check_exact=True)
+    assert list(kept) == ["a", "b", "broker"]                              # the device with too little data is absent
+    assert all(d["features"] == feats for d in kept.values())
+
+
+@pytest.mark.parametrize("k", [12, 39])
+def test_saved_pass_rebuilds_the_rows(synth, cfg, tmp_path, monkeypatch, k):
+    df, kept, tags, feats = save_pass(tmp_path, cfg, synth, k=k)
+    (tmp_path / f"mi__recon__k{k}__s3.csv").unlink()                        # read_pass must not need the CSV
+    monkeypatch.setattr(pd, "read_csv", lambda *a, **kw: pytest.fail("read_pass opened a CSV"))
+    got = K.read_pass("mi", "recon", k, 3, folder=tmp_path)
+    assert got["features"] == feats and got["tags"] == tags
+    assert list(got["tags"]) == ["protocol_sha256", "plan_sha256", "a10_sha256", "git_sha", "selector",
+                                 "held_out_family", "k", "seed"]
+    assert [type(v) for v in got["tags"].values()] == [str] * 6 + [int] * 2
+    assert list(got["devices"]) == ["a", "b", "broker"]
+    assert len(got["devices"]["a"]["audit"]) == 2 and len(got["devices"]["b"]["audit"]) == 1   # one list entry per segment
+    assert got["devices"]["a"]["rng_state"] == np.random.default_rng(3).bit_generator.state   # before the first device
+    calib, b = {"method": "mbb", "mbb_len_blocks": 10}, 10
+    gamma = float(P.require(cfg, "detectors.nominal_arl_windows")) / b
+    for dev, d in got["devices"].items():
+        for part in K.PARTS:
+            assert all(x.dtype == np.float64 and x.ndim == 1 for x in d[part])
+            assert all(np.array_equal(x, y) for x, y in zip(d[part], kept[dev][part], strict=True))
+        rows = df[(df.device_id == dev) & (df.threshold_mode == "calibrated")].set_index("detector")
+        rng = np.random.default_rng()
+        rng.bit_generator.state = d["rng_state"]
+        audit_seq, starts = RL.concat(d["audit"])
+        assert list(d["detectors"]) == list(rows.index)
+        for name, saved in d["detectors"].items():                          # the order of device_audit
+            det = RL.make(name, cfg).fit_reference(np.concatenate(d["ref"]))
+            cal = RL.calibrate_with(det, d["tune"], gamma, rng, **calib)
+            assert cal["h"] == rows.loc[name, "threshold"] == saved["h"]
+            assert saved["reached"] is bool(rows.loc[name, "calibration_reached"])
+            assert len(det.alarms(det.prepare(audit_seq, rng), saved["h"], starts)) == rows.loc[name, "alarms"]
+    if k == 39:                                                             # never the theory threshold
+        theory = df[(df.threshold_mode == "theory") & (df.device_id == "a")].threshold.iloc[0]
+        assert got["devices"]["a"]["detectors"]["conformal_e"]["h"] != theory
+
+
+def test_write_pass_writes_the_npz_before_the_csv(tmp_path, monkeypatch):
+    moved, real = [], K.os.replace
+    monkeypatch.setattr(K.os, "replace", lambda a, b: moved.append((a.name, b.name)) or real(a, b))
+    df = pd.DataFrame([tags_for()])
+    K.write_pass(df, {}, tags_for(), ["f"], tmp_path)
+    stem = "mi__recon__k12__s3"
+    assert moved == [(f"{stem}.npz.tmp", f"{stem}.npz"), (f"{stem}.csv.tmp", f"{stem}.csv")]
+    assert sorted(f.name for f in tmp_path.iterdir()) == [f"{stem}.csv", f"{stem}.npz"]
+
+    def crash(*a, **kw):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(K.np, "savez", crash)
+    with pytest.raises(KeyboardInterrupt):
+        K.write_pass(df, {}, tags_for(), ["f"], tmp_path / "new")
+    assert not (tmp_path / "new" / f"{stem}.csv").exists() and not (tmp_path / "new" / f"{stem}.npz").exists()
+
+
+def test_resumed_floats_are_exact(tmp_path):
+    x = np.random.default_rng(0).random(100_000) * 1e3
+    x[:50_000] *= 10.0 ** np.random.default_rng(1).integers(-300, 300, 50_000)
+    x[:6] = 1e9, np.inf, np.nan, 5e-324, np.finfo(float).max, 0.1 + 0.2
+    K.write_pass(pd.DataFrame({"x": x}).assign(**tags_for()), {}, tags_for(), ["f"], tmp_path)
+    got = K.resume_pass(tags_for(), tmp_path)
+    assert np.array_equal(got.x.to_numpy(), x, equal_nan=True)
+
+
+def test_resume_keeps_text_tags_that_look_like_numbers(tmp_path):
+    tags = tags_for(git_sha="1" * 39 + "7", plan_sha256="12e4", a10_sha256="13e4")
+    K.write_pass(pd.DataFrame([tags]), {}, tags, ["f"], tmp_path)
+    assert K.resume_pass(tags, tmp_path) is not None
+
+
+def test_resume_refuses_missing_damaged_or_retagged_files(tmp_path):
+    tags = tags_for()
+    npz, csv = tmp_path / "mi__recon__k12__s3.npz", tmp_path / "mi__recon__k12__s3.csv"
+    kept = {"a": {"ref": [np.arange(50.0)], "tune": [np.arange(50.0)], "audit": [np.arange(50.0)],
+                  "rng_state": "{}", "detectors": {}}}
+
+    def fresh():
+        K.write_pass(pd.DataFrame([tags, tags]), kept, tags, ["f"], tmp_path)
+    fresh()
+    assert len(K.resume_pass(tags, tmp_path)) == 2
+    good = npz.read_bytes()
+    flipped = bytearray(good)
+    flipped[good.index(np.arange(50.0).tobytes()) + 17] ^= 1                # one bit inside a score array
+    for path, data in ((npz, None), (csv, None), (npz, b""), (npz, b"junk"), (npz, good[:len(good) // 2]),
+                       (npz, bytes(flipped)), (csv, b""), (csv, b"a,b\n1,2\n"), (csv, csv.read_bytes().split(b"\n")[0] + b"\n")):
+        fresh()
+        path.unlink() if data is None else path.write_bytes(data)
+        assert K.resume_pass(tags, tmp_path) is None, (path.suffix, data and data[:20])
+    for tag in tags:
+        other = 99 if tag in ("k", "seed") else "9" * 40
+        fresh()                                                             # the CSV carries another value
+        pd.DataFrame([tags, tags | {tag: other}]).to_csv(csv, index=False)
+        assert K.resume_pass(tags, tmp_path) is None, tag
+        K.write_pass(pd.DataFrame([tags, tags | {tag: other}]), kept, tags, ["f"], tmp_path)    # the hash matches this CSV
+        assert K.resume_pass(tags, tmp_path) is None, tag
+        fresh()                                                             # the npz carries another value
+        K.write_pass(pd.DataFrame([tags, tags]), kept, tags, ["f"], tmp_path / "other")   # same CSV bytes, same hash
+        with np.load(tmp_path / "other" / npz.name) as z:
+            arrays = dict(z)
+        meta = json.loads(arrays["meta"].item())
+        meta["tags"][tag] = other
+        arrays["meta"] = np.array(json.dumps(meta))
+        with open(npz, "wb") as f:
+            np.savez(f, **arrays)
+        assert K.resume_pass(tags, tmp_path) is None, tag
+
+
+@pytest.mark.parametrize("damage", [lambda b: b.replace(b",30", b",31", 1),          # one alarm cell edited
+                                    lambda b: b"".join(b.splitlines(keepends=True)[:-1])],  # the last row gone
+                         ids=["edited_cell", "missing_last_row"])
+def test_resume_refuses_a_csv_that_differs_from_the_saved_hash(tmp_path, capsys, damage):
+    tags = tags_for()
+    K.write_pass(pd.DataFrame([tags | {"alarms": 30}, tags | {"alarms": 40}]), {}, tags, ["f"], tmp_path)
+    csv = tmp_path / "mi__recon__k12__s3.csv"
+    assert list(K.resume_pass(tags, tmp_path).alarms) == [30, 40] and capsys.readouterr().out == ""
+    bad = damage(csv.read_bytes())
+    assert bad != csv.read_bytes() and len(pd.read_csv(io.BytesIO(bad)))       # still a readable table with the tags
+    csv.write_bytes(bad)
+    assert K.resume_pass(tags, tmp_path) is None
+    assert capsys.readouterr().out.startswith("mi__recon__k12__s3: saved pass not used, ValueError: the CSV does not match")
+
+
+def test_resume_prints_one_line_for_a_saved_file_it_cannot_use_and_nothing_for_none(tmp_path, capsys):
+    tags, stem = tags_for(), "mi__recon__k12__s3"
+    assert K.resume_pass(tags, tmp_path) is None and capsys.readouterr().out == ""      # nothing saved
+    for ext, data in (("npz", b"junk"), ("csv", b"a,b\n1,2\n")):                         # damaged, then half saved
+        (tmp_path / f"{stem}.{ext}").write_bytes(data)
+        assert K.resume_pass(tags, tmp_path) is None
+        out = capsys.readouterr().out.splitlines()
+        assert len(out) == 1 and out[0].startswith(f"{stem}: saved pass not used, ") and "Error: " in out[0]
+        (tmp_path / f"{stem}.{ext}").unlink()
+    K.write_pass(pd.DataFrame([tags]), {}, tags, ["f"], tmp_path)
+    assert K.resume_pass(tags | {"git_sha": "4" * 40}, tmp_path) is None               # saved by another commit
+    assert capsys.readouterr().out == f"{stem}: saved pass not used, ValueError: the npz has other tags\n"
+
+
+# --- 13. resume through main(["run"]) ------------------------------------------------------------
+
+def tables(e2e):
+    return [(e2e.tmp / "agg" / n).read_bytes() for n in ("run_length_k.csv", "run_length_k_pairs.csv")]
+
+
+@pytest.fixture
+def unreached(e2e, monkeypatch):
+    """cusum never reaches calibration, so a saved CSV holds True, False and empty cells in one column."""
+    real = RL.calibrate_with
+    monkeypatch.setattr(RL, "calibrate_with",
+                        lambda det, *a, **kw: real(det, *a, **kw) | ({"reached": False} if det.name == "cusum" else {}))
+    e2e.git_show(RL.run(K.P.load())[1].assign(selector="none", k=39, seed=0))
+    return e2e
+
+
+def test_interrupted_and_full_runs_give_byte_identical_tables(unreached, monkeypatch, tmp_path):
+    e2e = unreached
+    K.main(["run"])
+    full = tables(e2e)
+    assert b"unmatched_calibration" in full[1]
+    K.main(["run"])                                                         # everything saved: only the base is recomputed
+    assert e2e.calls == [0, 1, 0, 1, 0] and tables(e2e) == full
+
+    for name in ("RAW", "AGG"):
+        monkeypatch.setattr(K, name, tmp_path / f"cut_{name.lower()}")
+    spy = K.audit_pass
+
+    def dies_at_the_third_pass(*a, **kw):
+        if len(e2e.calls) == 2:
+            raise KeyboardInterrupt
+        return spy(*a, **kw)
+    monkeypatch.setattr(K, "audit_pass", dies_at_the_third_pass)
+    e2e.calls.clear()
+    with pytest.raises(KeyboardInterrupt):
+        K.main(["run"])
+    monkeypatch.setattr(K, "audit_pass", spy)
+    e2e.calls.clear()
+    K.main(["run"])
+    assert e2e.calls == [0, 0, 1]                                           # base, then the two passes not yet saved
+    assert [(tmp_path / "cut_agg" / n).read_bytes() for n in ("run_length_k.csv", "run_length_k_pairs.csv")] == full
+
+
+def test_run_recomputes_a_damaged_or_stale_pass(e2e, monkeypatch):
+    e2e.git_show(e2e.gate5)
+    K.main(["run"])
+    full = tables(e2e)
+    (e2e.tmp / "raw" / "mi__recon__k6__s1.npz").write_bytes(b"junk")
+    e2e.calls.clear()
+    K.main(["run"])
+    assert e2e.calls == [0, 1] and tables(e2e) == full
+    monkeypatch.setattr(K, "_git", lambda *a: "h" * 40)                     # another commit: every tag is stale
+    e2e.calls.clear()
+    K.main(["run"])
+    assert e2e.calls == [0, 1, 0, 1]
+    assert K.read_pass("none", "none", 39, 0, folder=e2e.tmp / "raw")["tags"]["git_sha"] == "h" * 40
+
+
+def test_only_run_asks_for_the_signed_a10(e2e, monkeypatch):
+    e2e.git_show(e2e.gate5)
+    seen = []
+
+    def unsigned(rev):
+        seen.append(rev)
+        raise SystemExit("unsigned")
+    monkeypatch.setattr(K, "require_signed", unsigned)
+    reads, real = [], K.load.benign_segments
+    monkeypatch.setattr(K.load, "benign_segments", lambda: reads.append(1) or real())
+    with pytest.raises(SystemExit, match="unsigned"):
+        K.main(["run"])
+    assert seen == ["g" * 40] and e2e.calls == [] and reads == []           # refused before any data is read
+    K.main(["reproduce"])
+    assert len(seen) == 1 and e2e.calls == [0] and reads == [1]
+
+
+@pytest.mark.parametrize("where", ["on disk", "at HEAD"])
+def test_run_stops_once_the_rq6_output_exists(e2e, monkeypatch, where):
+    e2e.git_show(e2e.gate5)
+    if where == "on disk":
+        (e2e.tmp / "agg").mkdir()
+        (e2e.tmp / "agg" / "rq6_self_audit.csv").write_text("x", encoding="utf-8")
+    else:                                                                   # the file is gone from the tree
+        monkeypatch.setattr(K, "_head", lambda rev, path: b"x" if (rev, path) == ("g" * 40, K.RQ6) else None)
+    reads, real = [], K.load.benign_segments
+    monkeypatch.setattr(K.load, "benign_segments", lambda: reads.append(1) or real())
+    with pytest.raises(SystemExit, match="rq6_self_audit.csv exists: it was made from the saved passes"):
+        K.main(["run"])
+    assert e2e.calls == [] and reads == [] and not (e2e.tmp / "raw").exists()
+    K.main(["reproduce"])                                                   # writes no pass, so it still works
+    assert e2e.calls == [0]
+
+
+# --- 14. require_signed --------------------------------------------------------------------------
+
+def a10_files(tmp_path, monkeypatch, text="# A10\n", rows=("A10, delays. plan {sha}",), approved="A, B", why="y",
+              extra_cell="", log=True):
+    plan = tmp_path / "analysis_plan_amendment_a10.md"
+    plan.write_bytes(text.encode())
+    sha = P.sha256(plan)
+    lines = ["| Date | Version | Change | Why | Approved by | Invalidates |", "|---|---|---|---|---|---|"]
+    lines += [f"| 2027-01-02 | 2 | {r.format(sha=sha)} | {why.format(sha=sha)} | {approved} | none |{extra_cell}" for r in rows]
+    (tmp_path / "CHANGELOG.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    files = {"protocol/analysis_plan_amendment_a10.md": plan}
+    if log:
+        files["protocol/CHANGELOG.md"] = tmp_path / "CHANGELOG.md"
+
+    def head(rev, path):
+        assert rev == REV
+        return files[path].read_bytes() if path in files and files[path].exists() else None
+    monkeypatch.setattr(K, "_head", head)
+    return sha
+
+
+def test_require_signed_accepts_the_signed_amendment(tmp_path, monkeypatch):
+    sha = a10_files(tmp_path, monkeypatch)
+    assert K.require_signed(REV) == sha
+    sha = a10_files(tmp_path, monkeypatch, approved="A, B (B: 2 Jan, PR #9)", text="# A10\nsee [A] and (B)\n",
+                    rows=("A10 splice rule, plan " + "0" * 64, "A10, delays. plan {sha}", "A9, per-k. plan " + "1" * 64))
+    assert K.require_signed(REV) == sha                                     # the splice rule row is another amendment
+    plan = tmp_path / "analysis_plan_amendment_a10.md"
+    plan.write_bytes(b"\xef\xbb\xbf" + plan.read_bytes().replace(b"\n", b"\r\n"))
+    assert K.require_signed(REV) == sha
+
+
+@pytest.mark.parametrize("kw,msg", [
+    ({"rows": ()}, "exactly one A10 row"),
+    ({"rows": ("A10 splice rule, plan {sha}",)}, "exactly one A10 row"),
+    ({"rows": ("A10, x {sha}", "A10, y {sha}")}, "exactly one A10 row"),
+    ({"rows": ("A9, x {sha}",)}, "exactly one A10 row"),
+    ({"extra_cell": " more |"}, "exactly 6 cells"),
+    ({"rows": ("A10, delays",), "why": "{sha}"}, "exactly one hash"),
+    ({"rows": ("A10, plan " + "0" * 64,)}, "exactly one hash"),
+    ({"rows": ("A10, plan {sha} and " + "0" * 64,)}, "exactly one hash"),
+    ({"approved": "A"}, "A10 row is not approved"),
+    ({"approved": "A (2 Jan); B pending"}, "not approved"),
+    ({"approved": "A, B (B: TBD)"}, "not approved"),
+    ({"text": "value: [B to confirm]\n"}, "marker"),
+    ({"text": "value: [B: horizon]\n"}, "marker"),
+    ({"text": "value: [A: horizon]\n"}, "marker"),
+    ({"log": False}, "CHANGELOG.md missing"),
+])
+def test_require_signed_refuses(tmp_path, monkeypatch, kw, msg):
+    a10_files(tmp_path, monkeypatch, **kw)
+    with pytest.raises(SystemExit, match=msg):
+        K.require_signed(REV)
+
+
+def test_require_signed_refuses_a_missing_amendment(tmp_path, monkeypatch):
+    a10_files(tmp_path, monkeypatch)
+    (tmp_path / "analysis_plan_amendment_a10.md").unlink()
+    with pytest.raises(SystemExit, match="analysis_plan_amendment_a10.md missing"):
+        K.require_signed(REV)
