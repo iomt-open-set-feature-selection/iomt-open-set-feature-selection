@@ -1,0 +1,332 @@
+"""Known answers for iomt.analysis.stats, on synthetic tables only."""
+import subprocess
+from itertools import product
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy.stats import wilcoxon
+
+from iomt import protocol as P
+from iomt.analysis import stats as S
+from iomt.validity import run_length_k as K
+
+DEVICES = ["broker", "Blink_Camera", "Ecobee_Camera", "M1T_Camera", "Owltron_Camera", "SenseU", "Pager", "Singcall"]
+NOT_CONFIRMED = {"broker", "Singcall"}
+RECON_SIZES = [8, 8, 6, 3, 3, 2, 1]
+PLAN, A10 = "p" * 64, "a" * 64
+
+
+def direct(d, method, alternative="two-sided"):
+    return wilcoxon(d, zero_method="pratt", correction=False, method=method, alternative=alternative).pvalue
+
+
+def table(ratios, num=(), den=(), devices=None):
+    """One cell's admitted attacks; num and den are the positions censored in that arm."""
+    n = len(ratios)
+    return pd.DataFrame({"attack_id": [f"a{i:02d}" for i in range(n)],
+                         "device_id": devices or [DEVICES[i % 8] for i in range(n)], "ratio": np.asarray(ratios, float),
+                         "cens_num": [i in num for i in range(n)], "cens_den": [i in den for i in range(n)],
+                         "not_confirmed": False})
+
+
+def world(cfg, effect="planted"):
+    """(delays, pairs, attacks). planted: every k < 39 delay is doubled; null: log rho is symmetric about 0."""
+    rng = np.random.default_rng(5)
+    detectors, selectors, ks = S._grid(cfg)
+    attacks = []
+    for c, size in enumerate(RECON_SIZES):
+        attacks += [("recon", f"attacks/train/recon_{c}", d) for d in DEVICES[:size]]
+    attacks += [("arp_spoofing", "attacks/train/arp", d) for d in DEVICES[1:6]]
+    attacks += [("malformed_mqtt", f"attacks/{s}/mqtt", "broker") for s in ("train", "test")]
+    attacks = pd.DataFrame([{"attack_id": f"{f}__{c.replace('/', '_')}__{d}", "family": f, "capture_id": c,
+                             "device_id": d, "first_attacker_packet_after_capture_start_s": 100.5,
+                             "attacker_active_s": 900.0, "counts": True} for f, c, d in attacks])
+    base = {a: int(rng.integers(3, 30)) * 10.0 for a in attacks.attack_id}
+    half = {a: (-1) ** i * (i // 2 + 1) * 0.005 for i, a in enumerate(attacks.attack_id)}
+    tags = {"protocol_sha256": P.sha256(), "plan_sha256": PLAN, "a10_sha256": A10, "git_sha": "g" * 40}
+    delays = []
+    for a in attacks.itertuples():
+        for det, (s, k), seed in product(detectors, [("none", 39)] + list(product(selectors, ks)),
+                                         cfg["selection"]["seeds"]):
+            delay = base[a.attack_id]
+            if k < 39:
+                delay *= 2.0 if effect == "planted" else float(np.exp(half[a.attack_id]))
+            delays.append({"attack_id": a.attack_id, "family": a.family, "device_id": a.device_id, "detector": det,
+                           "selector": s, "held_out_family": a.family if k < 39 else "none", "k": k, "seed": seed,
+                           "delay_s": delay, "detected_within_horizon": True, "censoring_value_s": 1800.0,
+                           "delay_origin_t": 100.0, "attacker_active_s": 900.0, "observable_s": 2000.0} | tags)
+    pairs = []
+    for dev, det, s, fam, k in product(DEVICES, detectors, selectors, K.families(cfg), ks):
+        pairs.append({"device_id": dev, "detector": det, "selector": s, "held_out_family": fam, "k": k,
+                      "alarms": 100, "alarms_39": 100, "ratio": 1000 / 100 / 180, "ratio_39": 1000 / 100 / 180,
+                      "false_alarms_per_hour": float(rng.uniform(1, 3)), "false_alarms_per_hour_39": 2.0,
+                      "not_confirmed": dev in NOT_CONFIRMED, "status": "matched"} | tags)
+    return pd.DataFrame(delays), pd.DataFrame(pairs), attacks
+
+
+@pytest.fixture(scope="module")
+def planted(cfg):
+    delays, pairs, attacks = world(cfg)
+    return delays, pairs, attacks, S.attack_rho(delays, pairs, attacks, cfg)
+
+
+def set_alarms(pairs, where, alarms, band):
+    """Give the selected pairs another alarm count, with the ratio and status that go with it."""
+    pairs = pairs.copy()
+    pairs.loc[where, "alarms"] = alarms
+    pairs.loc[where, "ratio"] = 1000 / alarms / 180
+    pairs.loc[where, "status"] = "matched" if K.in_band(100, alarms, band) else "unmatched_band"
+    return pairs
+
+
+# --- the test itself ---------------------------------------------------------------------------
+
+def test_signed_rank_paths_against_scipy():
+    d = np.log(np.linspace(1.01, 2.0, 12))
+    assert S.signed_rank(d) == direct(d, "exact") == 2 / 2 ** 12
+    mixed = d * np.r_[-1, -1, np.ones(10)]
+    assert S.signed_rank(mixed) == direct(mixed, "exact")
+    assert S.signed_rank(mixed, "greater") == direct(mixed, "exact", "greater")
+    ties = np.round(np.r_[mixed, mixed[:3], 0.0], 12)
+    assert S.signed_rank(ties) == direct(ties, "approx") != direct(ties, "exact")
+    long = np.arange(1, 52) * np.where(np.arange(51) % 3 == 0, -0.001, 0.001)
+    assert S.signed_rank(long) == direct(long, "approx")
+
+
+def test_hand_computed():
+    assert S.signed_rank([1, 2, 3, 4, 5]) == 0.0625                      # 2 of the 32 sign patterns
+    assert S.hodges_lehmann(np.array([1.0, 2.0, 4.0])) == 2.25           # Walsh 1, 1.5, 2, 2.5, 3, 4
+    # ascending .005 .01 .03 .04, times 4 3 2 1, then the running maximum
+    assert S.holm([0.01, 0.04, 0.03, 0.005], 4) == pytest.approx([0.03, 0.06, 0.06, 0.02])
+    assert S.holm([0.001, np.nan, 0.5], 30) == pytest.approx([0.03, np.nan, 1.0], nan_ok=True)
+
+
+def test_hl_interval_equals_plain_resampling():
+    d = np.random.default_rng(1).normal(size=11)
+    devices = np.array(list("aaabbccddde"))
+    names = np.unique(devices)
+    draws = np.random.default_rng(S.SEED).integers(len(names), size=(200, len(names)))
+    medians = [S.hodges_lehmann(np.concatenate([d[devices == names[i]] for i in row])) for row in draws]
+    assert S.hl_interval(d, devices, 200) == pytest.approx(np.percentile(medians, [5, 95]))
+
+
+def test_equal_ratios_tie_and_the_margin_is_a_zero():
+    assert S.zeros_ties(S._r(np.log([1.5, 2 / 3, 2.0]))) == (0, 2)
+    for margin in (1.25, 0.8):
+        row = S.cell(table([12.5 / 10 if margin > 1 else 8 / 10] * 13), 0.05 / 30, n_boot=0)
+        assert row["p_tost"] == 1.0
+        assert row["tost_zeros_high" if margin > 1 else "tost_zeros_low"] == 13
+
+
+def test_all_zero_pairs():
+    row = S.cell(table([1.0] * 13), 0.05 / 30, n_boot=0)
+    assert (row["zeros"], row["share_rho_1"], row["p_diff"], row["min_p_diff"]) == (13, 1.0, 1.0, 1.0)
+    out = S.correct([row], 30, P.load()).iloc[0]
+    assert out.diff_result == out.tost_result == "not testable at this n"
+
+
+@pytest.mark.parametrize("n, zeros, testable", [(10, 0, False), (11, 0, True), (13, 0, True), (13, 3, False)])
+def test_testability(n, zeros, testable):
+    ratios = [1.0] * zeros + list(1.01 + 0.01 * np.arange(n - zeros))
+    row = S.cell(table(ratios), 0.05 / 30, n_boot=0)
+    assert row["testable_diff"] == testable and row["testable_tost"] == testable
+    if not zeros:
+        assert row["min_p_diff"] == 2 / 2 ** n and row["min_p_tost"] == 1 / 2 ** n
+
+
+def test_tost_inside_the_margin():
+    out = S.correct([S.cell(table(1.01 + 0.01 * np.arange(13)), 0.05 / 30, n_boot=0)], 30, P.load()).iloc[0]
+    assert out.p_tost == 1 / 2 ** 13 and out.tost_result == "equivalent" and out.diff_result == "H0 rejected"
+
+
+def test_censoring():
+    ratios = 2.0 + 0.1 * np.arange(14)
+    row = S.cell(table(ratios, num={0, 1, 2}, den={0, 3}), 0.05 / 30, n_boot=0)
+    assert (row["n_admitted"], row["n_censored_both"], row["n_censored_num_only"], row["n_censored_den_only"],
+            row["n"]) == (14, 1, 2, 1, 13)
+    assert row["p_diff"] == 2 / 2 ** 13
+    # worst case: the one 39-censored pair (position 2 once pair 0 is gone) gets the most negative value
+    d = np.log(ratios[1:])
+    d[2] = -10.0
+    assert row["p_diff_worst"] == direct(d, "exact") > row["p_diff"]
+    assert row["p_diff_no_num_censored"] == 2 / 2 ** 11 and row["p_diff_no_den_censored"] == 2 / 2 ** 12
+
+
+def test_worst_case_tost_ranks_the_opposing_group_highest():
+    ratios = 1.01 + 0.01 * np.arange(13)
+    row = S.cell(table(ratios, num={0}, den={1}), 0.05 / 30, n_boot=0)
+    # each one-sided test: the pair against the claim holds the largest rank, so p = P(T+ <= 91 - 13)
+    against = np.arange(1, 14.0)
+    against[-1] *= -1
+    assert row["p_tost"] == 1 / 2 ** 13
+    assert row["p_tost_worst"] == direct(against, "exact", "greater") > row["p_tost"]
+
+
+def test_fewer_than_five_attacks_and_min_nonzero():
+    row = S.cell(table([2.0, 3.0, 4.0, 5.0]), 0.05 / 30)
+    assert not row["tested"] and np.isnan(row["p_diff"]) and row["ratio_median"] == 3.5
+    ten = table(1.01 + 0.01 * np.arange(10))
+    assert S.cell(ten, 0.05 / 30, n_boot=0, min_nonzero=11)["tested"] is False
+
+
+# --- rho and the tables ------------------------------------------------------------------------
+
+def test_rho_seed_average_and_censoring(cfg):
+    delays, pairs, attacks = world(cfg)
+    a = attacks.attack_id.iloc[0]
+    one = (delays.attack_id == a) & (delays.detector == "conformal_e")
+    k6 = one & (delays.selector == "mi") & (delays.k == 6)
+    delays.loc[k6, "delay_s"] = [10.0, 20.0, 30.0, 40.0, np.nan]
+    delays.loc[k6 & (delays.seed == 4), "detected_within_horizon"] = False
+    delays.loc[one & (delays.k == 39), "delay_s"] = 190.0
+    rho = S.attack_rho(delays, pairs, attacks, cfg)
+    row = rho[(rho.attack_id == a) & (rho.detector == "conformal_e") & (rho.selector == "mi") & (rho.k == 6)].iloc[0]
+    assert row.delay_k_s == (10 + 20 + 30 + 40 + 1800) / 5 and row.delay_39_s == 190
+    assert row.rho == 380 / 190 and row.ceiling == 2000 / 190
+    assert row.censored_k and row.n_seeds_missed_k == 1 and not row.censored_39
+
+
+def test_bad_rows_raise(cfg):
+    delays, pairs, attacks = world(cfg)
+    with pytest.raises(ValueError, match="missing"):
+        S.attack_rho(delays.drop(index=7), pairs, attacks, cfg)
+    with pytest.raises(ValueError, match="duplicate delay"):
+        S.attack_rho(pd.concat([delays, delays.iloc[[7]]]), pairs, attacks, cfg)
+    with pytest.raises(ValueError, match="duplicate rows in the pairs"):
+        S.attack_rho(delays, pd.concat([pairs, pairs.iloc[[0]]]), attacks, cfg)
+    with pytest.raises(ValueError, match="status"):
+        S.attack_rho(delays, pairs.assign(status="unmatched_band"), attacks, cfg)
+
+
+def test_planted_effect_is_found_and_a_null_is_not(cfg, planted):
+    found = S.primary(planted[3], cfg, n_boot=0)
+    assert len(found) == 30 and (found.diff_result == "H0 rejected").all() and np.allclose(found.hl_ratio, 2)
+    assert (found.tost_result == "equivalence not shown").all()
+    null = S.primary(S.attack_rho(*world(cfg, "null"), cfg), cfg, n_boot=0)
+    assert (null.diff_result == "H0 not rejected").all() and (null.tost_result == "equivalent").all()
+
+
+def test_row_order_does_not_change_the_result(cfg):
+    delays, pairs, attacks = world(cfg, "null")
+    mixed = [t.sample(frac=1, random_state=3).reset_index(drop=True) for t in (delays, pairs, attacks)]
+    a, b = S.attack_rho(delays, pairs, attacks, cfg), S.attack_rho(*mixed, cfg)
+    pd.testing.assert_frame_equal(a, b)
+    pd.testing.assert_frame_equal(S.primary(a, cfg, 50), S.primary(b.sample(frac=1, random_state=4), cfg, 50))
+
+
+def test_rq1_holm_families(cfg, planted):
+    out = S.rq1(planted[3], cfg, n_boot=0)
+    assert out.analysis.value_counts().to_dict() == {"secondary": 240, "primary": 30}
+    assert out.analysis.iloc[:30].eq("primary").all()
+    first, later = out.iloc[0], out[(out.analysis == "secondary") & (out.family == "arp_spoofing")].iloc[0]
+    assert first.p_diff_holm == pytest.approx(30 * first.p_diff)
+    assert later.p_diff_holm == pytest.approx(6 * later.p_diff)                 # 5 attacks: p = 1/16
+    assert first.p_diff_holm_all == pytest.approx(270 * first.p_diff)
+    assert (out[out.family == "malformed_mqtt"].diff_result == "descriptive").all()
+    # the device-level row cannot reach 0.05/30 on 8 devices, but is reported
+    assert first.p_device == direct(np.full(8, 0.693147180560), "approx") > 0.05 / 30
+
+
+def test_rq3(cfg, planted):
+    delays, pairs, attacks, _ = planted
+    where = (pairs.selector == "random") & (pairs.k == 6)
+    pairs = set_alarms(pairs, where, 90, K.band_from(cfg))                      # r(mi)/r(random) = 0.9
+    pairs = set_alarms(pairs, (pairs.selector == "mi") & (pairs.k == 6), 120, K.band_from(cfg))   # 0.75: outside
+    out = S.rq3(S.attack_rho(delays, pairs, attacks, cfg), cfg, n_boot=0)
+    assert len(out) == 3 * 3 * 60
+    cellof = lambda s1, s2, k: out[(out.detector == "conformal_e") & (out.family == "recon") & (out.selector_1 == s1)
+                                   & (out.selector_2 == s2) & (out.k == k)].iloc[0]
+    assert cellof("mi", "random", 6).n_admitted == 0
+    assert cellof("lgbm_importance", "random", 6).n_admitted == 31
+    same = cellof("mi", "lgbm_importance", 9)
+    assert same.zeros == 31 and same.p_diff == 1
+
+
+def test_wider_band_and_other_sensitivities(cfg, planted):
+    delays, pairs, attacks, _ = planted
+    where = (pairs.detector == "conformal_e") & (pairs.selector == "mi") & (pairs.k == 6)
+    pairs = set_alarms(pairs, where, 140, K.band_from(cfg))          # r_k/r_39 = 5/7: inside [2/3, 3/2] only
+    rho = S.attack_rho(delays, pairs, attacks, cfg)
+    out = S.sensitivities(delays, pairs, attacks, rho, cfg, n_boot=0)
+    n = out.set_index(["analysis", "selector", "k"]).n
+    assert n["band_two_thirds", "mi", 6] == 31 and S.primary(rho, cfg, 0).set_index(["selector", "k"]).n["mi", 6] == 0
+    assert n["without_not_confirmed", "mi", 9] == 31 - rho.drop_duplicates("attack_id").query(
+        "family == 'recon' and not_confirmed").shape[0]
+    assert n["matched_at_every_k", "mi", 9] == 0 and n["matched_at_every_k", "random", 9] == 31
+
+
+def test_activity_censoring(cfg):
+    delays, pairs, attacks = world(cfg)
+    delays["attacker_active_s"], attacks["attacker_active_s"] = 5.0, 5.0
+    rho = S.attack_rho(delays, pairs, attacks, cfg, activity=True)
+    assert (rho.censoring_value_s == 15.5).all()                     # 100.5 + 5 - 100 + 10
+    assert rho.censored_k.all() and rho.censored_39.all()            # every delay is 30 s or more
+    out = S.primary(rho, cfg, n_boot=0)
+    assert (out.n_censored_both == 31).all() and (out.diff_result == "descriptive").all()
+
+
+def test_second_analysis(cfg, planted):
+    rho = planted[3]
+    first = S.primary(rho, cfg, n_boot=0)
+    out = S.second_analysis(rho, first, cfg, ["attacks/train/recon_0"], n_boot=0)
+    assert (out.n == 23).all() and (out.diff_claim == "holds in both").all()
+    assert (out.tost_claim == "no primary claim").all()
+    assert (out.primary_n == 31).all() and (out.primary_diff_result == "H0 rejected").all()
+    few = S.second_analysis(rho, first, cfg, [f"attacks/train/recon_{c}" for c in (0, 1, 2)], n_boot=0)
+    assert (few.n == 9).all() and (few.diff_result == "descriptive").all()
+    assert (few.diff_claim == "primary claim not confirmed").all()
+
+
+def test_leave_one_capture_out_miss_rates_unmatched(cfg, planted):
+    delays, pairs, attacks, rho = planted
+    out = S.leave_one_capture_out(rho, S.primary(rho, cfg, n_boot=0), cfg)
+    assert len(out) == 30 and (out.n_runs == 7).all() and (out.n_diff_changes == 0).all()
+    assert np.allclose(out.hl_ratio_min, 2) and np.allclose(out.hl_ratio_max, 2)
+    rates = S.miss_rates(rho).set_index(["detector", "selector", "family", "k"])
+    row = rates.loc["cusum", "none", "recon", 39]
+    assert (row.n_missed, row.n_attacks, row.ci_low) == (0, 31, 0)
+    assert row.ci_high == pytest.approx(1 - 0.025 ** (1 / 31))
+    assert S.unmatched(pairs).empty
+    assert S.unmatched(pairs.assign(status="unmatched_band")).n_pairs.sum() == len(pairs)
+
+
+# --- the run -----------------------------------------------------------------------------------
+
+def test_run_needs_committed_inputs(cfg, tmp_path, monkeypatch):
+    delays, pairs, attacks = world(cfg)
+    for rel, t in zip(S.INPUTS, (delays, pairs, attacks)):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        t.to_csv(tmp_path / rel, index=False)
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a],
+                                    cwd=tmp_path, check=True, capture_output=True, env=K._git_env())
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "x")
+    monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(K, "AGG", tmp_path / "results" / "aggregated")
+    monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
+    monkeypatch.setattr(K, "check_ready", lambda rev: None)
+    monkeypatch.setattr(S, "mixed_model", lambda rho, n_boot: pd.DataFrame({"term": ["stub"]}))
+    with pytest.raises(SystemExit, match="no counted recon"):
+        S.run(["attacks/train/nothing"], n_boot=0)
+    S.run(["attacks/train/recon_0"], n_boot=0)
+    names = ["rho", "rq1", "rq3", "sensitivity", "second", "leave_one_capture_out", "miss_rates", "unmatched", "mixed"]
+    assert sorted(p.name for p in K.AGG.glob("stats_*.csv")) == sorted(f"stats_{n}.csv" for n in names)
+    assert set(pd.read_csv(K.AGG / "stats_rq1.csv").a10_sha256) == {A10}
+    with open(tmp_path / S.INPUTS[0], "a", encoding="utf-8") as f:
+        f.write("\n")
+    with pytest.raises(SystemExit, match="not committed"):
+        S.run(n_boot=0)
+
+
+def test_mixed_model(cfg):
+    pytest.importorskip("statsmodels")
+    delays, pairs, attacks = world(cfg, "null")
+    delays.loc[delays.k < 39, "delay_s"] *= np.random.default_rng(2).lognormal(0, 0.2, (delays.k < 39).sum())
+    delays.loc[delays.k == 6, "delay_s"] *= 2
+    out = S.mixed_model(S.attack_rho(delays, pairs, attacks, cfg), n_boot=5)
+    every = out[out.model == "all"].set_index("term")
+    assert {"Intercept", "fa_per_hour", "variance_device", "variance_attack", "lr_k_by_selector"} <= set(every.index)
+    assert every.estimate["C(k)[T.9]"] < -0.4                       # k = 6 is the reference level, and it is slower
+    assert set(out.model) == {"all", "detected_only"}
