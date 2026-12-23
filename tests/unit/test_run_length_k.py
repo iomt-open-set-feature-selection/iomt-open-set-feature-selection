@@ -999,3 +999,68 @@ def test_require_signed_refuses_a_missing_amendment(tmp_path, monkeypatch):
     (tmp_path / "analysis_plan_amendment_a10.md").unlink()
     with pytest.raises(SystemExit, match="analysis_plan_amendment_a10.md missing"):
         K.require_signed(REV)
+
+
+# --- run --jobs: the same numbers from a process pool -----------------------------------------------
+
+def per_k_output(e2e, monkeypatch, name, *extra):
+    """main(["run", ...]) into its own folders; every npz array, pass CSV and table that it wrote."""
+    monkeypatch.setattr(K, "RAW", e2e.tmp / name / "raw")
+    monkeypatch.setattr(K, "AGG", e2e.tmp / name / "agg")
+    K.main(["run", *extra])
+    return read_output(e2e.tmp / name)
+
+
+def read_output(folder):
+    out = {}
+    for path in sorted(folder.glob("*/*")):
+        if path.suffix == ".npz":
+            with np.load(path, allow_pickle=False) as z:
+                out[path.name] = {n: (z[n].dtype.str, z[n].shape, z[n].tobytes()) for n in z.files}
+        else:
+            out[path.name] = path.read_bytes()
+    return out
+
+
+@pytest.fixture
+def pool_env(monkeypatch):
+    """The pool sets thread variables for its workers; put the old values back after the test."""
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "LOKY_MAX_CPU_COUNT"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def test_jobs_give_the_arrays_rows_and_tables_of_one_job(e2e, monkeypatch, pool_env):
+    e2e.git_show(e2e.gate5)
+    one = per_k_output(e2e, monkeypatch, "one")
+    assert e2e.calls == [0, 1, 0, 1]
+    three = per_k_output(e2e, monkeypatch, "three", "--jobs", "3")
+    assert e2e.calls == [0, 1, 0, 1, 0]                 # only the base pass ran in this process
+    assert len(one) == 4 * 2 + 2 and one.keys() == three.keys()
+    for name in one:
+        assert one[name] == three[name], name
+    assert K.os.environ["OMP_NUM_THREADS"] == "1"
+    assert int(K.os.environ["LOKY_MAX_CPU_COUNT"]) == max(1, K.os.cpu_count() // 3)
+
+
+def test_a_failing_pass_stops_the_pool_and_another_jobs_number_resumes(e2e, monkeypatch, pool_env):
+    e2e.git_show(e2e.gate5)
+    clean = per_k_output(e2e, monkeypatch, "clean")
+    raw = e2e.tmp / "stopped" / "raw"
+    blocker = raw / "mi__recon__k6__s0.npz.tmp"         # write_pass cannot write over a folder
+    blocker.mkdir(parents=True)
+    with pytest.raises(SystemExit, match="pass mi__recon__k6__s0 failed: "):
+        per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2")
+    assert not (e2e.tmp / "stopped" / "agg").exists()
+    kept = {p: p.stat().st_mtime_ns for p in raw.glob("none__none__*")}
+    assert len(kept) == 4                               # the base pass and the pass that ran beside the failed one
+    blocker.rmdir()
+    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "3") == clean
+    base = "none__none__k39__s0"                        # written again on every run; the other saved pass is not
+    assert all(p.stat().st_mtime_ns == t for p, t in kept.items() if p.stem != base)
+
+
+def test_jobs_must_be_positive(capsys):
+    with pytest.raises(SystemExit):
+        K.main(["run", "--jobs", "0"])
+    assert "--jobs must be 1 or more" in capsys.readouterr().err

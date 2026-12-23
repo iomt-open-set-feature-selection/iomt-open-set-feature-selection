@@ -6,6 +6,7 @@ a fresh default_rng(seed) and every device in sorted order, exactly as run_lengt
 
     python -m iomt.validity.run_length_k reproduce   # stop rule only: recompute k = 39, seed 0 and compare
     python -m iomt.validity.run_length_k run         # reproduce, then every other pass, then the tables
+    python -m iomt.validity.run_length_k run --jobs N    # the passes after the first one in N processes
 
 Both commands stop at plan_sha() unless protocol/analysis_plan_A9.md is hashed in the A9 changelog row.
 `run` also stops at require_signed() unless A10 is hashed and signed, and once results/aggregated/rq6_self_audit.csv
@@ -24,6 +25,8 @@ import json
 import os
 import re
 import subprocess
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
 
 import numpy as np
@@ -341,6 +344,63 @@ def resume_pass(tags, folder) -> pd.DataFrame | None:
     return df
 
 
+def _one_pass(ctx: dict, job: tuple, base=False):
+    """Rows, tags and kept arrays of one pass; job = (selector, family, features, seed). base is always recomputed and
+    left for the caller to save."""
+    selector, family, features, seed = job
+    tag = {**ctx["tags"], "selector": selector, "held_out_family": family, "k": len(features), "seed": seed}
+    df, kept = None if base else resume_pass(tag, ctx["folder"]), {}
+    if df is not None:
+        print(f"{selector} {family} k={len(features)} seed={seed} already saved", flush=True)
+        return df, tag, kept
+    df = audit_pass(ctx["cfg"], ctx["segments"], features, seed, ctx["calib"], ctx["b"], ctx["roles"], keep=kept)
+    df = df.assign(selector=selector, held_out_family=family, k=len(features), seed=seed, **ctx["tags"])
+    if len(features) < K_FULL:
+        df = df[df.threshold_mode != "theory"]      # theory rows are reported at k = 39 only
+    if not base:
+        write_pass(df, kept, tag, features, ctx["folder"])
+    print(f"{selector} {family} k={len(features)} seed={seed} done", flush=True)
+    return df, tag, kept
+
+
+_WORKER: dict = {}      # the ctx of one pool process: sent once, not once per pass
+
+
+def _init_worker(ctx: dict) -> None:
+    _WORKER.update(ctx)
+
+
+def _worker_pass(job) -> pd.DataFrame:
+    return _one_pass(_WORKER, job)[0]
+
+
+def _pool_passes(ctx: dict, todo: list, jobs: int) -> list[pd.DataFrame]:
+    """The rows of the passes in todo, in its order, from jobs processes. A failed pass stops the run with its name;
+    the running passes finish and keep their files."""
+    # the spawned workers inherit these before they import numpy; the forest's n_jobs=-1 then sees one worker's share
+    os.environ.update(dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"))
+    os.environ["LOKY_MAX_CPU_COUNT"] = os.environ.get("LOKY_MAX_CPU_COUNT") or str(max(1, os.cpu_count() // jobs))
+    feats = features_for(ctx["cfg"])                # a pass reads only these columns, and each process holds a copy
+    ctx = ctx | {"segments": {d: [f[feats] for f in segs] for d, segs in ctx["segments"].items()}}
+    frames = [None] * len(todo)
+    with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(ctx,)) as pool:
+        try:
+            futures = {pool.submit(_worker_pass, job): i for i, job in enumerate(todo)}
+            for done in as_completed(futures):
+                error = done.exception()
+                if isinstance(error, BrokenProcessPool):    # no pass can be named
+                    raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
+                if error is not None:
+                    selector, family, features, seed = todo[futures[done]]
+                    raise SystemExit(f"pass {_stem(selector, family, len(features), seed)} failed: "
+                                     f"{type(error).__name__}: {error}") from error
+                frames[futures[done]] = done.result()
+        except BaseException:                       # drop the queued passes
+            pool.shutdown(cancel_futures=True)
+            raise
+    return frames
+
+
 def reproduction_diffs(new: pd.DataFrame, old: pd.DataFrame) -> list[str]:
     """Differences between a recomputed gate 5 table and the frozen one (empty list = reproduced).
 
@@ -418,7 +478,10 @@ def pairs(pooled: pd.DataFrame, band) -> pd.DataFrame:
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Per-k run-length audit (amendment A9)")
     ap.add_argument("cmd", choices=["reproduce", "run"])
+    ap.add_argument("--jobs", type=int, default=1)
     a = ap.parse_args(argv)
+    if a.jobs < 1:
+        ap.error("--jobs must be 1 or more")
     rev = _git("rev-parse", "HEAD")                 # one commit for the guard, the readiness check and git_sha
     plan = plan_sha(rev)
     check_ready(rev, a.cmd == "run")
@@ -435,23 +498,9 @@ def main(argv=None):
     seeds = P.require(cfg, "selection.seeds")
     b, calib, roles = RL.block_size(), RL.chosen_calibration(cfg), device_roles()   # read once, not once per pass
 
-    def one_pass(selector, family, features, seed, base=False):
-        """Rows, tags and kept arrays of one pass. base is always recomputed and left for the caller to save."""
-        tag = {**tags, "selector": selector, "held_out_family": family, "k": len(features), "seed": seed}
-        df, kept = None if base else resume_pass(tag, RAW), {}
-        if df is not None:
-            print(f"{selector} {family} k={len(features)} seed={seed} already saved", flush=True)
-            return df, tag, kept
-        df = audit_pass(cfg, segments, features, seed, calib, b, roles, keep=kept)
-        df = df.assign(selector=selector, held_out_family=family, k=len(features), seed=seed, **tags)
-        if len(features) < K_FULL:
-            df = df[df.threshold_mode != "theory"]      # theory rows are reported at k = 39 only
-        if not base:
-            write_pass(df, kept, tag, features, RAW)
-        print(f"{selector} {family} k={len(features)} seed={seed} done", flush=True)
-        return df, tag, kept
+    ctx = {"cfg": cfg, "segments": segments, "calib": calib, "b": b, "roles": roles, "tags": tags, "folder": RAW}
 
-    base, base_tag, base_kept = one_pass("none", "none", feats, 0, base=True)   # written only once it reproduces gate 5
+    base, base_tag, base_kept = _one_pass(ctx, ("none", "none", feats, 0), base=True)    # written once it reproduces gate 5
     old = subprocess.run(["git", "show", f"{GATE5_COMMIT}:results/aggregated/run_length.csv"], cwd=REPO_ROOT,
                          capture_output=True, text=True, encoding="utf-8", check=True, env=_git_env()).stdout
     old = pd.read_csv(io.StringIO(old))
@@ -464,11 +513,12 @@ def main(argv=None):
     if a.cmd == "reproduce":
         return
     write_pass(base, base_kept, base_tag, feats, RAW)
-    frames = [base] + [one_pass("none", "none", feats, s)[0] for s in seeds if s != 0]
+    todo = [("none", "none", feats, s) for s in seeds if s != 0]
     for r in rankings:
         for k in P.require(cfg, "selection.k_grid"):
             if k < K_FULL:
-                frames += [one_pass(r["selector"], r["held_out_family"], subset(r["ranking"], k, cfg), s)[0] for s in seeds]
+                todo += [(r["selector"], r["held_out_family"], subset(r["ranking"], k, cfg), s) for s in seeds]
+    frames = [base] + ([_one_pass(ctx, job)[0] for job in todo] if a.jobs == 1 else _pool_passes(ctx, todo, a.jobs))
     allrows = pd.concat(frames, ignore_index=True)
     pooled = pool_seeds(allrows, seeds, int(P.require(cfg, "validity.min_alarms_for_audit")))
     ensure(AGG)

@@ -51,7 +51,7 @@ Do the steps in this order. Only step 3 can also come after step 4. Run the `pyt
 
 Each command stops with a message if an input is not ready. Read the message. Correct the cause. Then run the same command again.
 
-The code of steps 5 to 11 comes in later pull requests. A command of these steps is in the repo only after its pull request is merged.
+The code of step 3 and of steps 5 to 11 comes in other pull requests. A command of these steps is in the repo only after its pull request is merged. The signature check of step 1 also needs the code of step 3.
 
 ### Rules
 
@@ -60,6 +60,19 @@ The code of steps 5 to 11 comes in later pull requests. A command of these steps
 - After step 4 starts, each change to analysis code, the statistics code included, needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after.
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commit of step 5. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only together with the blind file of step 5, or after it.
 - Use the same machine and the same Python environment for steps 4, 8, 9 and 10.
+
+### Run day
+
+Check these points before each long run:
+
+1. The computer uses mains power.
+2. Sleep is off.
+3. The best-performance mode is on.
+4. No other heavy program runs.
+5. Only one long run runs at a time.
+6. The disk has enough free space.
+
+Do not use a GPU for these runs. A GPU forest gives other numbers, and gate 5 is then not reproduced.
 
 ### Step 1. Freeze the inputs and sign
 
@@ -132,8 +145,10 @@ Stops and recovery:
 ### Step 4. Run-length passes
 
 ```
-python -m iomt.validity.run_length_k run
+python -m iomt.validity.run_length_k run --jobs N
 ```
+
+`--jobs N` runs the passes after the first one in N processes. The first pass and its gate 5 check run first and alone. The default is 1. N does not change the arrays or the tables. Use the fastest N that leaves 3 GB of memory free. Each process uses its own share of the processor threads.
 
 Commit: `results/aggregated/run_length_k.csv` and `results/aggregated/run_length_k_pairs.csv`.
 
@@ -149,7 +164,9 @@ Stops and recovery:
 
 - `not the pinned tree`: do step 1, items 1 and 2.
 - `rq6_self_audit.csv exists`: step 5 is done. To repeat step 4, do the full reset.
-- A stopped run: run the command again at the same commit. It computes the first pass again. It does not repeat the other saved passes.
+- A stopped run: run the command again at the same commit. You can use another N. It computes the first pass again. It does not repeat the other saved passes.
+- `pass ... failed`: the message names the pass. The finished passes stay. Correct the cause. Then run the command again.
+- `a worker process stopped`: use a smaller N. Then run the command again.
 
 ### Step 5. Self-audit, blind part
 
