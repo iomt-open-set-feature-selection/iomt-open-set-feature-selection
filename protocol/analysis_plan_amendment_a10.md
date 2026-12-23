@@ -88,20 +88,20 @@ If no cell is testable, the paper has no confirmatory claim about delay. It repo
 
 [B: Do you agree to keep the A9 §7 primary and to state its power?]
 
-We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 attacks. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. We expect the real case to be between the two.
+We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
 
-| Usual delay | Signal | True inflation 1.5, confirmed | True inflation 2, confirmed | No change, confirmed |
+| Usual delay | Signal | True inflation 1.5, confirmed (31 / 23) | True inflation 2, confirmed (31 / 23) | No change, confirmed (31 / 23) |
 |---|---|---|---|---|
-| 30 s | continues | 1.00 | 1.00 | 0.97 |
-| 30 s | stops | 1.00 | 1.00 | 0.54 |
-| 60 s | continues | 1.00 | 1.00 | 0.92 |
-| 60 s | stops | 0.81 | 0.91 | 0.09 |
-| 120 s | continues | 0.98 | 1.00 | 0.57 |
-| 120 s | stops | 0.12 | 0.14 | 0.00 |
-| 300 s | continues | 0.33 | 0.38 | 0.05 |
-| 300 s | stops | 0.00 | 0.00 | 0.00 |
+| 30 s | continues | 1.00 / 1.00 | 1.00 / 1.00 | 0.97 / 0.88 |
+| 30 s | stops | 1.00 / 0.86 | 1.00 / 0.96 | 0.54 / 0.23 |
+| 60 s | continues | 1.00 / 0.99 | 1.00 / 1.00 | 0.92 / 0.67 |
+| 60 s | stops | 0.81 / 0.42 | 0.91 / 0.51 | 0.09 / 0.03 |
+| 120 s | continues | 0.98 / 0.80 | 1.00 / 0.90 | 0.57 / 0.30 |
+| 120 s | stops | 0.12 / 0.01 | 0.14 / 0.01 | 0.00 / 0.00 |
+| 300 s | continues | 0.33 / 0.07 | 0.38 / 0.09 | 0.05 / 0.01 |
+| 300 s | stops | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 |
 
-The power is lower with fewer matched attacks. The main reason for the loss is censoring: 12 of the 31 captures leave 150 s or less after the delay origin, and the median attacker is active for 93 s.
+The main reason for the loss is censoring: 12 of the 31 attacks have 150 s or less between the delay origin and the capture end, and the median attacker is active for 93 s.
 
 We keep the A9 §7 primary. The paper states this power beside the result. A cell without a confirmed result is "not shown", not "no difference". The delays are recorded in steps of 10 s, so each claim is about the recorded delay.
 
@@ -395,9 +395,9 @@ A8 fixes the delay origin and the restart after an alarm. It does not fix how lo
 
 [B: your text.]
 
-**A9 §8(a), confidence intervals.** [B: Do you agree?] Only the broker has malformed_mqtt attacks, so about one third of the device resamples lose this family. A9 discards a refit that loses a factor level. We count the lost refits for each term: malformed_mqtt then gets no interval, and the other terms keep these refits.
+**A9 §8(a), confidence intervals.** [B: Do you agree?] Only the broker has malformed_mqtt attacks, so about one third of the device resamples lose this family. A9 discards a refit that loses a factor level. We count the lost refits for each term: malformed_mqtt then gets no interval, and the other terms keep these refits. A term with more than 10% lost refits gets no interval. A refit that loses the reference selector or the reference k also counts as lost for the effects of the other factor.
 
-**A9 §8 worst case.** [B: Do you agree?] The censored pairs take the extreme rank against the direction of the estimate, for "longer" and for "earlier".
+**A9 §8 worst case.** [B: Do you agree?] This is for the difference test. If the estimate is "longer", the pairs censored only at k = 39 take the lowest rank. If it is "earlier", the pairs censored only at k take the highest rank. We use the one-sided p in the direction of the estimate, doubled. The equivalence test stays as A9 says.
 
 **A9 §8(e), contiguous calibration.** [B: Do you agree?] We run it after the primary analysis, with its own passes and delays. It does not replace the primary. We decide before step 7 whether we run it, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
 
