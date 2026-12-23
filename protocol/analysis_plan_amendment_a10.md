@@ -68,7 +68,7 @@ M9 runs after step 1. It runs before the per-k run starts, or after the per-k ru
 
 [B: Do you agree with this table?]
 
-This table uses the decisions of A9 §7 and the Hodges-Lehmann estimate of ρ. It adds no test. A "cell" is one selector at one k (30 cells). "Inside the margin" means that the estimate is from 0.8 to 1.25, with both ends included.
+This table uses the decisions of A9 §7 and the Hodges-Lehmann estimate of ρ. It adds no test. A9 §7 calls the estimate descriptive. Here it only limits the words of a claim and never makes a claim. A "cell" is one selector at one k (30 cells). "Inside the margin" means that the estimate is from 0.8 to 1.25, with both ends included.
 
 | Result | What the paper says |
 |---|---|
@@ -82,7 +82,7 @@ This table uses the decisions of A9 §7 and the Hodges-Lehmann estimate of ρ. I
 | M9 rejects one or more captures | Only results that hold in both analyses are claims (§e). The other results are "not confirmed" |
 | M9 is "not assessable" for a capture | The claim stays. The same paragraph says that the splice was not cleared for this capture |
 
-Attacks on one device share the lead-in (part M3a) and the thresholds. The difference test can therefore reject when the features have no effect. The third row prevents a claim from a small difference of this type. It does not prevent a false "later" or "earlier" outside the margin. For this reason, we give the device-level row of A9 §8(f) and the range of part n beside each "later" or "earlier".
+Attacks on one device share the lead-in (part M3a) and the thresholds. The difference test can therefore reject when the features have no effect. The third row prevents a claim from a small difference of this type. It does not prevent a false "later" or "earlier" outside the margin. For this reason, we give the device-level row of A9 §8(f) and the range of part n beside each "later" or "earlier". With 8 devices, the smallest possible p of the device-level row is 2/256. It can never pass Holm over 30, so we use it as a description.
 
 If no cell is testable, the paper has no confirmatory claim about delay. It reports the audit, RQ6 and the descriptive delays.
 
