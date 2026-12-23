@@ -40,6 +40,7 @@ N_BOOT = 2000
 SEED = 20260101             # Open: "fixed seed" without a value
 GATE5_FAIL = ("Blink_Camera", "Ecobee_Camera", "M1T_Camera", "Owltron_Camera")     # A9 section 6
 FACTORS = ("k", "selector", "detector", "family")    # of FORMULA
+INTERACTS = {"k": "selector", "selector": "k"}
 FORMULA = "log_rho ~ C(k) + C(selector) + C(detector) + C(family) + C(k):C(selector) + fa_per_hour"
 INPUTS = ("results/aggregated/delay.csv", "results/aggregated/run_length_k_pairs.csv", "results/stage1/attacks.csv")
 SPLICE = "results/audit/splice_classifier.json"
@@ -458,7 +459,8 @@ def term_draw(params: pd.Series, terms, references: dict, present: dict) -> np.n
     draw = params.reindex(terms)
     for factor, reference in references.items():
         if reference not in present[factor]:
-            draw[[t == "Intercept" or f"C({factor})" in t for t in terms]] = np.nan
+            hit = {factor, INTERACTS.get(factor, factor)}      # a k effect is the effect at the reference selector
+            draw[[t == "Intercept" or any(f"C({f})" in t for f in hit) for t in terms]] = np.nan
     return draw.to_numpy(float)
 
 

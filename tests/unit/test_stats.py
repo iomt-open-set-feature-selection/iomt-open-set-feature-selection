@@ -632,6 +632,10 @@ def test_a_lost_level_counts_only_against_the_terms_that_contain_it():
     present["family"] = {"recon"}
     rebased = pd.Series(1.0, index=["Intercept", "C(family)[T.malformed_mqtt]", "C(k)[T.9]", "fa_per_hour"])
     assert np.isnan(S.term_draw(rebased, TERMS, REFERENCES, present)).tolist() == [True, True, True, False, False]
+    # k and selector interact: without the reference selector, a k effect is the effect at another selector
+    present = {f: {v} for f, v in REFERENCES.items()} | {"selector": {"mi"}}
+    every = pd.Series(1.0, index=TERMS)
+    assert np.isnan(S.term_draw(every, TERMS, REFERENCES, present)).tolist() == [True, False, False, True, False]
 
 
 def test_each_term_has_its_own_ten_percent_rule():
