@@ -43,8 +43,11 @@ EFFECT_SD_DEVICE, EFFECT_SD_CELL = 0.1, 0.1     # log inflation: shared by a dev
 SEED_SD = 0.3                       # log detection time, per seed and arm
 SEEDS, BLOCK_S = 5, 10
 CHUNK, SE_TARGET, JOBS = 100, 0.025, 3
-# shortcut: SE <= 0.035 at n = 31 and <= 0.05 elsewhere keeps the run near 15 min; raise these for a paper table
+# shortcut: SE <= 0.035 at n = 31 and <= 0.05 elsewhere keeps the run short; raise these for a paper table
 MAX_REPS_31, MAX_REPS = 200, 100
+SUMMARY_N, SUMMARY_INFLATION = MATCHED[:2], (1.0, 1.25, 1.5, 2.0, 3.0)
+FINE_BASE_S, FINE_REPS = 300, 1000  # the summary cells of this base median get this many replicates
+SUMMARY_SHARES = ("diff", "eq", "untestable")
 SEED = 20260101
 SHARES = ["diff", "eq", "eq_cell", "both", "both_cell", "none", "none_cell", "untestable", "untestable_cell",
           "any_diff", "any_eq", "any_eq_cell"]
@@ -131,7 +134,8 @@ def setting(task) -> pd.DataFrame:
     subsets = [c for r in range(1, len(counts) + 1) for c in combinations(range(len(counts)), r)
                if counts.iloc[list(c)].sum() == n]
     rows = []
-    most = MAX_REPS_31 if n == MATCHED[0] else MAX_REPS
+    fine = median == FINE_BASE_S and n in SUMMARY_N and theta in SUMMARY_INFLATION
+    most = FINE_REPS if fine else MAX_REPS_31 if n == MATCHED[0] else MAX_REPS
     for chunk in range(most // CHUNK):
         path = RAW / f"base{median}_theta{theta}_n{n}_stops{stops:d}_{chunk}.json"
         try:
@@ -150,10 +154,11 @@ def setting(task) -> pd.DataFrame:
             os.replace(tmp, path)
         rows += saved["rows"]
         t = pd.DataFrame(rows)
-        if (t[SHARES].std() / np.sqrt(len(t))).max() <= SE_TARGET:
+        if not fine and (t[SHARES].std() / np.sqrt(len(t))).max() <= SE_TARGET:
             break
     out = {"base": median, "theta": theta, "n": n, "stops": stops, "reps": len(t), "se": (t[SHARES].std() / np.sqrt(len(t))).max(),
            "hl": t.hl.median(), "chance": t.chance.mean()}
+    out |= {f"se_{c}": t[c].std() / np.sqrt(len(t)) for c in SUMMARY_SHARES}
     print(f"base {median} inflation {theta} n {n} stops {stops:d}: {len(t)} replicates", flush=True)
     return pd.DataFrame([out | t[SHARES].mean().to_dict()])
 
@@ -170,16 +175,17 @@ CASES = {False: "signal throughout", True: "signal stops at the last attacker pa
 
 
 def summary(res: pd.DataFrame) -> str:
-    """n = 31, one row per base median and signal case."""
+    """One row per base median, signal case and n in SUMMARY_N: each share with its standard error."""
     rows = []
-    for (base, stops), g in res[res.n == 31].groupby(["base", "stops"]):
-        at = g.set_index("theta")
-        rows.append({"base": base, "case": "stops" if stops else "throughout",
-                     **{f"d{i}": at["diff"][t] for i, t in enumerate((1.25, 1.5, 2.0, 3.0))},
-                     "eq": at["eq"][1.0], "false_eq": at["eq"][1.25], "nt": at["untestable"][1.0]})
+    for base, stops, n in product(BASE_MEDIAN_S, STOPS, SUMMARY_N):
+        at = res[(res.base == base) & (res.stops == stops) & (res.n == n)].set_index("theta")
+        value = lambda share, theta: f"{at[share][theta]:.2f} ({at['se_' + share][theta]:.3f})"
+        rows.append({"base": base, "case": "stops" if stops else "throughout", "n": n,
+                     **{f"d{i}": value("diff", t) for i, t in enumerate(SUMMARY_INFLATION[1:])},
+                     "eq": value("eq", 1.0), "false_eq": value("eq", 1.25), "nt": value("untestable", 1.0)})
     return markdown(pd.DataFrame(rows), {
-        "Base s": "base", "Signal": "case", "Diff. 1.25": "d0", "Diff. 1.5": "d1", "Diff. 2": "d2", "Diff. 3": "d3",
-        "Equiv. at 1.0": "eq", "False equiv. at 1.25": "false_eq", "Not testable at 1.0": "nt"})
+        "Base s": "base", "Signal": "case", "n": "n", "Diff. 1.25": "d0", "Diff. 1.5": "d1", "Diff. 2": "d2",
+        "Diff. 3": "d3", "Equiv. at 1.0": "eq", "False equiv. at 1.25": "false_eq", "Not testable at 1.0": "nt"})
 
 
 def report(res: pd.DataFrame, minutes: float, rev: str) -> str:
@@ -195,9 +201,12 @@ def report(res: pd.DataFrame, minutes: float, rev: str) -> str:
 
 Synthetic data only. Written by `scripts/primary_power_check.py`; do not edit.
 
-## Summary (n = 31; share of the 30 cells)
+## Summary (share of the 30 cells, standard error in brackets)
 
 {summary(res)}
+
+The real power can be lower than both cases. Replicates: at least {FINE_REPS:,} in these cells at base median
+{FINE_BASE_S} s, 100 or 200 in the others (column "Replicates" below).
 
 Base median {LONG_BASE_S:,} s (signal throughout, n = 31, all true inflations): share of cells with a confirmed
 difference at most {long["diff"].max():.2f}, with a confirmed equivalence at most {long["eq"].max():.2f}, not testable at least {long.untestable.min():.2f}.
@@ -206,7 +215,7 @@ difference at most {long["diff"].max():.2f}, with a confirmed equivalence at mos
 
 - Commit: `{rev}`
 - protocol.yaml SHA-256: `{P.sha256()}`
-- numpy {np.__version__}, scipy {scipy.__version__}, pandas {pd.__version__}; {JOBS} processes, {minutes:.0f} min.
+- numpy {np.__version__}, scipy {scipy.__version__}, pandas {pd.__version__}; {JOBS} processes, {minutes:.0f} min (stored replicates are reused).
 - Seeds: `SeedSequence([{SEED}, base, inflation, n, replicate])`, indexes from 0; the two signal cases share them.
 - Largest standard error of any share, from the spread between replicates: {max(res.se.max(), long.se.max()):.3f}.
 
