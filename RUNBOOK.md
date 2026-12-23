@@ -275,6 +275,7 @@ Commit: `delay_reference.csv` and `delay_placebo_reference.csv` in `results/aggr
 
 Stops and recovery:
 
+- `no reference pass in`: run step 9 first.
 - `more than one commit`: a commit came before step 9 was complete. Run step 9 again to the end. Then run step 10.
 - `made with other tags`: a table of step 8 is from an older A10, plan or protocol. Do the full reset.
 - A stopped run: run the command again.

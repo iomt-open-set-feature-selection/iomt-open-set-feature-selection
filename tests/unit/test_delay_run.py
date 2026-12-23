@@ -219,6 +219,16 @@ def test_a_refusal_in_a_worker_reaches_the_caller(world):
     assert not any((world / "results" / name).exists() for name in OUTPUTS)
 
 
+def test_reference_without_any_reference_pass_says_what_is_missing(world):
+    for npz in (world / D.REFERENCE_RAW).glob("*.npz"):
+        npz.unlink()
+    with pytest.raises(SystemExit) as stop:
+        D.run(W.test_cfg(), jobs=1, **reference_kw(world))
+    message = str(stop.value)
+    assert "\n" not in message and "reference_subsets.py" in message and "RUNBOOK step 9" in message
+    assert not any((world / "results" / name).exists() for name in REFERENCE_OUTPUTS)
+
+
 def test_reference_subsets_go_to_their_own_files(world, monkeypatch):
     keys = spy(monkeypatch, "delay_rng")
     D.run(W.test_cfg(), jobs=1, **reference_kw(world))

@@ -1,6 +1,6 @@
 """Slow reference for the detection delay of one recorded attack, one detector, one seed.
 
-Written from: CHANGELOG row A8, analysis_plan_A9.md section 7, A10 part M3a,
+Written from: CHANGELOG row A8, analysis_plan_A9.md section 7, A10 part M3a (open with the co-author),
 protocol.yaml detectors, and the detector definitions. Imports no project code.
 """
 import sys
@@ -19,7 +19,7 @@ def reference_delay(detector, params, ref_scores, h, lead_in_scores, capture_sco
                     detection_horizon_seconds and the sub-block of `detector`
     ref_scores      benign reference block scores
     h               alarm threshold; alarm when the statistic is >= h
-    lead_in_scores  block scores before the capture (M3a: 359 blocks)
+    lead_in_scores  block scores before the capture (M3a, Q1 open: 359 blocks)
     capture_scores  block scores of the capture from its first window; only the
                     first n_windows // 10 are used (a partial last block is not)
     origin_window   0-based index of the delay-origin window in the capture
