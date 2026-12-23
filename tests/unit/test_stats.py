@@ -1,4 +1,5 @@
 """Known answers for iomt.analysis.stats, on synthetic tables only."""
+import json
 import subprocess
 from itertools import product
 
@@ -124,18 +125,20 @@ def test_worst_case_rounds_like_the_test():
     assert row["ties"] == 2 and row["p_diff_worst"] == row["p_diff"]
 
 
-def test_all_zero_pairs():
-    row = S.cell(table([1.0] * 13), 0.05 / 30, n_boot=0)
-    assert (row["zeros"], row["share_rho_1"], row["p_diff"], row["min_p_diff"]) == (13, 1.0, 1.0, 1.0)
+def test_all_zero_pairs_are_equivalent_and_not_testable_for_a_difference():
+    row = S.cell(table([1.0] * 11), 0.05 / 30, n_boot=0)
+    assert (row["zeros"], row["share_rho_1"], row["p_diff"], row["min_p_diff"]) == (11, 1.0, 1.0, 1.0)
+    assert (row["tost_zeros_low"], row["tost_zeros_high"]) == (0, 0)
     out = S.correct([row], 30, P.load()).iloc[0]
-    assert out.diff_result == out.tost_result == "not testable at this n"
+    assert out.diff_result == "not testable at this n" and out.tost_result == "equivalent"
 
 
-@pytest.mark.parametrize("n, zeros, testable", [(10, 0, False), (11, 0, True), (13, 0, True), (13, 3, False)])
-def test_testability(n, zeros, testable):
+@pytest.mark.parametrize("n, zeros, diff, equivalence", [(10, 0, False, True), (11, 0, True, True),
+                                                       (13, 0, True, True), (13, 3, False, True)])
+def test_testability_of_each_test(n, zeros, diff, equivalence):
     ratios = [1.0] * zeros + list(1.01 + 0.01 * np.arange(n - zeros))
     row = S.cell(table(ratios), 0.05 / 30, n_boot=0)
-    assert row["testable_diff"] == testable and row["testable_tost"] == testable
+    assert (row["testable_diff"], row["testable_tost"]) == (diff, equivalence)
     if not zeros:
         assert row["min_p_diff"] == 2 / 2 ** n and row["min_p_tost"] == 1 / 2 ** n
 
@@ -170,9 +173,11 @@ def test_worst_case_tost_ranks_the_opposing_group_highest():
 
 def test_fewer_than_five_attacks_and_min_nonzero():
     row = S.cell(table([2.0, 3.0, 4.0, 5.0]), 0.05 / 30)
-    assert not row["tested"] and np.isnan(row["p_diff"]) and row["ratio_median"] == 3.5
-    ten = table(1.01 + 0.01 * np.arange(10))
-    assert S.cell(ten, 0.05 / 30, n_boot=0, min_nonzero=11)["tested"] is False
+    assert not (row["tested_diff"] or row["tested_tost"]) and np.isnan(row["p_diff"]) and row["ratio_median"] == 3.5
+    ten = S.cell(table(1.01 + 0.01 * np.arange(10)), 0.05 / 30, n_boot=0, min_nonzero=11)
+    assert (ten["tested_diff"], ten["tested_tost"]) == (False, False)
+    same = S.cell(table([1.0] * 11), 0.05 / 30, n_boot=0, min_nonzero=11)      # counted for each test on its own
+    assert (same["tested_diff"], same["tested_tost"]) == (False, True) and np.isnan(same["p_diff"])
 
 
 # --- rho and the tables ------------------------------------------------------------------------
@@ -298,40 +303,129 @@ def test_leave_one_capture_out_miss_rates_unmatched(cfg, planted):
 
 # --- the run -----------------------------------------------------------------------------------
 
-def test_run_needs_committed_inputs(cfg, tmp_path, monkeypatch):
+def splice(*rejected, status="at_chance"):
+    groups = {f"attacks/train/recon_{c}": {"status": "not_at_chance" if c in rejected else status} for c in (0, 1)}
+    return json.dumps({"tags": {"protocol_sha256": P.sha256()}, "groups": groups})
+
+
+@pytest.fixture
+def repo(cfg, tmp_path, monkeypatch):
+    """A committed synthetic repository; A9, A10 and readiness are stubbed, the commit guards are the real ones."""
     delays, pairs, attacks = world(cfg)
-    for rel, t in zip(S.INPUTS, (delays, pairs, attacks)):
+    rq6 = pd.DataFrame([{"device_id": "broker", "a10_sha256": A10, "passes_git_sha": "g" * 40}])
+    for rel, t in zip((*S.INPUTS, K.RQ6), (delays, pairs, attacks, rq6)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         t.to_csv(tmp_path / rel, index=False)
-    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a],
-                                    cwd=tmp_path, check=True, capture_output=True, env=K._git_env())
+    (tmp_path / S.SPLICE).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / S.SPLICE).write_text(splice(0), encoding="utf-8")
+
+    def git(*a):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=tmp_path,
+                       check=True, capture_output=True, env=K._git_env())
+
+    def commit():
+        git("add", "-A")
+        git("commit", "-q", "--allow-empty", "-m", "x")
+
     git("init", "-q")
-    git("add", "-A")
-    git("commit", "-q", "-m", "x")
+    commit()
     monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(K, "AGG", tmp_path / "results" / "aggregated")
     monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
-    monkeypatch.setattr(K, "check_ready", lambda rev: None)
-    monkeypatch.setattr(S, "mixed_model", lambda rho, n_boot: pd.DataFrame({"term": ["stub"]}))
-    with pytest.raises(SystemExit, match="no counted recon"):
-        S.run(["attacks/train/nothing"], n_boot=0)
-    S.run(["attacks/train/recon_0"], n_boot=0)
+    monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: None)
+    monkeypatch.setattr(K, "require_signed", lambda rev: A10)
+    monkeypatch.setattr(S, "require_statsmodels", lambda: None)
+    monkeypatch.setattr(S, "mixed_model", lambda rho, n_boot, jobs: pd.DataFrame({"term": ["stub"]}))
+    return tmp_path, commit
+
+
+def test_run_drops_the_rejected_captures(repo):
+    S.run(n_boot=0)
     names = ["rho", "rq1", "rq3", "sensitivity", "second", "leave_one_capture_out", "miss_rates", "unmatched", "mixed"]
     assert sorted(p.name for p in K.AGG.glob("stats_*.csv")) == sorted(f"stats_{n}.csv" for n in names)
     assert set(pd.read_csv(K.AGG / "stats_rq1.csv").a10_sha256) == {A10}
-    with open(tmp_path / S.INPUTS[0], "a", encoding="utf-8") as f:
+    second = pd.read_csv(K.AGG / "stats_second.csv")
+    assert set(second.dropped_captures) == {"attacks/train/recon_0"} and (second.n == 23).all()
+
+
+@pytest.mark.parametrize("content, message", [
+    (None, "not committed"),
+    (splice(status="not at chance"), "status other than"),
+    (splice().replace("recon_1", "recon_9").replace("at_chance", "not_at_chance"), "without a counted recon"),
+    (splice().replace(P.sha256(), "0" * 64), "another protocol"),
+])
+def test_run_stops_on_the_splice_output(repo, content, message):
+    root, commit = repo
+    if content is None:
+        (root / S.SPLICE).unlink()
+    else:
+        (root / S.SPLICE).write_text(content, encoding="utf-8")
+    commit()
+    with pytest.raises(SystemExit, match=message):
+        S.run(n_boot=0)
+    assert not list(K.AGG.glob("stats_*.csv"))
+
+
+@pytest.mark.parametrize("rel", [*S.INPUTS, S.SPLICE, K.RQ6])
+def test_run_needs_committed_inputs(repo, rel):
+    with open(repo[0] / rel, "a", encoding="utf-8") as f:
         f.write("\n")
     with pytest.raises(SystemExit, match="not committed"):
         S.run(n_boot=0)
 
 
-def test_mixed_model(cfg):
+def test_missing_statsmodels_stops_at_the_start(monkeypatch):
+    monkeypatch.setattr(S.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(K, "_git", lambda *a: pytest.fail("the run went on"))
+    with pytest.raises(SystemExit, match="statsmodels, patsy not installed"):
+        S.run()
+
+
+# --- 8 (a) -------------------------------------------------------------------------------------
+
+PLANTED = {"C(k)[T.9]": -0.30, "C(k)[T.12]": -0.40, "C(k)[T.30]": -0.60, "C(selector)[T.random]": 0.20,
+           "C(detector)[T.cusum]": 0.10, "C(k)[T.9]:C(selector)[T.random]": 0.25, "fa_per_hour": 0.05}
+
+
+def mixed_world(cfg, families):
+    """A rho table with the PLANTED effects (reference levels: k 6, selector binary_mi, detector conformal_e)."""
+    rng = np.random.default_rng(3)
+    detectors, selectors, ks = S._grid(cfg)
+    devices = dict(zip(DEVICES, rng.normal(0, 0.1, len(DEVICES))))
+    attacks = [(f, d) for f in families for d in (["broker"] * 2 if f == "malformed_mqtt" else DEVICES)]
+    attacks += [("recon", d) for d in DEVICES[:5]]
+    rows = []
+    for i, (family, device) in enumerate(attacks):
+        own = devices[device] + rng.normal(0, 0.1)
+        for det, s, k in product(detectors, selectors, ks):
+            fa = rng.uniform(1, 3)
+            y = (own + {9: -0.30, 12: -0.40, 30: -0.60}.get(k, 0) + 0.20 * (s == "random") + 0.10 * (det == "cusum")
+                 + 0.25 * (s == "random" and k == 9) + 0.05 * fa + rng.normal(0, 0.1))
+            rows.append({"device_id": device, "attack_id": f"{family}{i}", "family": family, "detector": det,
+                         "selector": s, "k": k, "rho": np.exp(y), "censored_k": False, "censored_39": False,
+                         "false_alarms_per_hour": fa})
+    return pd.DataFrame(rows)
+
+
+def test_mixed_model_recovers_the_planted_effects(cfg):
     pytest.importorskip("statsmodels")
-    delays, pairs, attacks = world(cfg, "null")
-    delays.loc[delays.k < 39, "delay_s"] *= np.random.default_rng(2).lognormal(0, 0.2, (delays.k < 39).sum())
-    delays.loc[delays.k == 6, "delay_s"] *= 2
-    out = S.mixed_model(S.attack_rho(delays, pairs, attacks, cfg), n_boot=5)
+    rho = mixed_world(cfg, ["recon", "arp_spoofing"])
+    out = S.mixed_model(rho, n_boot=40)
     every = out[out.model == "all"].set_index("term")
-    assert {"Intercept", "fa_per_hour", "variance_device", "variance_attack", "lr_k_by_selector"} <= set(every.index)
-    assert every.estimate["C(k)[T.9]"] < -0.4                       # k = 6 is the reference level, and it is slower
-    assert set(out.model) == {"all", "detected_only"}
+    assert every.n_refit_failed.iloc[0] + every.n_refit_lost_level.iloc[0] == 0
+    for term, value in PLANTED.items():
+        assert every.estimate[term] == pytest.approx(value, abs=0.05), term
+        assert every.ci_low[term] < every.estimate[term] < every.ci_high[term]
+        assert every.ci_low[term] - 0.02 < value < every.ci_high[term] + 0.02, term
+    assert every.p["lr_k_by_selector"] < 1e-6
+    assert 0 < every.estimate["variance_device"] < 0.05 and every.estimate["variance_residual"] < 0.015
+    pooled = S.mixed_model(rho, n_boot=40, jobs=2)
+    pd.testing.assert_frame_equal(out, pooled, check_exact=False, rtol=1e-4, atol=1e-6)
+
+
+def test_mixed_model_gives_no_interval_when_refits_lose_a_level(cfg):
+    pytest.importorskip("statsmodels")
+    out = S.mixed_model(mixed_world(cfg, ["recon", "arp_spoofing", "malformed_mqtt"]), n_boot=40)
+    every = out[out.model == "all"].set_index("term")
+    assert every.n_refit_lost_level.iloc[0] > 4                    # the broker-only family is often not drawn
+    assert every.ci_low.isna().all() and np.isfinite(every.estimate["fa_per_hour"])

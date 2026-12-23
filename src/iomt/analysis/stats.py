@@ -1,9 +1,10 @@
 """Delay statistics: A9 sections 7 and 8 (a)-(d), (f), (g), and the second analysis and part n of A10.
 
-    python -m iomt.analysis.stats [--drop-capture CAPTURE_ID ...]     # -> results/aggregated/stats_*.csv
+    python -m iomt.analysis.stats [--jobs N]          # -> results/aggregated/stats_*.csv
 
---drop-capture names the capture files the splice check rejects (second analysis). The command stops unless the A9
-plan is hashed, src and protocol are clean and its input tables are committed and unchanged.
+The command stops unless statsmodels is installed, the A9 plan and A10 are signed, the tree is ready with the pinned
+rankings, and the delay, pairs, attack and RQ6 tables and the splice check output are committed and unchanged. The
+second analysis drops the capture files that the splice check output calls not_at_chance.
 
 In every test cell, ratio = numerator arm / denominator arm: k / 39 (RQ1) or first / second selector (RQ3).
 Comments that start with "Open:" mark a point the plan does not fix; each takes the more cautious reading.
@@ -11,7 +12,13 @@ Comments that start with "Open:" mark a point the plan does not fix; each takes 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import io
+import json
+import os
+import warnings
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from itertools import combinations, product
 
 import numpy as np
@@ -32,6 +39,8 @@ SEED = 20260101             # Open: "fixed seed" without a value
 GATE5_FAIL = ("Blink_Camera", "Ecobee_Camera", "M1T_Camera", "Owltron_Camera")     # A9 section 6
 FORMULA = "log_rho ~ C(k) + C(selector) + C(detector) + C(family) + C(k):C(selector) + fa_per_hour"
 INPUTS = ("results/aggregated/delay.csv", "results/aggregated/run_length_k_pairs.csv", "results/stage1/attacks.csv")
+SPLICE = "results/audit/splice_classifier.json"
+SPLICE_STATUS = {"not_at_chance", "at_chance", "not_assessable"}
 PAIR_KEY = ["device_id", "detector", "selector", "held_out_family", "k"]
 P_COLUMNS = ["p_diff", "p_tost", "p_diff_worst", "p_tost_worst", "p_diff_no_num_censored", "p_tost_no_num_censored",
              "p_diff_no_den_censored", "p_tost_no_den_censored", "p_device"]
@@ -192,46 +201,53 @@ def cell(t, threshold, test=True, both_ways=False, n_boot=N_BOOT, min_nonzero=0)
     den = (u.cens_den & ~u.cens_num).to_numpy(bool)
     raw = np.log(u.ratio.to_numpy(float))
     d, n = _r(raw), len(u)
+    low, high = _r(raw + MARGIN), _r(raw - MARGIN)          # the two series of the equivalence test
     quartiles = np.quantile(u.ratio, [0.25, 0.5, 0.75]) if n else [np.nan] * 3
     zeros, ties = zeros_ties(d)
+    (zeros_low, ties_low), (zeros_high, ties_high) = zeros_ties(low), zeros_ties(high)
+    # non-zero pairs are counted for each test as in A10 section h; equivalence needs them against both margins
+    enough = bool(test and n >= MIN_N)
+    tested_diff = enough and n - zeros >= min_nonzero
+    tested_tost = enough and n - max(zeros_low, zeros_high) >= min_nonzero
     row = {"n_admitted": len(t), "n_censored_both": len(t) - n, "n_censored_num_only": int(num.sum()),
            "n_censored_den_only": int(den.sum()), "n": n, "zeros": zeros, "ties": ties,
            "share_rho_1": zeros / n if n else np.nan, "ratio_q25": quartiles[0], "ratio_median": quartiles[1],
            "ratio_q75": quartiles[2], "n_devices": u.device_id.nunique(), "devices": ";".join(sorted(set(u.device_id))),
            "attacks": ";".join(u.attack_id), "n_not_confirmed": int(u.not_confirmed.sum()),
            "n_low_ceiling": int(u.low_ceiling.sum()) if "low_ceiling" in u else np.nan,
-           "tested": bool(test and n >= MIN_N and n - zeros >= min_nonzero),
+           "tested_diff": tested_diff, "tested_tost": tested_tost,
            "hl_ratio": float(np.exp(hodges_lehmann(d))) if n else np.nan, "hl_ci_low": np.nan, "hl_ci_high": np.nan,
            "min_p_diff": np.nan, "min_p_tost": np.nan, "testable_diff": False, "testable_tost": False,
-           "tost_zeros_low": np.nan, "tost_ties_low": np.nan, "tost_zeros_high": np.nan, "tost_ties_high": np.nan,
-           **dict.fromkeys(P_COLUMNS, np.nan)}
-    if not row["tested"]:
+           "tost_zeros_low": zeros_low, "tost_ties_low": ties_low, "tost_zeros_high": zeros_high,
+           "tost_ties_high": ties_high, **dict.fromkeys(P_COLUMNS, np.nan)}
+    if not (tested_diff or tested_tost):
         return row
     if n_boot:
         row["hl_ci_low"], row["hl_ci_high"] = np.exp(hl_interval(d, u.device_id, n_boot))
-    low, high = _r(raw + MARGIN), _r(raw - MARGIN)
-    row["p_diff"], row["p_tost"] = signed_rank(d), tost(raw, raw)
-    row["tost_zeros_low"], row["tost_ties_low"] = zeros_ties(low)
-    row["tost_zeros_high"], row["tost_ties_high"] = zeros_ties(high)
-    row["min_p_diff"] = signed_rank(np.abs(d))          # the same pairs, all on one side
-    row["min_p_tost"] = max(signed_rank(np.abs(low), "greater"), signed_rank(-np.abs(high), "less"))
-    row["testable_diff"] = row["min_p_diff"] <= threshold
-    # Open: the plan gives only the two-sided minimum, so equivalence also needs the difference test to be testable
-    row["testable_tost"] = row["testable_diff"] and row["min_p_tost"] <= threshold
-
     none = np.zeros(n, bool)
-    worst = [signed_rank(extreme(d, none, den, "low"))]
-    if both_ways:       # Open: RQ3 has no predeclared direction, so the larger p of the two is kept
-        worst.append(signed_rank(extreme(d, num, none, "high")))
-    row["p_diff_worst"] = max(worst)
-    row["p_tost_worst"] = tost(extreme(raw, num, den, "low"), extreme(raw, num, den, "high"))
-    for name, drop in (("num", num), ("den", den)):
-        if (~drop).sum() >= MIN_N:
-            row[f"p_diff_no_{name}_censored"] = signed_rank(d[~drop])
-            row[f"p_tost_no_{name}_censored"] = tost(raw[~drop], raw[~drop])
-    per_device = pd.Series(raw).groupby(u.device_id.to_numpy()).median()
-    if len(per_device) >= MIN_N:        # Open: the device-level row needs as many devices as a test needs attacks
-        row["p_device"] = signed_rank(_r(per_device.to_numpy()))
+    kept = [(name, ~drop) for name, drop in (("num", num), ("den", den)) if (~drop).sum() >= MIN_N]
+    if tested_diff:
+        row["p_diff"] = signed_rank(d)
+        row["min_p_diff"] = signed_rank(np.abs(d))          # the same pairs, all on one side
+        worst = [signed_rank(extreme(d, none, den, "low"))]
+        if both_ways:       # Open: RQ3 has no predeclared direction, so the larger p of the two is kept
+            worst.append(signed_rank(extreme(d, num, none, "high")))
+        row["p_diff_worst"] = max(worst)
+        for name, keep in kept:
+            row[f"p_diff_no_{name}_censored"] = signed_rank(d[keep])
+        per_device = pd.Series(raw).groupby(u.device_id.to_numpy()).median()
+        if len(per_device) >= MIN_N:    # Open: the device-level row needs as many devices as a test needs attacks
+            row["p_device"] = signed_rank(_r(per_device.to_numpy()))
+    if tested_tost:
+        row["p_tost"] = tost(raw, raw)
+        row["min_p_tost"] = max(signed_rank(np.abs(low), "greater"), signed_rank(-np.abs(high), "less"))
+        row["p_tost_worst"] = tost(extreme(raw, num, den, "low"), extreme(raw, num, den, "high"))
+        for name, keep in kept:
+            row[f"p_tost_no_{name}_censored"] = tost(raw[keep], raw[keep])
+    # Testability, decided here only. A10 section h (the co-author has still to agree): each test on its own values,
+    # so a pair with rho = 1 is a zero for the difference test and not for the equivalence test.
+    row["testable_diff"] = row["min_p_diff"] <= threshold
+    row["testable_tost"] = row["min_p_tost"] <= threshold
     return row
 
 
@@ -255,7 +271,7 @@ def correct(rows: list, m: int, cfg) -> pd.DataFrame:
     # Open: a cell that cannot reach alpha / m is never decided, even where a later Holm step would pass it
     for test, yes, no in (("diff", "H0 rejected", "H0 not rejected"), ("tost", "equivalent", "equivalence not shown")):
         out[f"{test}_result"] = np.select(
-            [~out.tested.astype(bool), ~out[f"testable_{test}"].astype(bool), out[f"p_{test}_holm"] <= alpha],
+            [~out[f"tested_{test}"].astype(bool), ~out[f"testable_{test}"].astype(bool), out[f"p_{test}_holm"] <= alpha],
             ["descriptive", "not testable at this n", yes], no)
     return out
 
@@ -351,13 +367,11 @@ def second_analysis(rho, first, cfg, drop_captures, n_boot=N_BOOT) -> pd.DataFra
     # Open: "same direction" is the same side of 1 of the Hodges-Lehmann estimate
     side = np.sign(_r(np.log(one.hl_ratio.to_numpy(float))))
     same = (side != 0) & (side == np.sign(_r(np.log(out.hl_ratio.to_numpy(float)))))
-    # Open: an untested second cell gets the label "primary claim not confirmed" (A10 e words it "not confirmed
-    # without the affected captures")
     for test, yes, extra in (("diff", "H0 rejected", same), ("tost", "equivalent", True)):
         claimed = one[f"{test}_result"].to_numpy() == yes
         holds = claimed & (out[f"{test}_result"] == yes).to_numpy() & extra
         out[f"{test}_claim"] = np.select(
-            [holds, claimed | ~out.tested.to_numpy(bool)], ["holds in both", "primary claim not confirmed"],
+            [holds, claimed | ~out[f"tested_{test}"].to_numpy(bool)], ["holds in both", "primary claim not confirmed"],
             "no primary claim")
     for c in ("n", "hl_ratio", "diff_result", "tost_result"):       # both results in the same table
         out[f"primary_{c}"] = one[c].to_numpy()
@@ -402,45 +416,59 @@ def unmatched(pairs) -> pd.DataFrame:
 
 # --- 8 (a) -------------------------------------------------------------------------------------
 
-def mixed_model(rho, n_boot=N_BOOT) -> pd.DataFrame:
-    """The calibration-adjusted mixed model, on all attacks and on detected ones only (8 f)."""
+def _fit_mixed(data, formula=FORMULA, reml=True):
+    """lbfgs, then powell; None if both raise. The caller reads .converged."""
     import statsmodels.formula.api as smf
 
-    def fit(data, formula=FORMULA, reml=True):
-        res = None
-        for method in ("lbfgs", "powell"):
-            try:
+    res = None
+    for method in ("lbfgs", "powell"):
+        try:
+            with warnings.catch_warnings():     # convergence is read from res.converged
+                warnings.simplefilter("ignore")
                 res = smf.mixedlm(formula, data, groups=data.device_id, re_formula="1",
                                   vc_formula={"attack": "0 + C(attack_id)"}).fit(reml=reml, method=method)
-            except Exception:       # a failed optimiser: try the next one
-                continue
-            if res.converged:
-                break
-        return res
+        except Exception:       # a failed optimiser: try the next one
+            continue
+        if res.converged:
+            break
+    return res
 
+
+def _refit(by, terms, picked):
+    """One device-cluster resample: the fixed effects, or why the refit is discarded."""
+    res = _fit_mixed(pd.concat([by[d].assign(device_id=f"{d}#{i}") for i, d in enumerate(picked)], ignore_index=True))
+    if res is None or not res.converged:
+        return "failed"
+    if set(res.fe_params.index) != set(terms):
+        return "lost"
+    return res.fe_params[terms].to_numpy()
+
+
+def mixed_model(rho, n_boot=N_BOOT, jobs=1) -> pd.DataFrame:
+    """The calibration-adjusted mixed model, on all attacks and on detected ones only (8 f)."""
     rho = rho.sort_values(["device_id", "attack_id", "detector", "selector", "k"])
+    if jobs > 1:        # spawned workers inherit these before they import numpy
+        os.environ.update(dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"))
     tables = []
     # Open: "detected attacks only" drops a pair with a missed seed in either arm
     for name, drop in (("all", rho.censored_k & rho.censored_39),
                        ("detected_only", rho.censored_k | rho.censored_39)):
         data = rho[~drop].assign(log_rho=np.log(rho.rho[~drop]), fa_per_hour=rho.false_alarms_per_hour[~drop])
-        full = fit(data)
+        full = _fit_mixed(data)
         if full is None:
             raise SystemExit(f"mixed model ({name}): no optimiser gave a fit")
         terms = list(full.fe_params.index)
         by = {d: g for d, g in data.groupby("device_id")}
         rng = np.random.default_rng(SEED)
-        draws, failed, lost = [], 0, 0
-        for _ in range(n_boot):
-            picked = rng.choice(sorted(by), len(by))
-            boot = fit(pd.concat([by[d].assign(device_id=f"{d}#{i}") for i, d in enumerate(picked)],
-                                 ignore_index=True))
-            if boot is None or not boot.converged:
-                failed += 1
-            elif set(boot.fe_params.index) != set(terms):
-                lost += 1
-            else:
-                draws.append(boot.fe_params[terms].to_numpy())
+        picks = [rng.choice(sorted(by), len(by)) for _ in range(n_boot)]        # all drawn here, so jobs cannot matter
+        if jobs > 1:
+            with ProcessPoolExecutor(jobs) as pool:
+                results = list(pool.map(partial(_refit, by, terms), picks, chunksize=20))
+        else:
+            results = [_refit(by, terms, p) for p in picks]
+        draws = [r for r in results if not isinstance(r, str)]
+        reasons = [r for r in results if isinstance(r, str)]
+        failed, lost = reasons.count("failed"), reasons.count("lost")
         # Open: a discarded refit counts against every term, and the interval level is 95%
         ok = draws and failed + lost <= 0.1 * n_boot
         ci = np.percentile(draws, [2.5, 97.5], axis=0) if ok else np.full((2, len(terms)), np.nan)
@@ -449,7 +477,7 @@ def mixed_model(rho, n_boot=N_BOOT) -> pd.DataFrame:
         rows += [{"term": "variance_device", "estimate": float(np.asarray(full.cov_re)[0, 0])},
                  {"term": "variance_attack", "estimate": float(full.vcomp[0])},
                  {"term": "variance_residual", "estimate": float(full.scale)}]
-        a, b = fit(data, reml=False), fit(data, FORMULA.replace(" + C(k):C(selector)", ""), reml=False)
+        a, b = _fit_mixed(data, reml=False), _fit_mixed(data, FORMULA.replace(" + C(k):C(selector)", ""), reml=False)
         if a is not None and b is not None:
             stat, df = 2 * (a.llf - b.llf), len(a.fe_params) - len(b.fe_params)
             rows.append({"term": "lr_k_by_selector", "estimate": stat, "df": df, "p": chi2.sf(stat, df),
@@ -462,49 +490,64 @@ def mixed_model(rho, n_boot=N_BOOT) -> pd.DataFrame:
 
 # --- the run -----------------------------------------------------------------------------------
 
-def run(drop_captures=(), n_boot=N_BOOT) -> None:
+def require_statsmodels() -> None:
+    """Stop before any table is read if 8 (a) cannot run."""
+    missing = [m for m in ("statsmodels", "patsy") if importlib.util.find_spec(m) is None]
+    if missing:
+        raise SystemExit(f"{', '.join(missing)} not installed (needed for A9 8 (a)): see requirements.txt")
+
+
+def rejected_captures(data: bytes) -> list[str]:
+    """The capture files the splice check (A10 e) rejects, from its output."""
+    out = json.loads(data)
+    if out["tags"]["protocol_sha256"] != P.sha256():
+        raise SystemExit(f"{SPLICE} was made under another protocol")
+    status = {capture: group["status"] for capture, group in out["groups"].items()}
+    if not status or set(status.values()) - SPLICE_STATUS:
+        raise SystemExit(f"{SPLICE}: no groups, or a status other than {sorted(SPLICE_STATUS)}")
+    return sorted(c for c, s in status.items() if s == "not_at_chance")
+
+
+def run(n_boot=N_BOOT, jobs=4) -> None:
+    require_statsmodels()
     rev = K._git("rev-parse", "HEAD")
     plan = K.plan_sha(rev)
-    K.check_ready(rev)                  # src, protocol and results/stage1 are committed; the protocol is the frozen one
-    tables = []
-    for rel in INPUTS:
-        data = K._head(rev, rel)
-        if data is None or K._git("status", "--porcelain", "--untracked-files=all", "--", rel):
-            raise SystemExit(f"{rel} is not committed at HEAD and unchanged: commit it first")
-        tables.append(pd.read_csv(io.BytesIO(data)))
-    delays, pairs, attacks = tables
-    if any("a10_sha256" not in t for t in (delays, pairs)):
-        raise SystemExit("delay.csv or run_length_k_pairs.csv has no a10_sha256 column")
+    K.check_ready(rev, True)            # src, protocol, the pinned rankings, results/audit and results/stage1
+    a10 = K.require_signed(rev)
+    for rel in (*INPUTS, SPLICE):
+        K.require_committed(rev, K.REPO_ROOT / rel)
+    K.check_rq6(rev, a10, K.REPO_ROOT / K.RQ6, K.REPO_ROOT / INPUTS[1])
+    delays, pairs, attacks = (pd.read_csv(io.BytesIO(K._head(rev, rel))) for rel in INPUTS)
     for name, t in (("delay.csv", delays), ("run_length_k_pairs.csv", pairs)):
-        if set(t.protocol_sha256) != {P.sha256()} or set(t.plan_sha256) != {plan}:
-            raise SystemExit(f"{name} is from another protocol or plan")
-    if (len(set(delays.a10_sha256) | set(pairs.a10_sha256)) != 1 or delays.git_sha.nunique() != 1
-            or pairs.git_sha.nunique() != 1):
-        raise SystemExit("delay.csv and run_length_k_pairs.csv are not from one A10, or one of them mixes commits")
-    tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "a10_sha256": pairs.a10_sha256.iloc[0],
-            "git_sha": rev}
+        for column, value in (("protocol_sha256", P.sha256()), ("plan_sha256", plan), ("a10_sha256", a10)):
+            if column not in t or set(t[column]) != {value}:
+                raise SystemExit(f"{name}: {column} is not the current one")
+    if delays.git_sha.nunique() != 1:
+        raise SystemExit("delay.csv mixes commits")
+    tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "a10_sha256": a10, "git_sha": rev}
+    rejected = rejected_captures(K._head(rev, SPLICE))
 
     cfg = P.load()
     rho = attack_rho(delays, pairs, attacks, cfg)
-    unknown = set(drop_captures) - set(rho.capture_id[rho.family == PRIMARY_FAMILY])
-    if unknown:                         # a typo would drop nothing, silently
-        raise SystemExit(f"no counted {PRIMARY_FAMILY} attack in: {sorted(unknown)}")
+    unknown = set(rejected) - set(rho.capture_id[rho.family == PRIMARY_FAMILY])
+    if unknown:                         # a name that matches nothing would drop nothing, silently
+        raise SystemExit(f"{SPLICE} rejects captures without a counted {PRIMARY_FAMILY} attack: {sorted(unknown)}")
     cells = rq1(rho, cfg, n_boot)
     first = cells[cells.analysis == "primary"].reset_index(drop=True)
     out = {"rho": rho, "rq1": cells, "rq3": rq3(rho, cfg, n_boot),
            "sensitivity": sensitivities(delays, pairs, attacks, rho, cfg, n_boot),
-           "second": second_analysis(rho, first, cfg, drop_captures, n_boot) if drop_captures else pd.DataFrame(),
+           "second": second_analysis(rho, first, cfg, rejected, n_boot) if rejected else pd.DataFrame(),
            "leave_one_capture_out": leave_one_capture_out(rho, first, cfg),
            "miss_rates": miss_rates(rho), "unmatched": unmatched(pairs),
-           "mixed": mixed_model(rho, n_boot)}
+           "mixed": mixed_model(rho, n_boot, jobs)}
     for name, t in out.items():         # written only once everything is computed
         t.assign(**tags).to_csv(K.AGG / f"stats_{name}.csv", index=False, lineterminator="\n")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Delay statistics (amendment A9 sections 7 and 8)")
-    ap.add_argument("--drop-capture", action="append", default=[], help="capture_id the splice check rejects; repeat")
-    run(ap.parse_args(argv).drop_capture)
+    ap.add_argument("--jobs", type=int, default=4, help="processes for the 8 (a) bootstrap")
+    run(jobs=ap.parse_args(argv).jobs)
 
 
 if __name__ == "__main__":

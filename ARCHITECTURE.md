@@ -89,13 +89,13 @@ flowchart LR
         DET --> MD[experiments/delay<br/>measure_delay]
         MD --> SW[experiments/sweep<br/>RQ1 curves]
         MD --> HARM[experiments/harm]
-        SW --> STATS[analysis/stats]
     end
 
     subgraph B2[Person B: explanation]
         ST --> KL[info/kl<br/>RQ2]
         MD -. called by .-> AB[info/addback<br/>RQ2]
         SW --> RQ3[analysis/rq3]
+        SW --> STATS[analysis/stats]
     end
 ```
 
