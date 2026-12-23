@@ -115,6 +115,15 @@ class DelayRecord:
     detected_within_horizon: bool
     pre_onset_false_alarms: int
     benign_hours: float
+    # Stage 2 fields (A9). Defaults so that a record built without them stays valid.
+    device_id: str = ""
+    held_out_family: str = ""          # "none" at k = 39
+    delay_origin_t: float = math.nan   # seconds from capture start
+    censoring_value_s: float = math.nan
+    attacker_active_s: float = math.nan
+    observable_s: float = math.nan
+    last_attacker_t: float = math.nan
+    calibration_reached: bool = False
 
     def to_dict(self):
         return asdict(self)
