@@ -2,7 +2,10 @@
 import copy
 import io
 import json
+import multiprocessing.context
 import subprocess
+import threading
+import time
 import types
 from fractions import Fraction
 
@@ -1058,6 +1061,60 @@ def test_a_failing_pass_stops_the_pool_and_another_jobs_number_resumes(e2e, monk
     assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "3") == clean
     base = "none__none__k39__s0"                        # written again on every run; the other saved pass is not
     assert all(p.stat().st_mtime_ns == t for p, t in kept.items() if p.stem != base)
+
+
+@pytest.fixture
+def kill_on_start(monkeypatch):
+    """arm(n): when pool worker n has started, end worker 1, as the OS does without memory. After 30 s every worker is
+    ended, so a hang cannot hang the test; the test fails instead."""
+    real, started, hung, timers = multiprocessing.context.SpawnProcess.start, [], threading.Event(), []
+
+    def arm(n):
+        def start(self):
+            real(self)
+            started.append(self)
+            if len(started) == n:
+                started[0].terminate()
+                time.sleep(1.5)                 # the pool sees the death before this worker is in its list
+
+        def bail():
+            hung.set()
+            for p in started:
+                p.terminate()
+        monkeypatch.setattr(multiprocessing.context.SpawnProcess, "start", start)
+        timers.append(threading.Timer(30, bail))
+        timers[-1].start()
+
+    def check():
+        assert not hung.is_set(), "the pool did not stop"
+        assert started and not any(p.is_alive() for p in started)
+        monkeypatch.setattr(multiprocessing.context.SpawnProcess, "start", real)
+    yield types.SimpleNamespace(arm=arm, check=check)
+    for t in timers:
+        t.cancel()
+    for p in started:
+        p.terminate()
+
+
+@pytest.mark.parametrize("die_at,passes", [(2, 9), (3, 9), (3, 3)])
+def test_a_worker_that_dies_while_the_pool_starts_stops_the_run(cfg, tmp_path, pool_env, kill_on_start, monkeypatch,
+                                                                die_at, passes):
+    monkeypatch.setattr(K, "_worker_pass", time.sleep)         # a job is a number of seconds
+    kill_on_start.arm(die_at)
+    with pytest.raises(SystemExit, match="a worker process stopped"):
+        K._pool_passes({"cfg": cfg, "segments": {}}, [1] * passes, 3)
+    kill_on_start.check()
+
+
+def test_the_same_command_resumes_after_a_dead_worker(e2e, monkeypatch, pool_env, kill_on_start):
+    e2e.git_show(e2e.gate5)
+    clean = per_k_output(e2e, monkeypatch, "clean")
+    kill_on_start.arm(2)
+    with pytest.raises(SystemExit, match="a worker process stopped"):
+        per_k_output(e2e, monkeypatch, "stopped", "--jobs", "3")
+    kill_on_start.check()
+    assert not (e2e.tmp / "stopped" / "agg").exists()
+    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "3") == clean
 
 
 def test_jobs_must_be_positive(capsys):

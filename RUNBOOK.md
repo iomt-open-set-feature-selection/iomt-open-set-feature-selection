@@ -148,7 +148,7 @@ Stops and recovery:
 python -m iomt.validity.run_length_k run --jobs N
 ```
 
-`--jobs N` runs the passes after the first one in N processes. The first pass and its gate 5 check run first and alone. The default is 1. N does not change the arrays or the tables. Use the fastest N that leaves 3 GB of memory free. Each process uses its own share of the processor threads.
+`--jobs N` runs the passes after the first one in N processes. The first pass and its gate 5 check run first and alone. The default is 1. N does not change the arrays or the tables. Each process uses its own share of the processor threads. Choose N from a measurement on this computer, so that 3 GB of memory stays free. At N = 1, one process used about 1.6 GB of working set and 3.2 GB of commit, on synthetic data of the real size.
 
 Commit: `results/aggregated/run_length_k.csv` and `results/aggregated/run_length_k_pairs.csv`.
 
@@ -167,6 +167,7 @@ Stops and recovery:
 - A stopped run: run the command again at the same commit. You can use another N. It computes the first pass again. It does not repeat the other saved passes.
 - `pass ... failed`: the message names the pass. The finished passes stay. Correct the cause. Then run the command again.
 - `a worker process stopped`: use a smaller N. Then run the command again.
+- If you kill the main process, its worker processes stay and each holds about 1 GB. Find them in PowerShell with `Get-CimInstance Win32_Process -Filter "Name='python.exe' AND CommandLine like '%multiprocessing-fork%'" | Select-Object ProcessId, CommandLine`. Stop each one whose `parent_pid` no longer runs: `Stop-Process -Id <ProcessId>`.
 
 ### Step 5. Self-audit, blind part
 

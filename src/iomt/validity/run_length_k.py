@@ -388,15 +388,19 @@ def _pool_passes(ctx: dict, todo: list, jobs: int) -> list[pd.DataFrame]:
             futures = {pool.submit(_worker_pass, job): i for i, job in enumerate(todo)}
             for done in as_completed(futures):
                 error = done.exception()
-                if isinstance(error, BrokenProcessPool):    # no pass can be named
-                    raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
-                if error is not None:
+                if error is not None and not isinstance(error, BrokenProcessPool):
                     selector, family, features, seed = todo[futures[done]]
                     raise SystemExit(f"pass {_stem(selector, family, len(features), seed)} failed: "
                                      f"{type(error).__name__}: {error}") from error
                 frames[futures[done]] = done.result()
-        except BaseException:                       # drop the queued passes
+        except BaseException as error:              # drop the queued passes
+            broken = isinstance(error, BrokenProcessPool)   # submit or result: a worker died, so no pass can be named
+            if broken:      # the pool misses a worker that was starting as it broke; shutdown would wait for it
+                for p in list(pool._processes.values()):
+                    p.terminate()
             pool.shutdown(cancel_futures=True)
+            if broken:
+                raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
             raise
     return frames
 
