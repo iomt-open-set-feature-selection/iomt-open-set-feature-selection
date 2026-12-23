@@ -5,6 +5,9 @@
 n counts the counted recon attacks whose device is matched in results/aggregated/run_length_k_pairs.csv (conformal_e).
 It is an upper bound: zeros, ties and pairs censored in both arms need the delays.
 
+Each test is counted on its own (A10 section h, open with the co-author): the difference test can reach 2/2^n, and the
+equivalence test (columns *_eq) can reach 1/2^n.
+
 The command stops unless the A9 plan and A10 are signed, the tree is ready with the pinned rankings, the RQ6 output and
 the pairs table are committed and unchanged, both were made under the signed A10, and the output comes from the passes
 of the table.
@@ -23,9 +26,9 @@ DETECTOR, FAMILY = "conformal_e", "recon"
 RQ6 = "results/aggregated/rq6_self_audit.csv"
 
 
-def min_p(n) -> float:
-    """Smallest p of the exact two-sided signed-rank test on n pairs (no zeros or ties)."""
-    return min(1.0, 2.0 / 2 ** n)
+def min_p(n, tails=2) -> float:
+    """Smallest p of the exact signed-rank test on n pairs (no zeros or ties): tails=2 difference, 1 equivalence."""
+    return min(1.0, tails / 2 ** n)
 
 
 def count_cells(pairs, attacks, drop_captures=()) -> pd.DataFrame:
@@ -50,7 +53,8 @@ def count_cells(pairs, attacks, drop_captures=()) -> pd.DataFrame:
             row = {"selector": s, "k": k}
             for suffix, a in sets.items():
                 n = int(a.device_id.isin(devices).sum())
-                row |= {f"n{suffix}": n, f"min_p{suffix}": min_p(n), f"testable{suffix}": min_p(n) <= threshold}
+                row |= {f"n{suffix}": n, f"min_p{suffix}": min_p(n), f"testable{suffix}": min_p(n) <= threshold,
+                        f"min_p_eq{suffix}": min_p(n, 1), f"testable_eq{suffix}": min_p(n, 1) <= threshold}
             rows.append(row)
     return pd.DataFrame(rows)
 
@@ -81,6 +85,8 @@ def main(argv=None):
     print("These are upper bounds (before delays): zeros, ties and pairs censored in both arms need the delays, so a "
           "cell marked testable here may still not be.")
     print("testable = False is for the exact test; with ties or zeros the approximate test can differ.")
+    print("testable is the difference test and needs 11 non-zero pairs; testable_eq is the equivalence test and needs 10 "
+          "(A10 section h, open with the co-author).")
 
 
 if __name__ == "__main__":

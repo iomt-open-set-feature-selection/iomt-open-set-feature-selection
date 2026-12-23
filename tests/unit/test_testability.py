@@ -42,6 +42,8 @@ def cell(out, selector, k):
 def test_min_p():
     assert T.min_p(10) == pytest.approx(0.001953, abs=5e-7) and T.min_p(11) == pytest.approx(0.000977, abs=5e-7)
     assert T.min_p(0) == 1.0 and T.min_p(1) == 1.0 and T.min_p(2) == 0.5
+    # the equivalence test is one-sided
+    assert T.min_p(0, tails=1) == 1.0 and T.min_p(9, tails=1) == 1 / 512 and T.min_p(10, tails=1) == 1 / 1024
 
 
 def test_count_cells():
@@ -52,6 +54,8 @@ def test_count_cells():
     assert (c.n, c.min_p) == (11, T.min_p(11)) and c.testable
     c = cell(out, "mi", 24)
     assert (c.n, c.min_p) == (10, T.min_p(10)) and not c.testable          # 0.00195 is above 0.05 / 30
+    assert c.min_p_eq == 1 / 1024 and c.testable_eq                       # 10 pairs are enough for equivalence
+    assert not cell(out, "random", 30).testable_eq and not cell(out, "random", 6).testable_eq
     assert cell(out, "random", 30).n == 3
     assert cell(out, "random", 6).n == 0 and not cell(out, "random", 6).testable
 
@@ -61,6 +65,7 @@ def test_count_cells_without_a_capture():
     c = cell(out, "mi", 30)
     assert (c.n, c.n_without) == (11, 6) and c.testable and not c.testable_without
     assert c.min_p_without == T.min_p(6) and cell(out, "mi", 24).n_without == 6
+    assert c.testable_eq and not c.testable_eq_without and c.min_p_eq_without == 1 / 64
     for capture in ("c9", "c3"):                        # no such capture; c3 has only an arp_spoofing attack
         with pytest.raises(SystemExit, match=f"no counted recon attack in: .*{capture}"):
             T.count_cells(pair_table(), attack_table(), drop_captures=("c2", capture))
@@ -118,7 +123,8 @@ def test_main_prints_both_counts_and_says_upper_bound(ready, capsys):
     assert "upper bounds" in out and "n_without" in out and "c2" in out
     assert "for the exact test; with ties or zeros the approximate test can differ" in out
     row = next(l.split() for l in out.splitlines() if l.split()[:2] == ["mi", "30"])
-    assert row == ["mi", "30", "11", "0.000977", "True", "6", "0.0312", "False"]
+    assert row == ["mi", "30", "11", "0.000977", "True", "0.000488", "True", "6", "0.0312", "False", "0.0156", "False"]
+    assert "11 non-zero pairs" in out and "10" in out and "open" in out
     T.main([])
     out = capsys.readouterr().out
     assert "upper bounds" in out and "without" not in out
