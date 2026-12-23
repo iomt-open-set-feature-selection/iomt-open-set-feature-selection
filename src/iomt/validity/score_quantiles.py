@@ -49,7 +49,8 @@ def main():
     devices = K.read_pass(*job, folder=K.RAW)["devices"]
     table = pd.DataFrame(quantile_rows({d: v for d, v in devices.items() if roles.get(d) not in excluded}))
     ensure(AGG)
-    K._replace(AGG / OUT, lambda tmp: table.assign(a10_sha256=a10, passes_git_sha=passes_sha).to_csv(tmp, index=False))
+    K._replace(AGG / OUT, lambda tmp: table.assign(protocol_sha256=P.sha256(), plan_sha256=plan, a10_sha256=a10,
+                                               passes_git_sha=passes_sha).to_csv(tmp, index=False))
     print(table.to_string(index=False))
 
 

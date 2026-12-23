@@ -57,9 +57,11 @@ def test_ratios_and_counts_of_the_ten_audited_devices(env):
     commit_tables(env, rq6_self_audit=RQ6, run_length_k_pairs=PAIRS)
     write_base(env / "raw", AUDITED + ["broker"])
     Q.main()
-    out = pd.read_csv(env / "agg" / Q.OUT, dtype={"a10_sha256": str, "passes_git_sha": str})
+    out = pd.read_csv(env / "agg" / Q.OUT, dtype={"protocol_sha256": str, "plan_sha256": str, "a10_sha256": str,
+                                                 "passes_git_sha": str})
     assert sorted(out.device_id) == sorted(AUDITED * 4)                     # the excluded broker has no row
     assert set(out.a10_sha256) == {A10} and set(out.passes_git_sha) == {"3" * 40}
+    assert set(out.protocol_sha256) == {P.sha256()} and set(out.plan_sha256) == {PLAN}
     one = out[out.device_id == "SenseU"]
     assert list(one.q) == pytest.approx([0.5, 0.9, 0.99, 1 - 1 / 180])
     assert list(one.q_tuning) == pytest.approx([500.5, 900.1, 990.01, 1 + 999 * 179 / 180])     # method "linear"
