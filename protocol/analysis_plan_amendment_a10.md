@@ -281,7 +281,7 @@ A's idea of an attacker who hides in the dropped features is an input.
 
 ## h. Testability
 
-[B: Do you agree with this paragraph? It is important.] A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. No delay exists at this date.
+[B: Do you agree with this paragraph? It is important.] A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. Each test needs at least 11 non-zero pairs, because the normal approximation is not reliable below that. No delay exists at this date.
 
 For the rest, testability is the A9 §7 definition. We count it for the primary analysis, and again without the captures that M9 rejects.
 A cell that is not testable uses the declared fallback: median, IQR and n.
