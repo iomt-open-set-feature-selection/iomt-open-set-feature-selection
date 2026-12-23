@@ -34,13 +34,17 @@ OUT = RESULTS / "synthetic" / "primary_power_check.md"
 RAW = RESULTS / "raw" / "primary_power_check"
 INFLATION = (1.0, 1.1, 1.25, 1.5, 2.0, 3.0)
 MATCHED = (31, 23, 16, 11)
-BASE_MEDIAN_S = (300, 60, 1800)     # median true detection delay at k = 39; the first is the main table
+BASE_MEDIAN_S = (30, 60, 120, 300)  # median true detection time at k = 39
+LONG_BASE_S = 1800                  # one line of text only: recon signal throughout, n = 31
+STOPS = (False, True)               # True: no detection from the signal after the last attacker packet
 ARL_S = 1800                        # chance alarms: exponential, mean ARL_S at k = 39 and ARL_S * ratio at k
 BASE_SD_DEVICE, BASE_SD_ATTACK = 0.5, 0.7       # log base delay
 EFFECT_SD_DEVICE, EFFECT_SD_CELL = 0.1, 0.1     # log inflation: shared by a device, and per attack and cell
 SEED_SD = 0.3                       # log detection time, per seed and arm
 SEEDS, BLOCK_S = 5, 10
-CHUNK, MAX_REPS, SE_TARGET, JOBS = 100, 625, 0.02, 4    # 625 replicates give SE <= 0.02 for any share
+CHUNK, SE_TARGET, JOBS = 100, 0.025, 3
+# shortcut: SE <= 0.035 at n = 31 and <= 0.05 elsewhere keeps the run near 15 min; raise these for a paper table
+MAX_REPS_31, MAX_REPS = 200, 100
 SEED = 20260101
 SHARES = ["diff", "eq", "eq_cell", "both", "both_cell", "none", "none_cell", "untestable", "untestable_cell",
           "any_diff", "any_eq", "any_eq_cell"]
@@ -55,6 +59,7 @@ def structure() -> pd.DataFrame:
     n_windows = np.floor(a.capture_seconds).astype(int) + 1     # 1 s windows from the start of the capture
     a["censor_s"] = np.minimum(1800, n_windows - a.delay_origin_t)
     a["offset_s"] = a.delay_origin_t % BLOCK_S
+    a["last_packet_s"] = a.first_attacker_packet_after_capture_start_s + a.attacker_active_s - a.delay_origin_t
     a = a.sort_values("attack_id").reset_index(drop=True)
     assert len(a) == 31 and (a.censor_s <= 150).sum() == 12     # the two counts A10 parts n and l give
     return a
@@ -67,7 +72,12 @@ def observed(t, offset, censor):
     return np.where(missed, censor, delay).mean(-1), missed.any(-1)
 
 
-def replicate(a, frame, subsets, median, theta, rng, cfg) -> dict:
+def stop_at(signal, last, stops):
+    """A signal detection later than the last attacker packet does not happen; chance alarms stay."""
+    return np.where(signal <= last, signal, np.inf) if stops else signal
+
+
+def replicate(a, frame, subsets, median, theta, rng, cfg, stops=False) -> dict:
     """One synthetic experiment: 30 cells that share the k = 39 arm, then the primary analysis on the matched set."""
     devices, device = np.unique(a.device_id, return_inverse=True)
     cells, n = len(frame) // len(a), len(a)
@@ -81,13 +91,15 @@ def replicate(a, frame, subsets, median, theta, rng, cfg) -> dict:
     signal = (base * np.exp(effect + rng.normal(0, EFFECT_SD_CELL, (cells, n))))[:, :, None] \
         * np.exp(rng.normal(0, SEED_SD, (cells, n, SEEDS)))
     chance = rng.exponential(ARL_S, (cells, n, SEEDS)) * ratio[:, :, None]
+    last = a.last_packet_s.to_numpy(float)[:, None]
+    signal39, signal = stop_at(signal39, last, stops), stop_at(signal, last, stops)
     d39, c39 = observed(np.minimum(signal39, chance39), offset, censor)
     dk, ck = observed(np.minimum(signal, chance), offset, censor)
 
     chosen = subsets[rng.integers(len(subsets))]
     rho = frame.assign(rho=(dk / d39).ravel(), censored_k=ck.ravel(), censored_39=np.tile(c39, cells),
                        matched=np.tile(np.isin(device, chosen), cells))
-    out = S.primary(rho, cfg, n_boot=0)
+    out = S.primary(rho, cfg, n_boot=0, extras=False)
     diff = (out.diff_result == "H0 rejected").to_numpy()
     eq = (out.tost_result == "equivalent").to_numpy()
     testable_diff, testable_tost = out.testable_diff.to_numpy(bool), out.testable_tost.to_numpy(bool)
@@ -111,7 +123,7 @@ def frame_of(a, cfg) -> pd.DataFrame:
 
 def setting(task) -> pd.DataFrame:
     """Replicates of one setting, chunk by chunk, until every share has SE <= SE_TARGET."""
-    (i, median), (j, theta), (m, n), tag = task
+    (i, median), (j, theta), (m, n), stops, tag = task
     cfg, a = P.load(), structure()
     frame = frame_of(a, cfg)
     counts = a.device_id.value_counts().sort_index()
@@ -119,8 +131,9 @@ def setting(task) -> pd.DataFrame:
     subsets = [c for r in range(1, len(counts) + 1) for c in combinations(range(len(counts)), r)
                if counts.iloc[list(c)].sum() == n]
     rows = []
-    for chunk in range((MAX_REPS + CHUNK - 1) // CHUNK):
-        path = RAW / f"base{median}_theta{theta}_n{n}_{chunk}.json"
+    most = MAX_REPS_31 if n == MATCHED[0] else MAX_REPS
+    for chunk in range(most // CHUNK):
+        path = RAW / f"base{median}_theta{theta}_n{n}_stops{stops:d}_{chunk}.json"
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -129,8 +142,8 @@ def setting(task) -> pd.DataFrame:
             start = chunk * CHUNK
             saved = {"tag": tag, "rows": [
                 replicate(a, frame, subsets, median, theta,
-                          np.random.default_rng(np.random.SeedSequence([SEED, i, j, m, r])), cfg)
-                for r in range(start, min(start + CHUNK, MAX_REPS))]}
+                          np.random.default_rng(np.random.SeedSequence([SEED, i, j, m, r])), cfg, stops)
+                for r in range(start, start + CHUNK)]}
             saved["rows"] = [{k: float(v) for k, v in row.items()} for row in saved["rows"]]
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(saved), encoding="utf-8")
@@ -139,9 +152,9 @@ def setting(task) -> pd.DataFrame:
         t = pd.DataFrame(rows)
         if (t[SHARES].std() / np.sqrt(len(t))).max() <= SE_TARGET:
             break
-    out = {"base": median, "theta": theta, "n": n, "reps": len(t), "se": (t[SHARES].std() / np.sqrt(len(t))).max(),
+    out = {"base": median, "theta": theta, "n": n, "stops": stops, "reps": len(t), "se": (t[SHARES].std() / np.sqrt(len(t))).max(),
            "hl": t.hl.median(), "chance": t.chance.mean()}
-    print(f"base {median} inflation {theta} n {n}: {len(t)} replicates", flush=True)
+    print(f"base {median} inflation {theta} n {n} stops {stops:d}: {len(t)} replicates", flush=True)
     return pd.DataFrame([out | t[SHARES].mean().to_dict()])
 
 
@@ -153,43 +166,72 @@ def markdown(t: pd.DataFrame, columns: dict) -> str:
     return "\n".join(lines)
 
 
+CASES = {False: "signal throughout", True: "signal stops at the last attacker packet"}
+
+
+def summary(res: pd.DataFrame) -> str:
+    """n = 31, one row per base median and signal case."""
+    rows = []
+    for (base, stops), g in res[res.n == 31].groupby(["base", "stops"]):
+        at = g.set_index("theta")
+        rows.append({"base": base, "case": "stops" if stops else "throughout",
+                     **{f"d{i}": at["diff"][t] for i, t in enumerate((1.25, 1.5, 2.0, 3.0))},
+                     "eq": at["eq"][1.0], "false_eq": at["eq"][1.25], "nt": at["untestable"][1.0]})
+    return markdown(pd.DataFrame(rows), {
+        "Base s": "base", "Signal": "case", "Diff. 1.25": "d0", "Diff. 1.5": "d1", "Diff. 2": "d2", "Diff. 3": "d3",
+        "Equiv. at 1.0": "eq", "False equiv. at 1.25": "false_eq", "Not testable at 1.0": "nt"})
+
+
 def report(res: pd.DataFrame, minutes: float, rev: str) -> str:
     power = {"True inflation": "theta", "n": "n", "Median estimate": "hl", "Difference": "diff", "Equivalence": "eq",
              "Both": "both", "Neither": "none", "Not testable": "untestable", "Equivalence (cell)": "eq_cell",
              "Both (cell)": "both_cell", "Neither (cell)": "none_cell", "Not testable (cell)": "untestable_cell",
              "Replicates": "reps"}
+    long, res = res[res.base == LONG_BASE_S], res[res.base != LONG_BASE_S]
     false_diff = res[res.theta == 1.0]
-    false_eq = res[res.theta >= 1.25]
-    share = res.groupby("base", sort=False).chance.mean()
+    share = res.groupby(["stops", "base"]).chance.mean()
+    shares = "; ".join(f"{CASES[c]}: " + ", ".join(f"{b} s base {share[c, b]:.2f}" for b in BASE_MEDIAN_S) for c in STOPS)
     text = f"""# Power of the primary tests: synthetic check
 
 Synthetic data only. Written by `scripts/primary_power_check.py`; do not edit.
 
+## Summary (n = 31; share of the 30 cells)
+
+{summary(res)}
+
+Base median {LONG_BASE_S:,} s (signal throughout, n = 31, all true inflations): share of cells with a confirmed
+difference at most {long["diff"].max():.2f}, with a confirmed equivalence at most {long["eq"].max():.2f}, not testable at least {long.untestable.min():.2f}.
+
+## Run
+
 - Commit: `{rev}`
 - protocol.yaml SHA-256: `{P.sha256()}`
 - numpy {np.__version__}, scipy {scipy.__version__}, pandas {pd.__version__}; {JOBS} processes, {minutes:.0f} min.
-- Seeds: `SeedSequence([{SEED}, base, inflation, n, replicate])`, indexes from 0.
-- Largest standard error of any share, from the spread between replicates: {res.se.max():.3f}.
+- Seeds: `SeedSequence([{SEED}, base, inflation, n, replicate])`, indexes from 0; the two signal cases share them.
+- Largest standard error of any share, from the spread between replicates: {max(res.se.max(), long.se.max()):.3f}.
 
 ## Real structure
 
-The 31 counted recon attacks, their 8 devices and their capture files. For each attack: the censoring value
-min(1,800, n - o) s and the block offset o mod 10, where o is the delay origin window and n = floor(capture seconds) + 1
-windows (from results/stage1/attacks.csv; the index holds no window count). 12 of the 31 censoring values are 150 s or
-less. No delay and no score is read.
+The 31 counted recon attacks and their 8 devices. Capture files enter only through the censoring values. For each
+attack: the censoring value min(1,800, n - o) s and the block offset o mod 10, where o is the delay origin window and
+n = floor(capture seconds) + 1 windows of its capture file, and the last attacker packet, at
+first_attacker_packet_after_capture_start_s + attacker_active_s - o seconds (results/stage1/attacks.csv; the origin
+window from the feature table index). 12 of the 31 censoring values are 150 s or less. No delay and no score is read.
 
 ## Assumptions (none of these values comes from data)
 
-- True detection time at k = 39: median base delay times exp(device effect, SD {BASE_SD_DEVICE}) times
-  exp(attack effect, SD {BASE_SD_ATTACK}). Base medians: {", ".join(f"{b} s" for b in BASE_MEDIAN_S)}.
+- True detection time at k = 39: median base time times exp(device effect, SD {BASE_SD_DEVICE}) times
+  exp(attack effect, SD {BASE_SD_ATTACK}).
 - At k < 39 it is multiplied by the true inflation times exp(device effect, SD {EFFECT_SD_DEVICE}, shared by the
   attacks and cells of a device) times exp(attack-and-cell effect, SD {EFFECT_SD_CELL}).
 - Seed and arm noise: exp(normal, SD {SEED_SD}).
 - Chance alarm: exponential from the start of the origin window, mean {ARL_S} s at k = 39 and {ARL_S} s times the matched
   ratio at k. The ratio is log-uniform on [0.8, 1.25], one per device and cell. The detector state of part M3a is not
   simulated beyond this.
-- The observed time is the earlier of the two. Delay: end of its 10 s block, from the start of the origin window.
-  An arm is censored if any of 5 seeds is later than the censoring value.
+- "Signal throughout": the detection time from the signal has no end. "Signal stops": a detection time later than the
+  last attacker packet does not happen; after it only chance alarms can. The censoring values are the same.
+- The recorded delay comes from the earlier of the two times: the end of its 10 s block, from the start of the origin
+  window. An arm is censored if any of 5 seeds is later than the censoring value.
 - One k = 39 arm per attack, shared by all 30 cells. The cells are otherwise independent, so real cells, whose
   detectors share benign data, can depend on each other more.
 - A matched set of n attacks is a random set of whole devices with n attacks in total; one set for all 30 cells.
@@ -198,18 +240,26 @@ less. No delay and no score is read.
 ## How to read
 
 "Difference", "Equivalence": share of the 30 cells with that result confirmed, mean over replicates; "Both" is part of
-each. Without "(cell)": each test is testable on its own (A10 section h). With "(cell)": nothing is decided in a cell
-unless the difference test is testable. The difference column is the same in both. "Median estimate": the median
-Hodges-Lehmann inflation. Chance alarms came first in this share of runs at k < 39: {", ".join(f"{b} s base: {v:.2f}" for b, v in share.items())}.
+each. The attainable minimum p has the floor 2/2^m (difference) and 1/2^m (each side of equivalence), m = non-zero
+pairs of that test. Without "(cell)": each test is testable on its own (A10 section h). With "(cell)": nothing is
+decided in a cell unless the difference test is testable. The difference column is the same in both. "Median estimate":
+the median Hodges-Lehmann ratio of the recorded delays. Chance alarms came first in this share of runs at k < 39:
+{shares}.
 """
-    for base in BASE_MEDIAN_S:
-        text += f"\n## Base delay median {base} s\n\n" + markdown(res[res.base == base], power) + "\n"
+    for stops, base in product(STOPS, BASE_MEDIAN_S):
+        g = res[(res.stops == stops) & (res.base == base)]
+        text += f"\n## Base median {base} s, {CASES[stops]}\n\n" + markdown(g, power) + "\n"
+    boundary, above = res[res.theta == 1.25], res[res.theta > 1.25]
+    cases = lambda t: t.assign(case=np.where(t.stops, "stops", "throughout"))
     text += ("\n## False decisions\n\n\"Any\": share of replicates with at least one such cell of the 30.\n\n"
              "### True inflation 1.0: a confirmed difference is false\n\n"
-             + markdown(false_diff, {"Base s": "base", "n": "n", "Cells": "diff", "Any": "any_diff"})
-             + "\n\n### True inflation 1.25 and above: a confirmed equivalence is false\n\n"
-             + markdown(false_eq, {"Base s": "base", "True inflation": "theta", "n": "n", "Cells": "eq", "Any": "any_eq",
-                                   "Cells (cell)": "eq_cell", "Any (cell)": "any_eq_cell"}) + "\n")
+             + markdown(cases(false_diff), {"Base s": "base", "Signal": "case", "n": "n", "Cells": "diff",
+                                            "Any": "any_diff"})
+             + "\n\n### True inflation 1.25: a confirmed equivalence is false\n\n"
+             + markdown(cases(boundary), {"Base s": "base", "Signal": "case", "n": "n", "Cells": "eq", "Any": "any_eq",
+                                          "Cells (cell)": "eq_cell", "Any (cell)": "any_eq_cell"})
+             + f"\n\nTrue inflation above 1.25: the largest \"any\" share of a confirmed equivalence is "
+               f"{above.any_eq.max():.2f}.\n")
     return text
 
 
@@ -218,6 +268,8 @@ def main(argv=None):
     ap.add_argument("--pilot", action="store_true", help="time a few replicates and write nothing")
     args = ap.parse_args(argv)
     assert observed(np.array([[0.0, 12.0]]), 3.0, 15.0)[0][0] == (7 + 15) / 2      # 7 s, and 17 s censored at 15
+    assert (stop_at(np.array([4.0, 6.0]), 5.0, True) == [4.0, np.inf]).all()
+    assert (stop_at(np.array([4.0, 6.0]), 5.0, False) == [4.0, 6.0]).all()
     if args.pilot:
         cfg, a = P.load(), structure()
         t = time.time()
@@ -231,7 +283,9 @@ def main(argv=None):
     inputs = [Path(__file__), Path(S.__file__), STAGE1 / "attacks.csv", HANDOFF / "feature_tables_index.csv"]
     tag = hashlib.sha256(b"".join(p.read_bytes() for p in inputs)).hexdigest()
     RAW.mkdir(parents=True, exist_ok=True)
-    tasks = [(b, t, n, tag) for b, t, n in product(enumerate(BASE_MEDIAN_S), enumerate(INFLATION), enumerate(MATCHED))]
+    tasks = [(b, t, n, stops, tag) for b, t, n, stops in
+             product(enumerate(BASE_MEDIAN_S), enumerate(INFLATION), enumerate(MATCHED), STOPS)]
+    tasks += [((len(BASE_MEDIAN_S), LONG_BASE_S), t, (0, MATCHED[0]), False, tag) for t in enumerate(INFLATION)]
     start = time.time()
     with ProcessPoolExecutor(JOBS) as pool:
         res = pd.concat(pool.map(setting, tasks), ignore_index=True)
