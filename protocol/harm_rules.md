@@ -35,7 +35,7 @@ A PUBLISH belongs to the device by its source IP address, whatever its source MA
 - H1 applies only if the device sends a PUBLISH between 3 medians before the onset and the end.
 - Harm sign: after a PUBLISH, more than 3 medians pass without another PUBLISH. The harm time is the time of the last PUBLISH plus 3 medians. The gap can start before the onset. It counts only if its harm time is at or after the onset and at or before the end. H1 uses the earliest harm time that counts.
 - An open gap also counts: if no PUBLISH follows before the end, the gap runs to the end.
-- **Evidence rule.** The gap counts only if no device data to port 1883 between the last PUBLISH and the harm time is lost, or is outside a framed PUBLISH and not a whole number of valid other MQTT messages. If this is not so, H1 is not assessable for the stream.
+- **Evidence rule.** The gap counts only if no device data to port 1883 between the last PUBLISH and the harm time is lost, or is outside a framed PUBLISH and not a whole number of valid other MQTT messages. If the earliest gap does not meet this rule, H1 is not assessable for the stream, even if a later gap meets it.
 - A pause in the capture after the harm time does not remove the harm point.
 - For each device, we also report the number of benign gaps longer than 3 medians for each hour of the benign reference, with the same rules. We read each H1 harm point beside this number. It changes no sign.
 
@@ -51,7 +51,7 @@ A PUBLISH belongs to the device by its source IP address, whatever its source MA
 - The PUBLISH is at or after the onset. The PUBACK is at or before the end. A PUBLISH with no PUBACK is excluded. It is not a harm sign.
 - Reference: the 99.9th percentile of the delay in the benign reference. A device with fewer than 20 matched delays has no H3.
 - Sign: a delay is more than the reference value. The time is the time of that PUBACK.
-- **Evidence rule.** The rule of H1 applies. Also, each PUBACK from the onset to the result must answer its own framed PUBLISH. If this is not so, H3 is not assessable for the stream.
+- **Evidence rule.** The rule of H1 applies. Also, each PUBACK from the onset to the result must answer its own framed PUBLISH. If the earliest slow PUBACK does not meet these rules, H3 is not assessable for the stream.
 - In synthetic checks, H3 gave more false signs than H1. We therefore report it in its own columns, and it does not make a harm point.
 
 ## 4. Harm point
