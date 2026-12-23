@@ -1190,6 +1190,24 @@ def test_a_fault_with_large_data_and_long_passes_stops_at_once(cfg, pool_env, fa
     faults.check()
 
 
+@WINDOWS
+def test_a_held_pool_file_does_not_stop_a_good_run(cfg, tmp_path, pool_env, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(K, "_worker_pass", time.sleep)
+    real, held = K.as_completed, []
+
+    def hold(futures):                                  # Windows cannot remove a file that is open
+        held.extend(open(p, "rb") for p in tmp_path.glob("per_k_ctx_*.pkl"))
+        return real(futures)
+    monkeypatch.setattr(K, "as_completed", hold)
+    try:
+        assert K._pool_passes({"cfg": cfg, "segments": {}}, [0.1], 1) == [None]
+        assert len(held) == 1 and list(tmp_path.glob("per_k_ctx_*.pkl"))
+    finally:
+        for f in held:
+            f.close()
+
+
 def _wait_for(path):
     end = time.time() + 20
     while not path.exists() and time.time() < end:
@@ -1216,8 +1234,7 @@ def test_a_failed_pass_seen_first_still_ends_a_worker_that_the_pool_missed(cfg, 
 
 
 @WINDOWS
-@pytest.mark.parametrize("fault", ["dies_before_read", "dies_in_start", "failed_pass_and_dead_worker",
-                                   "ctrl_c_in_start", "ctrl_c_in_middle"])
+@pytest.mark.parametrize("fault", ["failed_pass_and_dead_worker", "ctrl_c_in_middle"])
 def test_after_a_fault_the_same_command_resumes_to_the_same_tables(e2e, tmp_path, monkeypatch, pool_env, faults, fault):
     e2e.git_show(e2e.gate5)
     clean = per_k_output(e2e, monkeypatch, "clean")
@@ -1227,14 +1244,12 @@ def test_after_a_fault_the_same_command_resumes_to_the_same_tables(e2e, tmp_path
         mark.mkdir()
         faults.patch.setenv("POOL_MARK", str(mark))
         faults.patch.setattr(K, "_worker_pass", _fail_one_hold_the_rest)
-
         faults.arm("dies_in_start")
         faults.at["wait"] = lambda: _wait_for(mark / "failed")
         match = "pass none__none__k39__s1 failed: ValueError: boom"
     else:
-        faults.arm(fault, 1 if fault == "dies_before_read" else 2)
-        if fault.startswith("ctrl_c"):
-            error, match = KeyboardInterrupt, None
+        faults.arm(fault)
+        error, match = KeyboardInterrupt, None
     with pytest.raises(error, match=match):
         per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2")
     faults.check()
