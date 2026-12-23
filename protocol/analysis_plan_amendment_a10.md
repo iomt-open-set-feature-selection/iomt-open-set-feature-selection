@@ -250,7 +250,7 @@ We therefore expect that M9 can reject. We do not change the rule because of the
 
 The gate 6 random forest runs on the same splits. It does not decide a rejection. If only the forest is above all 19 placebos, we call the group "not assessable".
 
-**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain, the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
+**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (counted for each test as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
 
 **Cost of this rule.** The primary analysis has 31 recon attacks before matching. Without one rejected capture, 23 to 25 remain. Without two, 15 to 17 remain. Without all three, 9 remain. The exact test needs at least 11 non-zero pairs, and about 13 with zeros or ties (A9 §7). Matching can remove more. This rule only restricts a claim. It does not change the A9 primary analysis. If M9 rejects all three groups, the second analysis is not testable, and no primary claim is confirmed.
 
@@ -281,7 +281,9 @@ A's idea of an attacker who hides in the dropped features is an input.
 
 ## h. Testability
 
-Testability is the A9 §7 definition. We count it for the primary analysis, and again without the captures that M9 rejects.
+[B: Do you agree with this paragraph? It is important.] A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. No delay exists at this date.
+
+For the rest, testability is the A9 §7 definition. We count it for the primary analysis, and again without the captures that M9 rejects.
 A cell that is not testable uses the declared fallback: median, IQR and n.
 We do not promote any other cell to replace it.
 At step 7, the count of attacks is an upper bound. Zeros, ties and pairs that are censored in both arms need the delays.
