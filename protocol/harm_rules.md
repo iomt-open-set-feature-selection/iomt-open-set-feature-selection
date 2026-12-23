@@ -81,7 +81,7 @@ Ramps (ramp_syn_flood, ramp_mqtt_publish_flood) are not included. Their streams 
 
 Every output file records the protocol.yaml SHA-256, the SHA-256 of this file and the commit of the extraction code.
 
-**Known limit.** If the capture lost messages and the connection sent nothing after that, no rule can see the loss. H1 can then report a gap that did not occur.
+**Known limits.** H1 can report a gap that did not occur in two cases. In the first, the capture lost messages and the connection sent nothing after that. In the second, a new connection uses the same port and the same first sequence number as an old one, and the capture does not hold its start. No rule can see these cases.
 
 ## 6. Declared values
 
