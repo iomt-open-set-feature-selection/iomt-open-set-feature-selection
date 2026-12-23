@@ -1,4 +1,5 @@
 """Known answers for iomt.analysis.stats, on synthetic tables only."""
+import hashlib
 import json
 import subprocess
 from itertools import product
@@ -16,6 +17,7 @@ DEVICES = ["broker", "Blink_Camera", "Ecobee_Camera", "M1T_Camera", "Owltron_Cam
 NOT_CONFIRMED = {"broker", "Singcall"}
 RECON_SIZES = [8, 8, 6, 3, 3, 2, 1]
 PLAN, A10 = "p" * 64, "a" * 64
+REQUIREMENTS = K.REPO_ROOT / "requirements.txt"
 
 
 def direct(d, method, alternative="two-sided"):
@@ -161,6 +163,35 @@ def test_censoring():
     assert row["p_diff_no_num_censored"] == 2 / 2 ** 11 and row["p_diff_no_den_censored"] == 2 / 2 ** 12
 
 
+def test_worst_case_earlier_result_moves_the_k_censored_pairs_up():
+    ratios = 0.40 + 0.02 * np.arange(16)
+    row = S.cell(table(ratios, num={0, 1, 2, 3}), 0.05 / 30, n_boot=0)
+    moved = np.log(ratios)
+    moved[:4] = 10 + np.arange(4)                       # they understate rho: the highest ranks work against "earlier"
+    assert row["p_diff_worst"] == 2 * direct(moved, "exact", "less") > row["p_diff"]
+
+
+def test_worst_case_longer_result_does_not_count_a_reversal_as_significant():
+    ratios = 2.0 + 0.1 * np.arange(16)
+    row = S.cell(table(ratios, den=set(range(13))), 0.05 / 30, n_boot=0)
+    moved = np.log(ratios)
+    moved[:13] = -(10 + np.arange(13))
+    assert direct(moved, "exact") < 0.01                # strongly "earlier": two-sided, it would still look significant
+    assert row["p_diff_worst"] == 1.0 == min(1.0, 2 * direct(moved, "exact", "greater"))
+
+
+def test_minimum_p_has_the_exact_floor():
+    one = lambda ratios: S.correct([S.cell(table(ratios), 0.05 / 30, n_boot=0)], 30, P.load()).iloc[0]
+    nine, ten = one([1.0] * 9), one([1.0] * 10)             # all tied: the normal approximation alone passes at 9
+    assert nine.min_p_tost == 1 / 2 ** 9 and nine.tost_result == "not testable at this n"
+    assert ten.testable_tost and ten.tost_result == "equivalent"
+    tied_ten, tied_eleven = one([2.0] * 10), one([2.0] * 11)
+    assert tied_ten.min_p_diff == 2 / 2 ** 10 and tied_ten.diff_result == "not testable at this n"
+    assert tied_eleven.testable_diff
+    none = S.cell(table([1.0] * 11), 0.05 / 30, n_boot=0)   # no non-zero pair: the minimum p stays 1
+    assert none["min_p_diff"] == 1.0
+
+
 def test_worst_case_tost_ranks_the_opposing_group_highest():
     ratios = 1.01 + 0.01 * np.arange(13)
     row = S.cell(table(ratios, num={0}, den={1}), 0.05 / 30, n_boot=0)
@@ -286,6 +317,12 @@ def test_second_analysis(cfg, planted):
     few = S.second_analysis(rho, first, cfg, [f"attacks/train/recon_{c}" for c in (0, 1, 2)], n_boot=0)
     assert (few.n == 9).all() and (few.diff_result == "descriptive").all()
     assert (few.diff_claim == "primary claim not confirmed").all()
+    assert (few.tost_claim == "no primary claim").all()                   # untested, but nothing was claimed
+    turned = S.second_analysis(rho, first.assign(hl_ratio=0.5), cfg, ["attacks/train/recon_0"], n_boot=0)
+    assert (turned.diff_claim == "primary claim not confirmed").all()     # same test, other direction
+    drop = lambda *c: S.second_analysis(rho, first, cfg, [f"attacks/train/recon_{i}" for i in c], n_boot=0)
+    assert (drop(0, 1, 3, 6).n == 11).all() and drop(0, 1, 3, 6).tested_diff.all()
+    assert (drop(0, 1, 3, 5).n == 10).all() and not drop(0, 1, 3, 5).tested_diff.any()
 
 
 def test_leave_one_capture_out_miss_rates_unmatched(cfg, planted):
@@ -301,23 +338,88 @@ def test_leave_one_capture_out_miss_rates_unmatched(cfg, planted):
     assert S.unmatched(pairs.assign(status="unmatched_band")).n_pairs.sum() == len(pairs)
 
 
+def censor(rho, arm, attack, **where):
+    """rho with one arm censored for one attack in the rows that match where."""
+    hit = rho.attack_id == attack
+    for column, value in where.items():
+        hit &= rho[column] == value
+    out = rho.copy()
+    out.loc[hit, arm] = True
+    return out
+
+
+def test_censored_arms_reach_their_own_columns(cfg, planted):
+    rho = planted[3]
+    a = rho.attack_id[rho.family == "recon"].iloc[0]
+    for arm, num, den in (("censored_k", 1, 0), ("censored_39", 0, 1)):
+        row = S.primary(censor(rho, arm, a), cfg, n_boot=0).iloc[0]
+        assert (row.n_censored_num_only, row.n_censored_den_only) == (num, den)
+    out = S.rq3(censor(rho, "censored_k", a, selector="lgbm_importance"), cfg, n_boot=0)
+    pick = lambda s1, s2: out[(out.detector == "conformal_e") & (out.family == "recon") & (out.selector_1 == s1)
+                              & (out.selector_2 == s2) & (out.k == 6)].iloc[0]
+    second, first = pick("mi", "lgbm_importance"), pick("lgbm_importance", "binary_mi")
+    assert (second.n_censored_num_only, second.n_censored_den_only) == (0, 1)
+    assert (first.n_censored_num_only, first.n_censored_den_only) == (1, 0)
+
+
+def test_miss_rates_take_each_rate_from_its_own_arm(cfg, planted):
+    rho = planted[3]
+    a = rho.attack_id[rho.family == "recon"].iloc[0]
+    for arm, k_rows, full_rows in (("censored_k", 1, 0), ("censored_39", 0, 1)):
+        rates = S.miss_rates(censor(rho, arm, a)).set_index(["detector", "selector", "family", "k"]).n_missed
+        assert rates["conformal_e", "mi", "recon", 6] == k_rows and rates["conformal_e", "none", "recon", 39] == full_rows
+
+
+def test_activity_censoring_never_exceeds_the_capture_value(cfg):
+    delays, pairs, attacks = world(cfg)
+    delays["censoring_value_s"] = 20.0                        # the attacker is active far longer than 20 s
+    assert (S.attack_rho(delays, pairs, attacks, cfg, activity=True).censoring_value_s == 20.0).all()
+
+
+def test_rq3_holm_family_is_pairs_times_k(cfg, planted):
+    rho = planted[3].copy()
+    rho.loc[rho.selector == "mi", "delay_k_s"] *= 2
+    out = S.rq3(rho, cfg, n_boot=0)
+    row = out[(out.detector == "conformal_e") & (out.family == "recon") & (out.selector_1 == "mi")].iloc[0]
+    assert row.p_diff_holm == pytest.approx(60 * row.p_diff) and row.p_diff_holm < 0.05
+
+
+def test_leave_one_capture_out_names_the_captures_that_change_a_decision(cfg, planted):
+    rho = planted[3]
+    few = rho[rho.capture_id.isin(["attacks/train/recon_0", "attacks/train/recon_2"])]     # 8 + 6 attacks
+    out = S.leave_one_capture_out(few, S.primary(few, cfg, n_boot=0), cfg)
+    assert (out.n_diff_changes == 2).all()
+    assert (out.diff_changed_by == "attacks/train/recon_0;attacks/train/recon_2").all()
+
+
 # --- the run -----------------------------------------------------------------------------------
 
-def splice(*rejected, status="at_chance"):
-    groups = {f"attacks/train/recon_{c}": {"status": "not_at_chance" if c in rejected else status} for c in (0, 1)}
-    return json.dumps({"tags": {"protocol_sha256": P.sha256()}, "groups": groups})
+CAPTURES = [f"attacks/train/recon_{c}" for c in (0, 1, 2)]
+RULE = "test: far_placebo_lr_one_sided\ngroups:\n" + "".join(f"  {c}: [broker]\n" for c in CAPTURES)
+RULE_SHA = hashlib.sha256(RULE.encode()).hexdigest()
+
+
+def splice(*rejected, status="at_chance", rule_sha=RULE_SHA):
+    groups = {c: {"status": "not_at_chance" if i in rejected else status} for i, c in enumerate(CAPTURES)}
+    return json.dumps({"tags": {"protocol_sha256": P.sha256(), "rule_sha256": rule_sha}, "groups": groups})
+
+
+def changelog(sha, approved="A, B"):
+    return ("| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
+            f"| 2027-01-02 | 2 | A10 splice rule, {sha} | y | {approved} | none |\n")
 
 
 @pytest.fixture
 def repo(cfg, tmp_path, monkeypatch):
-    """A committed synthetic repository; A9, A10 and readiness are stubbed, the commit guards are the real ones."""
+    """A committed synthetic repository; A9, A10, readiness and versions are stubbed, the commit guards are real."""
     delays, pairs, attacks = world(cfg)
     rq6 = pd.DataFrame([{"device_id": "broker", "a10_sha256": A10, "passes_git_sha": "g" * 40}])
     for rel, t in zip((*S.INPUTS, K.RQ6), (delays, pairs, attacks, rq6)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         t.to_csv(tmp_path / rel, index=False)
-    (tmp_path / S.SPLICE).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / S.SPLICE).write_text(splice(0), encoding="utf-8")
+    for rel, text in ((S.SPLICE, splice(0)), (S.SPLICE_RULE, RULE), ("protocol/CHANGELOG.md", changelog(RULE_SHA))):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(text.encode())
 
     def git(*a):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=tmp_path,
@@ -331,39 +433,88 @@ def repo(cfg, tmp_path, monkeypatch):
     commit()
     monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(K, "AGG", tmp_path / "results" / "aggregated")
+    monkeypatch.setattr(K, "CHANGELOG", tmp_path / "protocol" / "CHANGELOG.md")
     monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
     monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: None)
     monkeypatch.setattr(K, "require_signed", lambda rev: A10)
-    monkeypatch.setattr(S, "require_statsmodels", lambda: None)
+    monkeypatch.setattr(S, "require_versions", lambda requirements: None)
     monkeypatch.setattr(S, "mixed_model", lambda rho, n_boot, jobs: pd.DataFrame({"term": ["stub"]}))
     return tmp_path, commit
 
 
-def test_run_drops_the_rejected_captures(repo):
+def tables():
+    return {p.name: p.read_bytes() for p in K.AGG.glob("stats_*")}
+
+
+def test_run_drops_the_rejected_captures(repo, monkeypatch):
+    asked = []
+    monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: asked.append(need_rankings))
     S.run(n_boot=0)
     names = ["rho", "rq1", "rq3", "sensitivity", "second", "leave_one_capture_out", "miss_rates", "unmatched", "mixed"]
-    assert sorted(p.name for p in K.AGG.glob("stats_*.csv")) == sorted(f"stats_{n}.csv" for n in names)
+    assert sorted(tables()) == sorted(f"stats_{n}.csv" for n in names) and asked == [True]      # rankings pinned
     assert set(pd.read_csv(K.AGG / "stats_rq1.csv").a10_sha256) == {A10}
     second = pd.read_csv(K.AGG / "stats_second.csv")
     assert set(second.dropped_captures) == {"attacks/train/recon_0"} and (second.n == 23).all()
 
 
-@pytest.mark.parametrize("content, message", [
-    (None, "not committed"),
-    (splice(status="not at chance"), "status other than"),
-    (splice().replace("recon_1", "recon_9").replace("at_chance", "not_at_chance"), "without a counted recon"),
-    (splice().replace(P.sha256(), "0" * 64), "another protocol"),
+@pytest.mark.parametrize("rel, content, message", [
+    (S.SPLICE, None, "not committed"),
+    (S.SPLICE, splice(status="not at chance"), "status other than"),
+    (S.SPLICE, splice().replace(P.sha256(), "0" * 64), "another protocol"),
+    (S.SPLICE, splice(rule_sha="0" * 64), "not made under the signed rule"),
+    (S.SPLICE, splice().replace(f'"{CAPTURES[2]}"', '"attacks/train/recon_9"'), "groups of the signed rule"),
+    (S.SPLICE_RULE, None, "missing at HEAD"),
+    (S.SPLICE_RULE, RULE + "# edited\n", "A10 splice rule row"),
+    ("protocol/CHANGELOG.md", changelog(RULE_SHA, approved="A"), "not approved"),
 ])
-def test_run_stops_on_the_splice_output(repo, content, message):
+def test_run_stops_on_the_splice_check(repo, rel, content, message):
     root, commit = repo
     if content is None:
-        (root / S.SPLICE).unlink()
+        (root / rel).unlink()
     else:
-        (root / S.SPLICE).write_text(content, encoding="utf-8")
+        (root / rel).write_bytes(content.encode())
     commit()
     with pytest.raises(SystemExit, match=message):
         S.run(n_boot=0)
-    assert not list(K.AGG.glob("stats_*.csv"))
+    assert not tables()
+
+
+def test_run_stops_when_a_rejected_capture_has_no_attack(repo):
+    root, commit = repo
+    rule = RULE.replace(CAPTURES[2], "attacks/train/recon_9")
+    sha = hashlib.sha256(rule.encode()).hexdigest()
+    out = splice(2, rule_sha=sha).replace(f'"{CAPTURES[2]}"', '"attacks/train/recon_9"')
+    for rel, text in ((S.SPLICE_RULE, rule), ("protocol/CHANGELOG.md", changelog(sha)), (S.SPLICE, out)):
+        (root / rel).write_bytes(text.encode())
+    commit()
+    with pytest.raises(SystemExit, match="without a counted recon"):
+        S.run(n_boot=0)
+
+
+@pytest.mark.parametrize("rel, column, value, message", [
+    (0, "protocol_sha256", "0" * 64, "delay.csv: protocol_sha256"),
+    (0, "plan_sha256", "0" * 64, "delay.csv: plan_sha256"),
+    (0, "a10_sha256", "0" * 64, "delay.csv: a10_sha256"),
+    (0, "git_sha", "h" * 40, "delay.csv mixes commits"),
+    (1, "plan_sha256", "0" * 64, "run_length_k_pairs.csv: plan_sha256"),
+])
+def test_run_stops_on_a_wrong_tag(repo, rel, column, value, message):
+    root, commit = repo
+    t = pd.read_csv(root / S.INPUTS[rel])
+    t.loc[0, column] = value
+    t.to_csv(root / S.INPUTS[rel], index=False)
+    commit()
+    with pytest.raises(SystemExit, match=message):
+        S.run(n_boot=0)
+
+
+def test_run_stops_on_an_rq6_output_of_other_passes(repo):
+    root, commit = repo
+    t = pd.read_csv(root / K.RQ6)
+    t.assign(passes_git_sha="h" * 40).to_csv(root / K.RQ6, index=False)
+    commit()
+    with pytest.raises(SystemExit, match="passes_git_sha"):
+        S.run(n_boot=0)
 
 
 @pytest.mark.parametrize("rel", [*S.INPUTS, S.SPLICE, K.RQ6])
@@ -374,10 +525,56 @@ def test_run_needs_committed_inputs(repo, rel):
         S.run(n_boot=0)
 
 
-def test_missing_statsmodels_stops_at_the_start(monkeypatch):
-    monkeypatch.setattr(S.importlib.util, "find_spec", lambda name: None)
-    monkeypatch.setattr(K, "_git", lambda *a: pytest.fail("the run went on"))
-    with pytest.raises(SystemExit, match="statsmodels, patsy not installed"):
+def test_a_failed_write_leaves_the_old_tables(repo, monkeypatch):
+    S.run(n_boot=0)
+    for name in tables():
+        (K.AGG / name).write_text("old", encoding="utf-8")
+    real, calls = pd.DataFrame.to_csv, []
+
+    def full_disk(self, *a, **kw):
+        calls.append(1)
+        if len(calls) == 3:
+            raise OSError("disk full")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", full_disk)
+    with pytest.raises(SystemExit, match="no table was replaced"):
+        S.run(n_boot=0)
+    assert set(tables().values()) == {b"old"} and len(tables()) == 9       # and no .tmp file is left
+
+
+def test_versions_must_be_the_pinned_ones(monkeypatch):
+    have = {"statsmodels": "1", "patsy": "2", "numpy": "3", "pandas": "4", "scipy": "5"}
+    pins = "# a comment\n" + "".join(f"{n}=={v}\n" for n, v in have.items())
+
+    def version(name):
+        if name not in have:
+            raise S.importlib.metadata.PackageNotFoundError(name)
+        return have[name]
+
+    monkeypatch.setattr(S.importlib.metadata, "version", version)
+    S.require_versions(pins)
+    with pytest.raises(SystemExit, match="numpy 3 .requirements.txt: 9"):
+        S.require_versions(pins.replace("numpy==3", "numpy==9"))
+    with pytest.raises(SystemExit, match="scipy 5 .requirements.txt: None"):
+        S.require_versions(pins.replace("scipy==5\n", ""))
+    del have["statsmodels"]
+    with pytest.raises(SystemExit, match="statsmodels not installed"):
+        S.require_versions(pins)
+
+
+def test_requirements_pin_every_checked_package():
+    pinned = {line.split("==")[0] for line in (REQUIREMENTS).read_text(encoding="utf-8").split() if "==" in line}
+    assert set(S.PINNED) <= pinned
+
+
+def test_wrong_versions_stop_the_run_before_any_table(monkeypatch):
+    def differ(requirements):
+        raise SystemExit("versions differ")
+
+    monkeypatch.setattr(S, "require_versions", differ)
+    monkeypatch.setattr(K, "plan_sha", lambda rev: pytest.fail("the run went on"))
+    with pytest.raises(SystemExit, match="versions differ"):
         S.run()
 
 
@@ -423,9 +620,35 @@ def test_mixed_model_recovers_the_planted_effects(cfg):
     pd.testing.assert_frame_equal(out, pooled, check_exact=False, rtol=1e-4, atol=1e-6)
 
 
-def test_mixed_model_gives_no_interval_when_refits_lose_a_level(cfg):
+TERMS = ["Intercept", "C(family)[T.malformed_mqtt]", "C(family)[T.recon]", "C(k)[T.9]", "fa_per_hour"]
+REFERENCES = {"k": 6, "selector": "binary_mi", "detector": "conformal_e", "family": "arp_spoofing"}
+
+
+def test_a_lost_level_counts_only_against_the_terms_that_contain_it():
+    present = {f: {v} for f, v in REFERENCES.items()}
+    without_mqtt = pd.Series(1.0, index=[t for t in TERMS if "malformed" not in t])
+    assert np.isnan(S.term_draw(without_mqtt, TERMS, REFERENCES, present)).tolist() == [False, True, False, False, False]
+    # without the reference level, the factor's other levels mean something else, and so does the intercept
+    present["family"] = {"recon"}
+    rebased = pd.Series(1.0, index=["Intercept", "C(family)[T.malformed_mqtt]", "C(k)[T.9]", "fa_per_hour"])
+    assert np.isnan(S.term_draw(rebased, TERMS, REFERENCES, present)).tolist() == [True, True, True, False, False]
+
+
+def test_each_term_has_its_own_ten_percent_rule():
+    draws = np.ones((20, 3))
+    draws[:7, 1] = np.nan                       # 35% of the refits lost this term
+    draws[:2, 2] = np.nan                       # 10%: still allowed
+    ci, discarded = S.term_intervals(draws)
+    assert discarded.tolist() == [0, 7, 2]
+    assert np.isnan(ci[:, 1]).all() and np.isfinite(ci[:, [0, 2]]).all()
+
+
+def test_mixed_model_gives_no_interval_for_a_lost_level_only(cfg):
     pytest.importorskip("statsmodels")
     out = S.mixed_model(mixed_world(cfg, ["recon", "arp_spoofing", "malformed_mqtt"]), n_boot=40)
     every = out[out.model == "all"].set_index("term")
     assert every.n_refit_lost_level.iloc[0] > 4                    # the broker-only family is often not drawn
-    assert every.ci_low.isna().all() and np.isfinite(every.estimate["fa_per_hour"])
+    mqtt = "C(family)[T.malformed_mqtt]"
+    assert np.isnan(every.ci_low[mqtt]) and every.n_refit_discarded[mqtt] == every.n_refit_lost_level.iloc[0]
+    for term in ("fa_per_hour", "C(k)[T.9]", "C(family)[T.recon]"):
+        assert np.isfinite(every.ci_low[term]) and every.n_refit_discarded[term] == 0, term
