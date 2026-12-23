@@ -1,10 +1,18 @@
 """A9 per-k audit code on synthetic data only. Real streams are blocked by the autouse fixture."""
 import copy
+import faulthandler
 import io
 import json
+import multiprocessing.context
+import os
 import subprocess
+import sys
+import tempfile
+import threading
+import time
 import types
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -1034,13 +1042,13 @@ def test_jobs_give_the_arrays_rows_and_tables_of_one_job(e2e, monkeypatch, pool_
     e2e.git_show(e2e.gate5)
     one = per_k_output(e2e, monkeypatch, "one")
     assert e2e.calls == [0, 1, 0, 1]
-    three = per_k_output(e2e, monkeypatch, "three", "--jobs", "3")
+    three = per_k_output(e2e, monkeypatch, "three", "--jobs", "2")
     assert e2e.calls == [0, 1, 0, 1, 0]                 # only the base pass ran in this process
     assert len(one) == 4 * 2 + 2 and one.keys() == three.keys()
     for name in one:
         assert one[name] == three[name], name
     assert K.os.environ["OMP_NUM_THREADS"] == "1"
-    assert int(K.os.environ["LOKY_MAX_CPU_COUNT"]) == max(1, K.os.cpu_count() // 3)
+    assert int(K.os.environ["LOKY_MAX_CPU_COUNT"]) == max(1, K.os.cpu_count() // 2)
 
 
 def test_a_failing_pass_stops_the_pool_and_another_jobs_number_resumes(e2e, monkeypatch, pool_env):
@@ -1049,15 +1057,191 @@ def test_a_failing_pass_stops_the_pool_and_another_jobs_number_resumes(e2e, monk
     raw = e2e.tmp / "stopped" / "raw"
     blocker = raw / "mi__recon__k6__s0.npz.tmp"         # write_pass cannot write over a folder
     blocker.mkdir(parents=True)
-    with pytest.raises(SystemExit, match="pass mi__recon__k6__s0 failed: "):
+    with pytest.raises(SystemExit, match="pass mi__recon__k6__s0 failed: PermissionError"):
         per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2")
     assert not (e2e.tmp / "stopped" / "agg").exists()
     kept = {p: p.stat().st_mtime_ns for p in raw.glob("none__none__*")}
     assert len(kept) == 4                               # the base pass and the pass that ran beside the failed one
     blocker.rmdir()
-    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "3") == clean
+    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "1") == clean
     base = "none__none__k39__s0"                        # written again on every run; the other saved pass is not
     assert all(p.stat().st_mtime_ns == t for p, t in kept.items() if p.stem != base)
+
+
+def _mark_and_fail(job):
+    """In a worker: note that the pass ran, and fail for seed 0."""
+    seed = job[3]
+    Path(os.environ["POOL_MARK"], str(seed)).write_text(os.environ.get("LOKY_MAX_CPU_COUNT", ""))
+    if seed == 0:
+        raise ValueError("boom in the first pass")
+    time.sleep(0.3)
+
+
+def _fail_one_hold_the_rest(job):
+    """In a worker: the k = 39, seed 1 pass fails at once; every other pass stays busy until it is ended."""
+    if (len(job[2]), job[3]) == (39, 1):
+        Path(os.environ["POOL_MARK"], "failed").write_text("x")
+        raise ValueError("boom")
+    time.sleep(60)
+
+
+def test_a_failed_pass_drops_the_queued_passes_and_keeps_its_error(cfg, tmp_path, pool_env, monkeypatch):
+    monkeypatch.setenv("POOL_MARK", str(tmp_path))
+    monkeypatch.setenv("LOKY_MAX_CPU_COUNT", "1")                  # a set value wins over the share of one worker
+    monkeypatch.setattr(K, "_worker_pass", _mark_and_fail)
+    todo = [("mi", "recon", features_for(cfg)[:6], s) for s in range(30)]
+    with pytest.raises(SystemExit, match="pass mi__recon__k6__s0 failed: ValueError: boom in the first pass"):
+        K._pool_passes({"cfg": cfg, "segments": {}}, todo, 2)
+    ran = list(tmp_path.iterdir())
+    assert 1 <= len(ran) < 12                                      # the pool holds back only a few queued passes
+    assert {p.read_text() for p in ran} == {"1"} and os.environ["LOKY_MAX_CPU_COUNT"] == "1"
+
+
+# Forced faults. Every case has its own time limit: a watchdog ends the workers and empties the pipes, so that a bug
+# that hangs the pool makes the test fail. faulthandler ends the whole process if even that does not help.
+
+WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="the faults act on spawned Windows workers")
+
+
+@pytest.fixture
+def faults(tmp_path):
+    """arm(fault, n): the fault happens at the n-th worker that starts. check(): all clean. undo(): no more faults."""
+    import _winapi
+    from multiprocessing import popen_spawn_win32
+    mp, at, started, popens = pytest.MonkeyPatch(), {}, [], []
+    hung, finished = threading.Event(), threading.Event()
+    real_start, real_popen = multiprocessing.context.SpawnProcess.start, popen_spawn_win32.set_spawning_popen
+
+    def set_popen(popen):                               # called just before the parent writes the worker's data
+        real_popen(popen)
+        if popen is not None:
+            popens.append(popen)
+            if len(popens) == at.get("dies_before_read"):
+                _winapi.TerminateProcess(int(popen._handle), 1)
+                _winapi.WaitForSingleObject(int(popen._handle), 10_000)
+
+    def start(self):
+        real_start(self)
+        started.append(self)
+        if len(started) == at.get("dies_in_start"):     # worker 1 ends while this one is not yet in the pool's list
+            at.get("wait", lambda: None)()
+            started[0].terminate()
+            time.sleep(1.5)
+        if len(started) == at.get("ctrl_c_in_start"):
+            raise KeyboardInterrupt
+
+    def watchdog():
+        if finished.wait(30):
+            return
+        hung.set()
+        while not finished.wait(0.05):
+            for p in list(started):
+                p.terminate()
+            for popen in list(popens):
+                try:
+                    pipe = popen.finalizer._args[1]     # the parent's read end: a blocked write ends when it is read
+                    while _winapi.PeekNamedPipe(pipe)[0]:
+                        _winapi.ReadFile(pipe, _winapi.PeekNamedPipe(pipe)[0])
+                except (OSError, AttributeError, TypeError):
+                    pass
+
+    def arm(fault, n=2):
+        (tmp_path / "tmp").mkdir()
+        mp.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+        mp.setattr(popen_spawn_win32, "set_spawning_popen", set_popen)
+        mp.setattr(multiprocessing.context.SpawnProcess, "start", start)
+        if fault == "ctrl_c_in_middle":
+            real = K.as_completed
+
+            def interrupted(futures):
+                yield next(iter(real(futures)))
+                raise KeyboardInterrupt
+            mp.setattr(K, "as_completed", interrupted)
+        else:
+            at[fault] = n
+        faulthandler.dump_traceback_later(120, exit=True)
+        threading.Thread(target=watchdog, daemon=True).start()
+
+    def check():
+        assert not hung.is_set(), "the pool did not stop"
+        assert popens, "no worker was made"         # a worker whose start failed is not in started
+        assert not any(p.is_alive() for p in started) and not multiprocessing.active_children(), "a worker is alive"
+        assert not list((tmp_path / "tmp").iterdir()), "a temporary file is left"
+
+    yield types.SimpleNamespace(arm=arm, check=check, undo=mp.undo, at=at, patch=mp)
+    finished.set()
+    faulthandler.cancel_dump_traceback_later()
+    for p in started:
+        p.terminate()
+    mp.undo()
+
+
+@WINDOWS
+@pytest.mark.parametrize("fault,n", [("dies_before_read", 1), ("dies_before_read", 2), ("dies_in_start", 2),
+                                     ("ctrl_c_in_start", 1), ("ctrl_c_in_start", 2), ("ctrl_c_in_middle", 0)])
+def test_a_fault_with_large_data_and_long_passes_stops_at_once(cfg, pool_env, faults, monkeypatch, fault, n):
+    segments = {"d": [pd.DataFrame(np.zeros((180_000, 39)), columns=features_for(cfg))]}
+    assert segments["d"][0].memory_usage().sum() > 50e6            # far more than a pipe holds
+    monkeypatch.setattr(K, "_worker_pass", time.sleep)             # a job is a number of seconds
+    faults.arm(fault, n)
+    interrupt = fault.startswith("ctrl_c")
+    with pytest.raises(KeyboardInterrupt if interrupt else SystemExit, match=None if interrupt else "worker process stopped"):
+        K._pool_passes({"cfg": cfg, "segments": segments}, [0.1, 60, 60, 60], 2)
+    faults.check()
+
+
+def _wait_for(path):
+    end = time.time() + 20
+    while not path.exists() and time.time() < end:
+        time.sleep(0.1)
+    time.sleep(1.0)                                     # until the parent has the result
+
+
+@WINDOWS
+def test_a_failed_pass_seen_first_still_ends_a_worker_that_the_pool_missed(cfg, tmp_path, pool_env, faults, monkeypatch):
+    mark = tmp_path / "mark"                            # every pass is submitted before the parent sees an error
+    mark.mkdir()
+    monkeypatch.setenv("POOL_MARK", str(mark))
+    monkeypatch.setattr(K, "_worker_pass", _fail_one_hold_the_rest)
+    real = K.as_completed
+    monkeypatch.setattr(K, "as_completed", lambda futures: sorted(
+        real(futures), key=lambda f: isinstance(f.exception(), K.BrokenProcessPool)))
+    faults.arm("dies_in_start")
+    faults.at["wait"] = lambda: _wait_for(mark / "failed")
+    feats = features_for(cfg)
+    todo = [("none", "none", feats, 1), ("mi", "recon", feats[:6], 0)]
+    with pytest.raises(SystemExit, match="pass none__none__k39__s1 failed: ValueError: boom"):
+        K._pool_passes({"cfg": cfg, "segments": {}}, todo, 2)
+    faults.check()
+
+
+@WINDOWS
+@pytest.mark.parametrize("fault", ["dies_before_read", "dies_in_start", "failed_pass_and_dead_worker",
+                                   "ctrl_c_in_start", "ctrl_c_in_middle"])
+def test_after_a_fault_the_same_command_resumes_to_the_same_tables(e2e, tmp_path, monkeypatch, pool_env, faults, fault):
+    e2e.git_show(e2e.gate5)
+    clean = per_k_output(e2e, monkeypatch, "clean")
+    error, match = SystemExit, "a worker process stopped"
+    if fault == "failed_pass_and_dead_worker":          # the pass fails first, then a worker dies as the next one starts
+        mark = tmp_path / "mark"
+        mark.mkdir()
+        faults.patch.setenv("POOL_MARK", str(mark))
+        faults.patch.setattr(K, "_worker_pass", _fail_one_hold_the_rest)
+
+        faults.arm("dies_in_start")
+        faults.at["wait"] = lambda: _wait_for(mark / "failed")
+        match = "pass none__none__k39__s1 failed: ValueError: boom"
+    else:
+        faults.arm(fault, 1 if fault == "dies_before_read" else 2)
+        if fault.startswith("ctrl_c"):
+            error, match = KeyboardInterrupt, None
+    with pytest.raises(error, match=match):
+        per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2")
+    faults.check()
+    assert not (e2e.tmp / "stopped" / "agg").exists()
+    faults.undo()
+    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2") == clean
+    assert not list((e2e.tmp / "stopped").glob("*/*.tmp"))
 
 
 def test_jobs_must_be_positive(capsys):
