@@ -19,6 +19,7 @@ CSV has the SHA-256 stored in the npz, so do not commit while it runs.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import io
 import json
@@ -405,11 +406,11 @@ def _pool_passes(ctx: dict, todo: list, jobs: int) -> list[pd.DataFrame]:
             except BaseException as error:          # drop the queued passes
                 # submit also raises OSError when a worker died before its data was sent (Access is denied)
                 died = isinstance(error, BrokenProcessPool) or (
-                    len(futures) < len(todo) and isinstance(error, (OSError, MemoryError)))
+                    len(futures) < len(todo) and isinstance(error, OSError))
                 workers = set()
                 if died or pool._broken or isinstance(error, KeyboardInterrupt):
-                    # the pool's list misses a worker that was starting; shutdown would wait for that one for ever
-                    workers = set(pool._processes.values()) | (set(multiprocessing.active_children()) - before)
+                    # also a worker that was starting and is not in the pool's list; shutdown would wait for it
+                    workers = set(multiprocessing.active_children()) - before
                 for p in workers:
                     p.terminate()
                 pool.shutdown(cancel_futures=True)
@@ -427,7 +428,8 @@ def _pool_passes(ctx: dict, todo: list, jobs: int) -> list[pd.DataFrame]:
                     raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
                 raise
     finally:
-        os.remove(path)                             # every worker has ended by now
+        with contextlib.suppress(OSError):          # a program that holds the file must not cost the finished run
+            os.remove(path)
     return frames
 
 
