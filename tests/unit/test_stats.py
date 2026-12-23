@@ -119,6 +119,11 @@ def test_equal_ratios_tie_and_the_margin_is_a_zero():
         assert row["tost_zeros_high" if margin > 1 else "tost_zeros_low"] == 13
 
 
+def test_worst_case_rounds_like_the_test():
+    row = S.cell(table([2.0, np.nextafter(2.0, 3)] + list(2.1 + 0.1 * np.arange(11))), 0.05 / 30, n_boot=0)
+    assert row["ties"] == 2 and row["p_diff_worst"] == row["p_diff"]
+
+
 def test_all_zero_pairs():
     row = S.cell(table([1.0] * 13), 0.05 / 30, n_boot=0)
     assert (row["zeros"], row["share_rho_1"], row["p_diff"], row["min_p_diff"]) == (13, 1.0, 1.0, 1.0)

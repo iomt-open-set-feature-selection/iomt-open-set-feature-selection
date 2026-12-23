@@ -45,7 +45,9 @@ def _grid(cfg):
 # --- per-attack rho ----------------------------------------------------------------------------
 
 def band_ok(rows: pd.DataFrame, band) -> np.ndarray:
-    """A9 section 5 on alarm counts: both sides audit the same blocks, so r_k / r_39 = alarms_39 / alarms, exact."""
+    """A9 section 5 on alarm counts: both sides audit the same blocks, so r_k / r_39 = alarms_39 / alarms, exact.
+
+    Open: 8 (b) and the RQ3 band rest on those equal blocks; attack_rho stops if the pairs table contradicts it."""
     return np.array([s in ("matched", "unmatched_band") and K.in_band(int(b), int(a), band)
                      for s, a, b in zip(rows.status, rows.alarms, rows.alarms_39)], bool)
 
@@ -127,7 +129,7 @@ def _r(x):
 def signed_rank(d, alternative="two-sided") -> float:
     """Wilcoxon signed-rank with Pratt zeros and no correction; exact only for n <= 50 without zeros or ties."""
     d = np.asarray(d, float)
-    if not d.any():
+    if not d.any():             # Open: no non-zero pair gives p = 1, without a call to scipy
         return 1.0
     exact = len(d) <= 50 and d.all() and len(np.unique(np.abs(d))) == len(d)
     return float(wilcoxon(d, zero_method="pratt", correction=False, alternative=alternative,
@@ -163,7 +165,9 @@ def hodges_lehmann(d) -> float:
 
 
 def hl_interval(d, devices, n_boot) -> np.ndarray:
-    """90% percentile interval of the Hodges-Lehmann estimate, devices resampled with replacement."""
+    """90% interval of the Hodges-Lehmann estimate, devices resampled with replacement.
+
+    Open: the percentile interval."""
     names, code = np.unique(np.asarray(devices, str), return_inverse=True)
     draws = np.random.default_rng(SEED).integers(len(names), size=(n_boot, len(names)))
     times = (draws[:, :, None] == np.arange(len(names))).sum(1)[:, code]        # resample x attack
@@ -216,9 +220,9 @@ def cell(t, threshold, test=True, both_ways=False, n_boot=N_BOOT, min_nonzero=0)
     row["testable_tost"] = row["testable_diff"] and row["min_p_tost"] <= threshold
 
     none = np.zeros(n, bool)
-    worst = [signed_rank(extreme(raw, none, den, "low"))]
+    worst = [signed_rank(extreme(d, none, den, "low"))]
     if both_ways:       # Open: RQ3 has no predeclared direction, so the larger p of the two is kept
-        worst.append(signed_rank(extreme(raw, num, none, "high")))
+        worst.append(signed_rank(extreme(d, num, none, "high")))
     row["p_diff_worst"] = max(worst)
     row["p_tost_worst"] = tost(extreme(raw, num, den, "low"), extreme(raw, num, den, "high"))
     for name, drop in (("num", num), ("den", den)):
@@ -361,7 +365,9 @@ def second_analysis(rho, first, cfg, drop_captures, n_boot=N_BOOT) -> pd.DataFra
 
 
 def leave_one_capture_out(rho, first, cfg) -> pd.DataFrame:
-    """A10 part n: the primary once per capture file of its family; a decision is the three-way result."""
+    """A10 part n: the primary once per capture file of its family.
+
+    Open: a decision is the three-way result, so a move to or from "not testable at this n" counts as a change."""
     captures = sorted(rho.capture_id[rho.family == PRIMARY_FAMILY].unique())
     runs = {c: primary(rho[rho.capture_id != c], cfg, n_boot=0) for c in captures}
     rows = []
@@ -379,7 +385,7 @@ def leave_one_capture_out(rho, first, cfg) -> pd.DataFrame:
 
 def miss_rates(rho) -> pd.DataFrame:
     """Attacks with a censored arm per (detector, selector, family, k), Clopper-Pearson 95%."""
-    # Open: an attack counts as missed if any of its seeds missed
+    # Open: an attack counts as missed if any of its seeds missed; all attacks are counted, not only matched ones
     low = rho.assign(missed=rho.censored_k)
     full = rho.drop_duplicates(["attack_id", "detector"]).assign(selector="none", k=K.K_FULL,
                                                                  missed=lambda t: t.censored_39)
@@ -467,6 +473,8 @@ def run(drop_captures=(), n_boot=N_BOOT) -> None:
             raise SystemExit(f"{rel} is not committed at HEAD and unchanged: commit it first")
         tables.append(pd.read_csv(io.BytesIO(data)))
     delays, pairs, attacks = tables
+    if any("a10_sha256" not in t for t in (delays, pairs)):
+        raise SystemExit("delay.csv or run_length_k_pairs.csv has no a10_sha256 column")
     for name, t in (("delay.csv", delays), ("run_length_k_pairs.csv", pairs)):
         if set(t.protocol_sha256) != {P.sha256()} or set(t.plan_sha256) != {plan}:
             raise SystemExit(f"{name} is from another protocol or plan")
