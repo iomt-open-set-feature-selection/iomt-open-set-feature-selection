@@ -43,7 +43,7 @@ iomt-open-set-feature-selection/
 │   ├── validity/              run-length audit                        [A]
 │   ├── experiments/           measure_delay, RQ1 sweep, harm          [A]
 │   ├── info/                  KL estimation, add-back (RQ2)           [B]
-│   ├── analysis/              stats [A], RQ3 [B], figures [both]
+│   ├── analysis/              stats [B], RQ3 [B], figures [both]
 │   └── replication/           IoMT-TrafficData                        [A]
 ├── tests/
 │   ├── gates/                 one test per gate item
@@ -138,7 +138,7 @@ Handoff artefacts go through a PR like code. If B's block size changes, A sees i
 | `info/kl.py` | B | KL estimation with bootstrap | **RQ2 (novel 2)** |
 | `info/addback.py` | B | Add-back ablation | RQ2 |
 | `analysis/rq3.py` | B | Selector comparison | RQ3 |
-| `analysis/stats.py` | A | Mixed-effects, Wilcoxon + Holm, equivalence | all |
+| `analysis/stats.py` | B | Mixed-effects, Wilcoxon + Holm, equivalence | all |
 | `experiments/harm.py` | A | Harm case study | case study |
 | `replication/` | A | IoMT-TrafficData replication | all |
 
@@ -153,7 +153,7 @@ Handoff artefacts go through a PR like code. If B's block size changes, A sees i
 | `src/openset/` | Gone. Held-out family rule moves into `selection/` |
 | `src/selection/` (NSGA-II) | Replaced by three filter rankings in `selection/` |
 | `src/experiments/` | Kept as a name; now holds `measure_delay` and the k sweep |
-| `src/analysis/` | Kept; split into `stats.py` (A) and `rq3.py` (B) |
+| `src/analysis/` | Kept; split into `stats.py` (B) and `rq3.py` (B) |
 | `tests/test_gate_00`–`11` | Replaced by gate items 1–6 in `tests/gates/` |
 
 ---
