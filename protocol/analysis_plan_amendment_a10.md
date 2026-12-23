@@ -68,19 +68,21 @@ M9 runs after step 1. It runs before the per-k run starts, or after the per-k ru
 
 [B: Do you agree with this table?]
 
-This table uses only the decisions of A9 §7. It adds no test. A "cell" is one selector at one k (30 cells). "Longer" means that the Hodges-Lehmann estimate of ρ is above 1.
+This table uses the decisions of A9 §7 and the Hodges-Lehmann estimate of ρ. It adds no test. A "cell" is one selector at one k (30 cells). "Inside the margin" means that the estimate is from 0.8 to 1.25, with both ends included.
 
 | Result | What the paper says |
 |---|---|
-| The difference test rejects, and the delay is longer | "With this selector, detection is later at this k than with 39 features", with the estimate |
-| The difference test rejects, and the delay is shorter | The same sentence with "earlier" |
+| The difference test rejects, and the estimate is above 1.25 | "With this selector, detection is later at this k than with 39 features", with the estimate |
+| The difference test rejects, and the estimate is below 0.8 | The same sentence with "earlier" |
+| The difference test rejects, and the estimate is inside the margin | "The test finds a small difference. We do not claim that the features cause it", with the estimate. If the equivalence test also holds, we add its sentence |
 | The equivalence test holds | "The delay stays inside [0.8, 1.25] of the delay with 39 features." The share of placebo alarms (part l) is in the same paragraph |
-| Both tests hold | "There is a difference, but it is inside the margin" |
 | No test holds in a testable cell | "Not shown." We never write "no difference" |
 | The cell is not testable at this n | Median, IQR and n only |
 | The cells disagree | The abstract gives the number of cells with each result. It makes no general sentence about "fewer features" without these numbers |
 | M9 rejects one or more captures | Only results that hold in both analyses are claims (§e). The other results are "not confirmed" |
 | M9 is "not assessable" for a capture | The claim stays. The same paragraph says that the splice was not cleared for this capture |
+
+Attacks on one device share the lead-in (part M3a) and the thresholds. The difference test can therefore reject when the features have no effect. The third row prevents a claim from a small difference of this type. It does not prevent a false "later" or "earlier" outside the margin. For this reason, we give the device-level row of A9 §8(f) and the range of part n beside each "later" or "earlier".
 
 If no cell is testable, the paper has no confirmatory claim about delay. It reports the audit, RQ6 and the descriptive delays.
 
@@ -88,7 +90,7 @@ If no cell is testable, the paper has no confirmatory claim about delay. It repo
 
 [B: Do you agree to keep the A9 §7 primary and to state its power?]
 
-We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. The largest standard error in this table is 0.05. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
+We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. The largest standard error in this table is 0.05. For an inflation of 1.5 or 2, "confirmed" means that the difference test rejects. The claim table also needs an estimate above 1.25, so "later" can be less frequent than these values, mostly at 1.5. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
 
 | Usual delay | Signal | True inflation 1.5, confirmed (31 / 23) | True inflation 2, confirmed (31 / 23) | No change, confirmed (31 / 23) |
 |---|---|---|---|---|
@@ -271,7 +273,7 @@ We therefore expect that M9 can reject. We do not change the rule because of the
 
 The gate 6 random forest runs on the same splits. It does not decide a rejection. If only the forest is above all 19 placebos, we call the group "not assessable".
 
-**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (counted for each test as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
+**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (counted for each test as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
 
 **Cost of this rule.** The primary analysis has 31 recon attacks before matching. Without one rejected capture, 23 to 25 remain. Without two, 15 to 17 remain. Without all three, 9 remain. The exact test needs at least 11 non-zero pairs, and about 13 with zeros or ties (A9 §7). Matching can remove more. This rule only restricts a claim. It does not change the A9 primary analysis. If M9 rejects all three groups, the second analysis is not testable, and no primary claim is confirmed.
 
@@ -397,7 +399,7 @@ A8 fixes the delay origin and the restart after an alarm. It does not fix how lo
 
 **A9 §8(a), confidence intervals.** [B: Do you agree?] Only the broker has malformed_mqtt attacks, so about one third of the device resamples lose this family. A9 discards a refit that loses a factor level. We count the lost refits for each term: malformed_mqtt then gets no interval, and the other terms keep these refits. A term with more than 10% lost refits gets no interval. A refit that loses the reference selector or the reference k also counts as lost for the effects of the other factor.
 
-**A9 §8 worst case.** [B: Do you agree?] This is for the difference test. If the estimate is "longer", the pairs censored only at k = 39 take the lowest rank. If it is "earlier", the pairs censored only at k take the highest rank. We use the one-sided p in the direction of the estimate, doubled. The equivalence test stays as A9 says.
+**A9 §8 worst case.** [B: Do you agree?] This is for the difference test. If the estimate is above 1, the pairs censored only at k = 39 take the lowest rank. If it is below 1, the pairs censored only at k take the highest rank. We use the one-sided p in the direction of the estimate, doubled. The equivalence test stays as A9 says.
 
 **A9 §8(e), contiguous calibration.** [B: Do you agree?] We run it after the primary analysis, with its own passes and delays. It does not replace the primary. We decide before step 7 whether we run it, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
 
