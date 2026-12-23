@@ -75,9 +75,9 @@ This table uses the decisions of A9 §7 and the Hodges-Lehmann estimate of ρ. I
 | The difference test rejects, and the estimate is above 1.25 | "With this selector, detection is later at this k than with 39 features", with the estimate |
 | The difference test rejects, and the estimate is below 0.8 | The same sentence with "earlier" |
 | The difference test rejects, and the estimate is inside the margin | "The test finds a small difference. We do not claim that the features cause it", with the estimate. If the equivalence test also holds, we add its sentence |
-| The equivalence test holds | "The delay stays inside [0.8, 1.25] of the delay with 39 features." The share of placebo alarms (part l) is in the same paragraph |
-| No test holds in a testable cell | "Not shown." We never write "no difference" |
-| The cell is not testable at this n | Median, IQR and n only |
+| Only the equivalence test holds | "The delay stays inside [0.8, 1.25] of the delay with 39 features." The share of placebo alarms (part l) is in the same paragraph |
+| No test holds, and at least one test is testable (§h) | "Not shown." We never write "no difference" |
+| The two tests are not testable at this n | Median, IQR and n only |
 | The cells disagree | The abstract gives the number of cells with each result. It makes no general sentence about "fewer features" without these numbers |
 | M9 rejects one or more captures | Only results that hold in both analyses are claims (§e). The other results are "not confirmed" |
 | M9 is "not assessable" for a capture | The claim stays. The same paragraph says that the splice was not cleared for this capture |
@@ -256,7 +256,7 @@ We therefore expect that M9 can reject. We do not change the rule because of the
 
 **Data.** A unit is the mean of 10 windows of 1 s, after signed log1p. The benign side is the last 199 units of Benign_train, before its final window. The attack side is the first units of the attack capture, up to 199. It stops before the window of the first attacker packet to the device. M9 reads the attack captures directly, not the spliced streams.
 
-**Groups.** A group is one attack capture file. We test three: Recon-Port_Scan_train (7 streams), Recon-OS_Scan_train (7 streams) and Recon-VulScan_train (4 streams). A group needs at least 4 streams with 10 or more attack-side units. The other 22 counted streams are "not assessable". Of these, 20 have fewer than 10 units. The last two (Recon-OS_Scan_test on Singcall, 17 units; Recon-VulScan_test on Multifunctional_Pager, 19 units) are each the only usable stream of their capture. This includes all arp_spoofing and malformed_mqtt streams.
+**Groups.** A group is one attack capture file. We test three: Recon-Port_Scan_train (7 streams), Recon-OS_Scan_train (7 streams) and Recon-VulScan_train (4 streams). A group needs at least 4 streams with 10 or more attack-side units. The other 22 counted streams are "not assessable". Of these, 20 have fewer than 10 units, and all arp_spoofing and malformed_mqtt streams are in these 20. The last two (Recon-OS_Scan_test on Singcall, 17 units; Recon-VulScan_test on Multifunctional_Pager, 19 units) are each the only usable stream of their capture.
 
 **Classifier.** Logistic regression on standardised features, C = 0.1, balanced class weights. We use 5 folds that are contiguous in time. We remove the training units near a test unit: as many as the mean lag-1 autocorrelation needs to decay to 0.1, and at most one fold. T is the mean out-of-sample AUC over the streams of a group.
 
@@ -273,7 +273,7 @@ We therefore expect that M9 can reject. We do not change the rule because of the
 
 The gate 6 random forest runs on the same splits. It does not decide a rejection. If only the forest is above all 19 placebos, we call the group "not assessable".
 
-**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (counted for each test as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
+**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (the same limit for the two tests, each counted as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
 
 **Cost of this rule.** The primary analysis has 31 recon attacks before matching. Without one rejected capture, 23 to 25 remain. Without two, 15 to 17 remain. Without all three, 9 remain. The exact test needs at least 11 non-zero pairs, and about 13 with zeros or ties (A9 §7). Matching can remove more. This rule only restricts a claim. It does not change the A9 primary analysis. If M9 rejects all three groups, the second analysis is not testable, and no primary claim is confirmed.
 
