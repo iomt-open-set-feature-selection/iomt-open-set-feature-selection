@@ -22,9 +22,12 @@ import argparse
 import hashlib
 import io
 import json
+import multiprocessing
 import os
+import pickle
 import re
 import subprocess
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
@@ -363,11 +366,12 @@ def _one_pass(ctx: dict, job: tuple, base=False):
     return df, tag, kept
 
 
-_WORKER: dict = {}      # the ctx of one pool process: sent once, not once per pass
+_WORKER: dict = {}      # the ctx of one pool process, read from a file once
 
 
-def _init_worker(ctx: dict) -> None:
-    _WORKER.update(ctx)
+def _init_worker(path: str) -> None:
+    with open(path, "rb") as f:
+        _WORKER.update(pickle.load(f))
 
 
 def _worker_pass(job) -> pd.DataFrame:
@@ -375,33 +379,55 @@ def _worker_pass(job) -> pd.DataFrame:
 
 
 def _pool_passes(ctx: dict, todo: list, jobs: int) -> list[pd.DataFrame]:
-    """The rows of the passes in todo, in its order, from jobs processes. A failed pass stops the run with its name;
-    the running passes finish and keep their files."""
+    """The rows of the passes in todo, in its order, from jobs processes.
+
+    A failed pass stops the run with its name; the running passes finish and keep their files. A dead worker or Ctrl+C
+    ends every worker at once."""
     # the spawned workers inherit these before they import numpy; the forest's n_jobs=-1 then sees one worker's share
     os.environ.update(dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"))
     os.environ["LOKY_MAX_CPU_COUNT"] = os.environ.get("LOKY_MAX_CPU_COUNT") or str(max(1, os.cpu_count() // jobs))
     feats = features_for(ctx["cfg"])                # a pass reads only these columns, and each process holds a copy
     ctx = ctx | {"segments": {d: [f[feats] for f in segs] for d, segs in ctx["segments"].items()}}
     frames = [None] * len(todo)
-    with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(ctx,)) as pool:
-        try:
-            futures = {pool.submit(_worker_pass, job): i for i, job in enumerate(todo)}
-            for done in as_completed(futures):
-                error = done.exception()
-                if error is not None and not isinstance(error, BrokenProcessPool):
-                    selector, family, features, seed = todo[futures[done]]
-                    raise SystemExit(f"pass {_stem(selector, family, len(features), seed)} failed: "
-                                     f"{type(error).__name__}: {error}") from error
-                frames[futures[done]] = done.result()
-        except BaseException as error:              # drop the queued passes
-            broken = isinstance(error, BrokenProcessPool)   # submit or result: a worker died, so no pass can be named
-            if broken:      # the pool misses a worker that was starting as it broke; shutdown would wait for it
-                for p in list(pool._processes.values()):
+    before = set(multiprocessing.active_children())
+    # the ctx goes by file: through the spawn pipe, the parent blocks for ever if a starting worker dies before reading it
+    handle, path = tempfile.mkstemp(prefix="per_k_ctx_", suffix=".pkl")
+    try:
+        with os.fdopen(handle, "wb") as f:
+            pickle.dump(ctx, f, protocol=pickle.HIGHEST_PROTOCOL)
+        with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(path,)) as pool:
+            futures = {}
+            try:
+                for i, job in enumerate(todo):
+                    futures[pool.submit(_worker_pass, job)] = i
+                for done in as_completed(futures):
+                    frames[futures[done]] = done.result()
+            except BaseException as error:          # drop the queued passes
+                # submit also raises OSError when a worker died before its data was sent (Access is denied)
+                died = isinstance(error, BrokenProcessPool) or (
+                    len(futures) < len(todo) and isinstance(error, (OSError, MemoryError)))
+                workers = set()
+                if died or pool._broken or isinstance(error, KeyboardInterrupt):
+                    # the pool's list misses a worker that was starting; shutdown would wait for that one for ever
+                    workers = set(pool._processes.values()) | (set(multiprocessing.active_children()) - before)
+                for p in workers:
                     p.terminate()
-            pool.shutdown(cancel_futures=True)
-            if broken:
-                raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
-            raise
+                pool.shutdown(cancel_futures=True)
+                for p in workers:
+                    p.join()
+                if isinstance(error, KeyboardInterrupt):
+                    raise
+                for future, i in futures.items():   # a failed pass keeps its name, also when a worker died too
+                    own = future.exception() if future.done() and not future.cancelled() else None
+                    if own is not None and not isinstance(own, BrokenProcessPool):
+                        selector, family, features, seed = todo[i]
+                        raise SystemExit(f"pass {_stem(selector, family, len(features), seed)} failed: "
+                                         f"{type(own).__name__}: {own}") from own
+                if died:                                    # no pass can be named
+                    raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
+                raise
+    finally:
+        os.remove(path)                             # every worker has ended by now
     return frames
 
 
