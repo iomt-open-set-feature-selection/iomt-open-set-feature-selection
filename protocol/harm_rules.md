@@ -3,8 +3,6 @@
 Written on 22 Dec 2026 and made more exact on 23 Dec 2026, before any harm count. The changes of 23 Dec come from synthetic cases only.
 A CHANGELOG row that starts "A10 harm rules," gives the SHA-256 of this file. Both authors sign that row before any harm count. The code does not run without it.
 
-[B: Q7. Do you agree with the text of 23 Dec? You agreed on 22 Dec to port 1883 and to the MAC rule for H2 only.]
-
 ## 1. Purpose and limits
 
 This note sets how we find harm points in the attack captures. It sets the rules before anyone counts.

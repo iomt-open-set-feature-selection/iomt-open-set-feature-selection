@@ -11,10 +11,9 @@ No IoMT-TrafficData data is read or run under A10.
 
 A10 does not change the A9 file or its hash.
 The tests, the k grid, the selectors, the seeds, the detectors, mbb30, the band [0.8, 1.25] and the gate 5 record do not change.
-A10 adds to A9 in three places:
+A10 adds to A9 in two places:
 - Part M3a fixes three things that A8 and A9 §7 leave open: the state of the detector at the onset, the exact capture end, and the random draws.
 - §e can restrict a claim of the A9 §7 primary analysis. It cannot add a claim.
-- §b lifts the block of A9 §2 for the KL relation, for one descriptive analysis only.
 
 A and B are the two authors: A is @rana-rishith, B is @Adithyaa-06.
 We compute no delay, ρ or test output before both authors sign this text.
@@ -22,7 +21,6 @@ We compute no delay, ρ or test output before both authors sign this text.
 | Section | Writes | Signs |
 |---|---|---|
 | a. Accuracy against delay (X1) | A | A, B |
-| b. KL prediction (RQ1, RQ2) | B computes; A writes the reading rule | A, B |
 | c. RQ2 add-back | B | A, B |
 | d. RQ6 self-audit | A | A, B |
 | e. Splice check (M9) | A | A, B |
@@ -47,26 +45,21 @@ The git log shows the order.
 2. B commits the rankings, and A commits RANKINGS_TREE in a commit that B reviews (A9 §11, 3b). This can also occur before step 1.
 3. `reproduce` runs again.
 4. The per-k run starts. Its tables are committed, but nobody opens them.
-5. B commits the prediction output (§b).
-6. The RQ6 blind output is committed, with the SHA-256 of each saved pass.
-7. We open the per-k tables. Testability is counted (§h).
-8. The delay code and the statistics code are reviewed and committed, and tested on synthetic delays.
-9. The delays, the placebo onsets and the statistics run.
-10. The reference subsets (part m) and the harm count run.
+5. The RQ6 blind output is committed, with the SHA-256 of each saved pass.
+6. We open the per-k tables. Testability is counted (§h).
+7. The delay code and the statistics code are reviewed and committed, and tested on synthetic delays.
+8. The delays, the placebo onsets and the statistics run.
+9. The reference subsets (part m) and the harm count run.
 
-M9 runs after step 1. It runs before the per-k run starts, or after the per-k run is finished. Its output is committed before step 7.
+M9 runs after step 1. It runs before the per-k run starts, or after the per-k run is finished. Its output is committed before step 6.
 
 ## Rule for later changes
-
-[B: Do you agree with this part?]
 
 **Code.** The commit of the Stage 2 code is in a CHANGELOG row before the per-k run starts. After that, each change to analysis code needs a CHANGELOG row. The row gives the defect, the results that were already visible, and the result before and after the change. A change of a comment does not need a row. The commit of the statistics code gets its own CHANGELOG row before the delay run.
 
 **New run.** After a result is visible, we repeat a run only if the code or the data had a defect. A new dated amendment gives the reason. The paper reports both results.
 
 ## Claim table of the primary analysis
-
-[B: Do you agree with this table?]
 
 This table uses the decisions of A9 §7 and the Hodges-Lehmann estimate of ρ. It adds no test. A9 §7 calls the estimate descriptive. Here it only limits the words of a claim and never makes a claim. A "cell" is one selector at one k (30 cells). "Inside the margin" means that the estimate is from 0.8 to 1.25, with both ends included.
 
@@ -87,8 +80,6 @@ Attacks on one device share the lead-in (part M3a) and the thresholds. The diffe
 If no cell is testable, the paper has no confirmatory claim about delay. It reports the audit, RQ6 and the descriptive delays.
 
 ## Power of the primary analysis
-
-[B: Do you agree to keep the A9 §7 primary and to state its power?]
 
 We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. The largest standard error in this table is 0.05. For an inflation of 1.5 or 2, "confirmed" means that the difference test rejects. The claim table also needs an estimate above 1.25, so "later" can be less frequent than these values, mostly at 1.5. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
 
@@ -113,70 +104,18 @@ Classifier: random forest, 200 trees, class_weight balanced, random_state 0, no 
 Classes: benign and the two families in the selector's trained_on_families. One forest for each selector, held-out family and k, over all devices together. A row is one window, chosen as in rules 1 to 3 of protocol/ranking_rules.md.
 Metric: balanced_accuracy_adjusted (sklearn, adjusted=True). 0 is chance and 1 is perfect. This is the gate 6 metric (gate6.yaml, gate6.score).
 
-[B: Q6. Do you agree with this paragraph?] Split: train on the CICIoMT2024 train captures, and test on the test captures of the same classes. No capture session is in both. The rankings use train captures only, so the test captures are new for them. We give no label such as "flat" to an accuracy curve. Such a label needs an interval over test sessions, and arp_spoofing and malformed_mqtt have one test capture each.
+Split: train on the CICIoMT2024 train captures, and test on the test captures of the same classes. No capture session is in both. The rankings use train captures only, so the test captures are new for them. We give no label such as "flat" to an accuracy curve. Such a label needs an interval over test sessions, and arp_spoofing and malformed_mqtt have one test capture each.
 
 For each selector and held-out family, we report the accuracy at each of the 7 values of k beside the median audited delay of conformal_e over the matched attacks. We also report Spearman's rank correlation between the two over the 6 values of k below 39.
 This analysis is descriptive. We compute it only after the delays exist.
 
 ## b. KL prediction of delay inflation (RQ1, RQ2)
 
-[B: RQ1. Do you agree with §b? If not, this section becomes "Deferred to a later dated amendment".]
-
-This section returns the KL relation as a pre-registered, descriptive analysis. It lifts the block of A9 §2 for this analysis only.
-It does not change the A9 §7 primary. Any sentence about it in the abstract
-says "pre-registered, descriptive".
-
-Prediction. For each k, predicted inflation is ρ̂_k = KL_39 / KL_k.
-This comes from delay ≈ log γ / KL. We also report the floor log γ / KL_k. The floor needs the thresholds of the per-k run, so we compute it after that run. It is not part of the committed prediction. We do not test the floor.
-
-Estimator. The Gaussian log-determinant estimator decides.
-We report the kNN estimator beside it. B writes the estimator code, and A reviews it. Its commit is in a CHANGELOG row that starts "RQ1 estimator".
-B commits the prediction output (KL_k and ρ̂_k) before anyone opens the per-k tables and before any delay. We do not compute it again after that.
-
-[B: How do you combine the devices and the attacks into one KL_k for each cell?]
-
-KL inputs. Benign training windows against attack windows. The attack windows
-are labelled by attacker MAC in the unspliced pcaps. The prediction therefore
-does not depend on the M4 onset fix.
-
-Terms.
-- A cell is one (detector, selector, held-out family).
-- The deciding set is conformal_e × recon × the 5 selectors: 5 cells.
-- All other cells are hashed in the same output and reported as replication.
-- k = 39 is the reference level. It is not one of the 6 tested values of k.
-- A k is "defined" if it has at least 3 matched, non-censored pairs.
-- γ is the alarm threshold of each detector at each k.
-
-Observed inflation. For each cell and k, observed inflation ρ is the median
-over matched, non-censored pairs. Censoring follows A8.
-We also report the A8 version, where a censored pair keeps its censoring value.
-This is a declared sensitivity analysis.
-
-Reading rule. A cell "holds" if both conditions are true:
-1. Spearman(ρ̂, ρ) ≥ 0.8 over the defined values of k.
-2. ρ̂ has a smaller mean absolute log error than each comparator:
-   - the k-only comparator ρ̃_k = 39 / k;
-   - the random-subset comparator: the KL path of the random selector. For the random cell, only the k-only comparator applies.
-
-A cell with fewer than 4 defined values of k, or with ties that make
-Spearman undefined, is "not assessable".
-The prediction holds overall if it holds in at least 4 of the 5 deciding cells.
-
-We also report the result for each held-out family.
-malformed_mqtt has 2 attacks. Its result is descriptive only.
-
-Synthetic check. On the frozen synthetic grid, where the true KL is known,
-we show whether delay ≈ log γ / KL and whether the ratio prediction holds.
-We do this before B commits the CICIoMT2024 prediction.
-
-Noise floor. Seeds 0-4 at k = 39 give the seed-to-seed spread of the delay.
-We report it next to each cell.
-
-This is descriptive evidence. It is not a significance test.
+Deferred to a later dated amendment. B commits the prediction before any delay is computed. If it is not ready by then, the delay run does not wait, and the paper calls the KL relation post-hoc.
 
 ## c. RQ2 add-back design
 
-[B: your text. My proposal:] Deferred to a later dated amendment. The add-back stays part of RQ2 and of this paper.
+Deferred to a later dated amendment. The add-back stays part of RQ2 and of this paper.
 
 ## d. RQ6: self-auditing detector
 
@@ -234,13 +173,13 @@ Blinding. This run is not blind. We know from gate 5 that the cameras failed.
 We say so in the paper.
 
 Blind part (per-k). The audit ratios at k < 39 are not yet seen.
-1. [B: Q4. Do you agree with this item?] The per-k run saves the block scores of the reference, tuning and audit parts, the thresholds and the state of the random generator. This replaces the block p-values. The run prints no ratio.
+1. The per-k run saves the block scores of the reference, tuning and audit parts, the thresholds and the state of the random generator. This replaces the block p-values. The run prints no ratio.
 2. RQ6 computes the p-values from the saved scores, with its own random draws: SeedSequence([20260101, 5, seed, device, selector, family, k, part]). The parts are 0 (tuning p-values), 1 (audit p-values), 2 and 3 (resamples with block length 30 and 90). At k = 39, the selector and family indexes are 0. The index of the device is its place in the sorted list of devices of the pass. The tuning and the audit p-values both start from the reference part only.
 3. RQ6 writes, for each device, selector, held-out family, k, seed and block length: reject or not, the time to reject, and assessable or not. It writes no alarm count, ratio or threshold.
 4. We commit that file. It has the commit of the passes.
 5. Only then do we open the per-k audit tables.
 
-[B: Q5. Do you agree with this paragraph?] After step 4, we count the alarms in the second half of the audit part. We take them from the full audit sequence, so the detector state and the reference carry over from the first half. We report this count, the expected count and the ratio beside the RQ6 result (reject or no reject), for cameras and controls separately. We give no pass or fail label. The second half has at most 16.2 expected alarms for each device, and A3 needs 30 for a label.
+After step 4, we count the alarms in the second half of the audit part. We take them from the full audit sequence, so the detector state and the reference carry over from the first half. We report this count, the expected count and the ratio beside the RQ6 result (reject or no reject), for cameras and controls separately. We give no pass or fail label. The second half has at most 16.2 expected alarms for each device, and A3 needs 30 for a label.
 
 We do not claim the anytime-valid guarantee on real data.
 
@@ -248,8 +187,8 @@ We do not claim the anytime-valid guarantee on real data.
 
 **Question.** Can a classifier tell the start of an attack capture from the end of Benign_train, before the first attacker packet reaches the device?
 
-**Earlier work.** [B: Please check these numbers with M10.] Two papers show that a classifier can recognise a recording without any attack traffic.
-- IoT-PRISM (arXiv 2612.10484, Table 13) separates the benign capture of CICIoMT2024 from the benign background of its attack recordings. The AUC is 0.970 with all inputs and 0.790 with its main inputs.
+**Earlier work.** Two papers show that a classifier can recognise a recording without any attack traffic.
+- IoT-PRISM (arXiv 2612.10484, Table 13) separates the benign capture of CICIoMT2024 from the benign background of its attack recordings. The AUC is 0.970 with all inputs and 0.790 with its main inputs. The 0.970 in IoT-PRISM is from before its authors removed four counters that follow the age of the capture. The 0.790 is with their main inputs, so it is the fairer comparison.
 - Ozbek et al. (arXiv 2610.24128) separate windows before the first attack from held-out benign windows on another dataset. The AUC is 0.944 to 0.998 for three of their four data views.
 
 We therefore expect that M9 can reject. We do not change the rule because of these values. Our addition is the reference level: in our synthetic check, slow drift alone gives healthy Port_Scan data a mean AUC of 0.76 to 0.89. A high AUC is not evidence until we compare it with placebos.
@@ -273,13 +212,13 @@ We therefore expect that M9 can reject. We do not change the rule because of the
 
 The gate 6 random forest runs on the same splits. It does not decide a rejection. If only the forest is above all 19 placebos, we call the group "not assessable".
 
-**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. [B: Do you agree with this definition?] A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (the same limit for the two tests, each counted as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
+**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (the same limit for the two tests, each counted as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
 
 **Cost of this rule.** The primary analysis has 31 recon attacks before matching. Without one rejected capture, 23 to 25 remain. Without two, 15 to 17 remain. Without all three, 9 remain. The exact test needs at least 11 non-zero pairs, and about 13 with zeros or ties (A9 §7). Matching can remove more. This rule only restricts a claim. It does not change the A9 primary analysis. If M9 rejects all three groups, the second analysis is not testable, and no primary claim is confirmed.
 
 **What a rejection means.** All placebos are inside one recording session, Benign_train. A rejection says that the change of capture is larger than normal change over time. It does not give the cause.
 
-**Session reference.** [B: Do you agree?] A real splice also changes the capture session, and a placebo does not. We therefore compute T again with a benign session as the attack side. We use sessions s1 to s6 and s8 of profiling/Active. These are all the benign sessions outside Benign_train with at least 1,990 windows on all seven devices. The benign side does not change. Each device uses the first n units of the session, where n is its number of units in the real splice. For each group we report the seven values and the number of values that are T or more. This is descriptive and is not a test. It does not change the status of a group. The Active sessions contain use of the devices, so they can differ from Benign_train more than an idle capture does.
+**Session reference.** A real splice also changes the capture session, and a placebo does not. We therefore compute T again with a benign session as the attack side. We use sessions s1 to s6 and s8 of profiling/Active. These are all the benign sessions outside Benign_train with at least 1,990 windows on all seven devices. The benign side does not change. Each device uses the first n units of the session, where n is its number of units in the real splice. For each group we report the seven values and the number of values that are T or more. This is descriptive and is not a test. It does not change the status of a group. The Active sessions contain use of the devices, so they can differ from Benign_train more than an idle capture does.
 
 **Synthetic check, before signing, with no real AUC** (`results/synthetic/m9_synthetic_check.md`, commit 225652c, run with the code of 7141da0). We used seven settings: lag-1 correlation 0, 0.5 and 0.9, the Stage 1 autocorrelation of each device, slow drift 0.98 and 0.995, and slow drift with sparse features. Size was 0.035 to 0.070 in all settings and groups. The limit was 0.05 plus 3 standard errors (0.071 for Recon-Port_Scan_train, 0.077 for the others). Power for Recon-Port_Scan_train was 0.99 at the Stage 1 autocorrelation, 0.97 to 0.99 at drift 0.98, and 1.00 at drift 0.995. At correlation 0.9 it was 0.49 to 0.50. At the Stage 1 autocorrelation, power was 0.71 to 0.78 for Recon-OS_Scan_train and 0.48 to 0.51 for Recon-VulScan_train. A real run decides "at chance" from the placebo share, not from these values. In the simulations at the Stage 1 autocorrelation, that share was 0.8 or more in 49% of the runs for Recon-OS_Scan_train and in 6% for Recon-VulScan_train. The simulated features are independent of each other, so the power on real features can differ.
 
@@ -300,16 +239,16 @@ measures and better on one. This figure is descriptive.
 Design and batch format only. No RQ4 runs under A10. RQ4 runs in Stage 4 under its own dated amendment, and its results are part of this paper.
 A's idea of an attacker who hides in the dropped features is an input.
 
-[B: your text for the design and the batch format, or "The design is in the later amendment."]
+B writes the design and the batch format in the RQ4 amendment.
 
 ## h. Testability
 
-[B: Do you agree with this paragraph? It is important.] A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. The attainable minimum p is never smaller than 2/2^m for the difference test and 1/2^m for the equivalence test, where m is the number of non-zero pairs of that test. With Holm over 30, the difference test then needs 11 pairs and the equivalence test needs 10. The normal approximation alone can give a smaller value when many pairs are tied. No delay exists at this date.
+A9 §7 counts "non-zero pairs", and it does not say how to do this for the equivalence test. If the delay does not change in most attacks (ρ = 1), these pairs are zeros for the difference test. A cell with a clear "no change" would then be "not testable", and we could never confirm it. We therefore check testability for each test on its own. The difference test uses the pairs with ρ ≠ 1. The equivalence test compares log ρ with −log 1.25 and +log 1.25, so a pair with ρ = 1 is not a zero there. The attainable minimum p is never smaller than 2/2^m for the difference test and 1/2^m for the equivalence test, where m is the number of non-zero pairs of that test. With Holm over 30, the difference test then needs 11 pairs and the equivalence test needs 10. The normal approximation alone can give a smaller value when many pairs are tied. No delay exists at this date.
 
 For the rest, testability is the A9 §7 definition. We count it for the primary analysis, and again without the captures that M9 rejects.
 A cell that is not testable uses the declared fallback: median, IQR and n.
 We do not promote any other cell to replace it.
-At step 7, the count of attacks is an upper bound. Zeros, ties and pairs that are censored in both arms need the delays.
+At step 6, the count of attacks is an upper bound. Zeros, ties and pairs that are censored in both arms need the delays.
 
 ## i. README fixes
 
@@ -324,7 +263,7 @@ See §0.
 
 ## k. Leakage audit (M10)
 
-[B: your text.] Descriptive.
+Descriptive. The released CSVs are used in two places only: the feature check of gate 2 and the flood row counts. No detector, selector or delay uses them. IoT-PRISM (arXiv 2612.10484) reports three defects in the released tables: labels taken from the capture file name, random row splits that put neighbouring rows on both sides, and an IAT column that acts as a capture clock. Our streams come from the pcaps. Attack windows are labelled by attacker MAC, and our IAT is the mean packet gap inside a window. B confirms the two uses in the code and reports them. The paper cites IoT-PRISM and does not claim these findings as new. Limitation: the flood counts keep the file-name labels.
 
 ## l. Placebo onsets: how many detections are chance?
 
@@ -354,7 +293,7 @@ The onsets are fixed. They overlap, so we give no p-value and no confidence inte
 
 **Why.** A9 uses one random ranking for each held-out family (A9 §3, 1c). One draw cannot show the spread of random subsets.
 
-**When.** We run this part if time allows. We decide this before step 7, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
+**When.** We run this part if time allows. We decide this before step 6, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
 
 **Method.** Held-out family recon, seed 0. Each audit pass is a full pass of A9 §3 (3b), with all three detectors and all devices. We report conformal_e only.
 - 20 more random rankings: `np.random.default_rng(np.random.SeedSequence([20260101, 2, draw])).permutation(features_for(cfg))`, for draw = 1 to 20. We do not use draw 0, because it gives the A9 ranking again. The subset is the top-k set, at the six values of k below 39.
@@ -371,8 +310,6 @@ This needs 121 more audit passes (20 × 6 + 1). They run after the §d blind out
 
 ## n. Leave one capture out (sensitivity of the primary)
 
-[B: This is A's draft. Please confirm it or replace it.]
-
 **Why.** The 31 recon attacks come from 7 capture files (8, 8, 6, 3, 3, 2 and 1 attacks). Attacks in one capture share the same network state. A9 §8(f) has a device-level row, but no capture-level row.
 
 **Method.** We repeat the primary analysis seven times. Each time we leave out all attacks of one capture file. The test settings and the Holm correction over 30 tests do not change.
@@ -385,24 +322,24 @@ This needs 121 more audit passes (20 × 6 + 1). They run after the §d blind out
 
 A8 fixes the delay origin and the restart after an alarm. It does not fix how long the detector runs before the origin. This length changes the result, because the conformal_e statistic grows with the time since the last alarm. On synthetic healthy data (independent p-values), the share of runs with an alarm inside the horizon was 0.22 with no lead-in and 0.88 with 180 blocks, at threshold 180. For thresholds of 146 to 242, the range was 0.13 to 0.90. Most devices have a threshold in this range at k = 39. With the rule below, the share was 0.57 at threshold 180, 0.89 at 146 and 0.68 at 242. The rule does not remove the effect. It gives each k the same lead-in, and part l measures the effect. No frozen text gives this length. Only the code of the gate 2 stream uses 3,600 s.
 
-**Rule.** For each recorded attack, the detector starts on benign windows, 359 blocks (3,590 s) before the attack capture. Its statistic is empty, and its reference holds only the conformal reference blocks. [B: Q1. Do you agree with these windows?] These 359 blocks are windows 75,800 to 79,389 of the attacks/train/Benign_train stream of the device. This is on the block grid of A9 §7, after the audit part and before the final window. The final window is only partly filled, and M9 leaves it out too. We use them for test captures too. A9 does not use these windows in any split. They are the ramp base of A1; the ramps stay deferred. It then runs through the pre-attack windows of the attack capture. The blocks of the attack capture start at its first window, so no block crosses the splice. The detector restarts after each alarm (A8). It does not restart at the splice or at the delay origin. L_a is the number of blocks between the start and the block of the delay origin.
+**Rule.** For each recorded attack, the detector starts on benign windows, 359 blocks (3,590 s) before the attack capture. Its statistic is empty, and its reference holds only the conformal reference blocks. These 359 blocks are windows 75,800 to 79,389 of the attacks/train/Benign_train stream of the device. This is on the block grid of A9 §7, after the audit part and before the final window. The final window is only partly filled, and M9 leaves it out too. We use them for test captures too. A9 does not use these windows in any split. They are the ramp base of A1; the ramps stay deferred. It then runs through the pre-attack windows of the attack capture. The blocks of the attack capture start at its first window, so no block crosses the splice. The detector restarts after each alarm (A8). It does not restart at the splice or at the delay origin. L_a is the number of blocks between the start and the block of the delay origin.
 
-**Censoring value.** [B: Q2. Do you agree with this paragraph?] The capture end of A8 is the end of the last window of the capture. The censoring value is min(1,800, n − o) seconds, where n is the number of windows in the capture and o is the window of the delay origin. An alarm counts if its delay is at most this value. A partial last block is not used. With the capture length in seconds, an alarm in the last full block would be a miss in 11 of the 40 attacks.
+**Censoring value.** The capture end of A8 is the end of the last window of the capture. The censoring value is min(1,800, n − o) seconds, where n is the number of windows in the capture and o is the window of the delay origin. An alarm counts if its delay is at most this value. A partial last block is not used. With the capture length in seconds, an alarm in the last full block would be a miss in 11 of the 40 attacks.
 
-**Random draws.** [B: Q3. Do you agree with this paragraph?] conformal_e uses a random number for each block. The delay run uses separate draws for each attack, selector, held-out family, k and seed. With shared draws at k and k = 39, a device with almost no traffic gives ρ = 1 by chance: 88% of synthetic cases, against 0% with separate draws. The cost is that fewer pairs on such a device are inside the equivalence margin: 67% with separate draws, against 96% with shared draws. The generator is SeedSequence([20260101, 3, seed, attack, selector, family, k]). The index of an attack is its place, from 0, in the sorted list of the 40 counted attack_ids. The index of a selector is its place in protocol.yaml, and the index of a family is its place in the sorted list of families. At k = 39, the selector and family indexes are 0.
+**Random draws.** conformal_e uses a random number for each block. The delay run uses separate draws for each attack, selector, held-out family, k and seed. With shared draws at k and k = 39, a device with almost no traffic gives ρ = 1 by chance: 88% of synthetic cases, against 0% with separate draws. The cost is that fewer pairs on such a device are inside the equivalence margin: 67% with separate draws, against 96% with shared draws. The generator is SeedSequence([20260101, 3, seed, attack, selector, family, k]). The index of an attack is its place, from 0, in the sorted list of the 40 counted attack_ids. The index of a selector is its place in protocol.yaml, and the index of a family is its place in the sorted list of families. At k = 39, the selector and family indexes are 0.
 
 **Equal subsets.** With recon held out, mi and binary_mi can give the same ranking (protocol/ranking_rules.md, rule 5). Then 6 of the 30 primary tests use the same features as 6 others. Their delays can still differ, because the draws are separate for each selector. The paper says this.
 
 ## M3b. Censoring and A9 §8 statistics
 
-[B: your text.]
+Censoring follows A9 §7, with the censoring value of part M3a. A missed seed takes the censoring value in the seed average. An arm is censored if any of its 5 seeds missed. Pairs censored in both arms are dropped and counted. The three points below complete A9 §8 and change nothing else in it.
 
-**A9 §8(a), confidence intervals.** [B: Do you agree?] Only the broker has malformed_mqtt attacks, so about one third of the device resamples lose this family. A9 discards a refit that loses a factor level. We count the lost refits for each term: malformed_mqtt then gets no interval, and the other terms keep these refits. A term with more than 10% lost refits gets no interval. A refit that loses the reference selector or the reference k also counts as lost for the effects of the other factor.
+**A9 §8(a), confidence intervals.** Only the broker has malformed_mqtt attacks, so about one third of the device resamples lose this family. A9 discards a refit that loses a factor level. We count the lost refits for each term: malformed_mqtt then gets no interval, and the other terms keep these refits. A term with more than 10% lost refits gets no interval. A refit that loses the reference selector or the reference k also counts as lost for the effects of the other factor.
 
-**A9 §8 worst case.** [B: Do you agree?] This is for the difference test. If the estimate is above 1, the pairs censored only at k = 39 take the lowest rank. If it is below 1, the pairs censored only at k take the highest rank. We use the one-sided p in the direction of the estimate, doubled. The equivalence test stays as A9 says.
+**A9 §8 worst case.** This is for the difference test. If the estimate is above 1, the pairs censored only at k = 39 take the lowest rank. If it is below 1, the pairs censored only at k take the highest rank. We use the one-sided p in the direction of the estimate, doubled. The equivalence test stays as A9 says.
 
-**A9 §8(e), contiguous calibration.** [B: Do you agree?] We run it after the primary analysis, with its own passes and delays. It does not replace the primary. We decide before step 7 whether we run it, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
+**A9 §8(e), contiguous calibration.** We run it after the primary analysis, with its own passes and delays. It does not replace the primary. We decide before step 6 whether we run it, and a CHANGELOG row records the decision. If we do not run it, the paper says so.
 
 ## Harm count
 
-The harm rules are in protocol/harm_rules.md. A CHANGELOG row that starts "A10 harm rules," gives the SHA-256 of that file, and both authors sign it. The harm code does not run without this row. The row can be later than the A10 row, but we sign it before step 9 and before any harm count. CICIoMT2024 only. A family with fewer than 5 harm points is a case study.
+The harm rules are in protocol/harm_rules.md. A CHANGELOG row that starts "A10 harm rules," gives the SHA-256 of that file, and both authors sign it. The harm code does not run without this row. The row can be later than the A10 row, but we sign it before step 8 and before any harm count. CICIoMT2024 only. A family with fewer than 5 harm points is a case study.
