@@ -11,9 +11,11 @@ No IoMT-TrafficData data is read or run under A10.
 
 A10 does not change the A9 file or its hash.
 The tests, the k grid, the selectors, the seeds, the detectors, mbb30, the band [0.8, 1.25] and the gate 5 record do not change.
-A10 adds to A9 in two places:
+A10 adds to A9 in these places:
 - Part M3a fixes three things that A8 and A9 §7 leave open: the state of the detector at the onset, the exact capture end, and the random draws.
 - §e can restrict a claim of the A9 §7 primary analysis. It cannot add a claim.
+- §h counts testability for each test on its own. A9 §7 does not say how to count the pairs of the equivalence test.
+- Part M3b changes two points of A9 §8: the count of lost refits in §8(a), and the worst case for an estimate below 1.
 
 A and B are the two authors: A is @rana-rishith, B is @Adithyaa-06.
 We compute no delay, ρ or test output before both authors sign this text.
@@ -55,7 +57,7 @@ M9 runs after step 1. It runs before the per-k run starts, or after the per-k ru
 
 ## Rule for later changes
 
-**Code.** The commit of the Stage 2 code is in a CHANGELOG row before the per-k run starts. After that, each change to analysis code needs a CHANGELOG row. The row gives the defect, the results that were already visible, and the result before and after the change. A change of a comment does not need a row. The commit of the statistics code gets its own CHANGELOG row before the delay run.
+**Code.** The commit of the Stage 2 code is in a CHANGELOG row before the per-k run starts. After that, each change to analysis code needs a CHANGELOG row. The row gives the defect, the results that were already visible, and the result before and after the change. A change of a comment does not need a row. New analysis code that this amendment or a signed CHANGELOG row plans gets a row with its commit before it runs on real data. It needs no defect. The commit of the statistics code gets its own CHANGELOG row before the delay run.
 
 **New run.** After a result is visible, we repeat a run only if the code or the data had a defect. A new dated amendment gives the reason. The paper reports both results.
 
@@ -81,7 +83,7 @@ If no cell is testable, the paper has no confirmatory claim about delay. It repo
 
 ## Power of the primary analysis
 
-We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md, in the PR of the statistics code). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. The largest standard error in this table is 0.05. For an inflation of 1.5 or 2, "confirmed" means that the difference test rejects. The claim table also needs an estimate above 1.25, so "later" can be less frequent than these values, mostly at 1.5. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
+We checked the power on synthetic delays before any real delay existed (results/synthetic/primary_power_check.md). The power depends on the usual delay at 39 features, which we do not know. The table gives the share of the 30 cells with a confirmed result, for 31 matched attacks and for 23. The largest standard error in this table is 0.05. For an inflation of 1.5 or 2, "confirmed" means that the difference test rejects. The claim table also needs an estimate above 1.25, so "later" can be less frequent than these values, mostly at 1.5. "Stops" means that the signal ends with the last attacker packet, so only a chance alarm can come later. The real power can be lower than in both cases, for example if chance alarms come at the same time in all seeds.
 
 | Usual delay | Signal | True inflation 1.5, confirmed (31 / 23) | True inflation 2, confirmed (31 / 23) | No change, confirmed (31 / 23) |
 |---|---|---|---|---|
@@ -98,6 +100,8 @@ The main reason for the loss is censoring: 12 of the 31 attacks have 150 s or le
 
 We keep the A9 §7 primary. The paper states this power beside the result. A cell without a confirmed result is "not shown", not "no difference". The delays are recorded in steps of 10 s, so each claim is about the recorded delay.
 
+At a true inflation of 1.25, the edge of the margin, a confirmed equivalence is false. In the synthetic check, up to 27% of the replicates had one or more such results (usual delay 30 s, signal continues, 31 attacks). The median estimate of the recorded delays was 1.20 there.
+
 ## a. Closed-set accuracy against audited delay (X1)
 
 Classifier: random forest, 200 trees, class_weight balanced, random_state 0, no tuning. This is the gate 6 classifier (gate6.yaml, gate6.classifier).
@@ -109,9 +113,11 @@ Split: train on the CICIoMT2024 train captures, and test on the test captures of
 For each selector and held-out family, we report the accuracy at each of the 7 values of k beside the median audited delay of conformal_e over the matched attacks. We also report Spearman's rank correlation between the two over the 6 values of k below 39.
 This analysis is descriptive. We compute it only after the delays exist.
 
-## b. KL prediction of delay inflation (RQ1, RQ2)
+## b. KL prediction of delay inflation (RQ2)
 
 Deferred to a later dated amendment. B commits the prediction before any delay is computed. If it is not ready by then, the delay run does not wait, and the paper calls the KL relation post-hoc.
+
+If B commits the prediction after we open the per-k tables, the paper says this.
 
 ## c. RQ2 add-back design
 
@@ -212,7 +218,7 @@ We therefore expect that M9 can reject. We do not change the rule because of the
 
 The gate 6 random forest runs on the same splits. It does not decide a rejection. If only the forest is above all 19 placebos, we call the group "not assessable".
 
-**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (the same limit for the two tests, each counted as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This replaces the README rule that drops the streams.
+**What we do.** The A9 §7 primary analysis keeps all its streams. If a group is not at chance, we repeat the primary analysis without that whole capture file. If M9 rejects more than one group, we repeat it once, without all rejected capture files together. We report the two results in the same table. A confirmatory claim must hold in both: the same cell, the same test (difference or equivalence) and, for the difference test, the same direction. "Later" and "earlier" also need the estimate outside the margin on the same side in both. Holm uses 30 tests again. If fewer than 11 non-zero pairs remain (the same limit for the two tests, each counted as in §h), the second analysis is descriptive, and the paper says that the primary claim is not confirmed. This is stricter than §h for the equivalence test. This replaces the README rule that drops the streams.
 
 **Cost of this rule.** The primary analysis has 31 recon attacks before matching. Without one rejected capture, 23 to 25 remain. Without two, 15 to 17 remain. Without all three, 9 remain. The exact test needs at least 11 non-zero pairs, and about 13 with zeros or ties (A9 §7). Matching can remove more. This rule only restricts a claim. It does not change the A9 primary analysis. If M9 rejects all three groups, the second analysis is not testable, and no primary claim is confirmed.
 
@@ -236,7 +242,7 @@ measures and better on one. This figure is descriptive.
 
 ## g. RQ4 design and batch format
 
-Design and batch format only. No RQ4 runs under A10. RQ4 runs in Stage 4 under its own dated amendment, and its results are part of this paper.
+No RQ4 runs under A10. RQ4 runs in Stage 4 under its own dated amendment, and its results are part of this paper.
 A's idea of an attacker who hides in the dropped features is an input.
 
 B writes the design and the batch format in the RQ4 amendment.
@@ -306,7 +312,7 @@ This needs 121 more audit passes (20 × 6 + 1). They run after the §d blind out
 
 **Output.** For each k: the median ρ of each selector at seed 0, the 20 values of the draws, and the number of draws with a smaller median ρ. For the one-feature detector: its median ρ. We give n for each value, because the matched attacks can differ.
 
-**Use.** Descriptive. The draws and the one-feature detector are not selectors. They do not enter the primary analysis, the RQ3 tests, the random comparator of §b or `results/rankings`.
+**Use.** Descriptive. The draws and the one-feature detector are not selectors. They do not enter the primary analysis, the RQ3 tests or `results/rankings`.
 
 ## n. Leave one capture out (sensitivity of the primary)
 
@@ -328,7 +334,7 @@ A8 fixes the delay origin and the restart after an alarm. It does not fix how lo
 
 **Random draws.** conformal_e uses a random number for each block. The delay run uses separate draws for each attack, selector, held-out family, k and seed. With shared draws at k and k = 39, a device with almost no traffic gives ρ = 1 by chance: 88% of synthetic cases, against 0% with separate draws. The cost is that fewer pairs on such a device are inside the equivalence margin: 67% with separate draws, against 96% with shared draws. The generator is SeedSequence([20260101, 3, seed, attack, selector, family, k]). The index of an attack is its place, from 0, in the sorted list of the 40 counted attack_ids. The index of a selector is its place in protocol.yaml, and the index of a family is its place in the sorted list of families. At k = 39, the selector and family indexes are 0.
 
-**Equal subsets.** With recon held out, mi and binary_mi can give the same ranking (protocol/ranking_rules.md, rule 5). Then 6 of the 30 primary tests use the same features as 6 others. Their delays can still differ, because the draws are separate for each selector. The paper says this.
+**Equal subsets.** With recon held out, mi and binary_mi give the same ranking (protocol/ranking_rules.md, rule 5). At k = 30, benign_variance also gives the same feature set. So 7 of the 30 primary tests repeat the feature set of another test. Their delays can still differ, because the draws are separate for each selector. The paper says this.
 
 ## M3b. Censoring and A9 §8 statistics
 
@@ -342,4 +348,4 @@ Censoring follows A9 §7, with the censoring value of part M3a. A missed seed ta
 
 ## Harm count
 
-The harm rules are in protocol/harm_rules.md. A CHANGELOG row that starts "A10 harm rules," gives the SHA-256 of that file, and both authors sign it. The harm code does not run without this row. The row can be later than the A10 row, but we sign it before step 8 and before any harm count. CICIoMT2024 only. A family with fewer than 5 harm points is a case study.
+The harm rules are in protocol/harm_rules.md. A CHANGELOG row that starts "A10 harm rules," gives the SHA-256 of that file, and both authors sign it. The harm code does not run without this row. The row can be later than the A10 row. We sign it before any harm count. If it is not signed by 31 December 2026, we do not count harm, and the delay run does not wait. CICIoMT2024 only. A family with fewer than 5 harm points is a case study.
