@@ -192,9 +192,11 @@ def strong(lose: bool):
 def test_5_captures_or_devices_give_no_claim(by):
     for lose in (True, False):
         own, control, device, capture = strong(lose)
-        code = capture if by == "capture" else device
+        code, other = (capture, device) if by == "capture" else (device, capture)
+        codes = np.unique(code)[::1 if by == "capture" else -1]     # the last 5 devices still cover all captures
+        assert len(set(other[np.isin(code, codes[:5])])) >= 6
         all_in = E.claims(own, control, np.ones(31, bool))
-        six, five = (E.claims(own, control, np.isin(code, np.unique(code)[:n])) for n in (6, 5))
+        six, five = (E.claims(own, control, np.isin(code, codes[:n])) for n in (6, 5))
         assert (all_in["trend"], all_in["lost20"], all_in["kept80"].all()) == ((-1, True, False) if lose
                                                                               else (0, False, True))
         if by == "capture":
@@ -202,6 +204,21 @@ def test_5_captures_or_devices_give_no_claim(by):
         assert not five["table"].claimed.any()
         assert (five["trend"], five["lost20"]) == (0, False) and not five["kept80"].any()
         assert not five["sel"].any() and not five["cell"].any()
+
+
+def test_the_control_adjusted_values_can_refuse_what_the_own_values_claim():
+    own, control, _, _ = strong(True)
+    keep = np.ones(31, bool)
+    other = control.copy()
+    for selector, shift in (("s0", -40), ("s1", 40)):       # they cancel in the trend of DC: the controls stay silent
+        other.loc[:, other.columns.get_level_values(0) == selector] += shift
+    got = E.claims(own, other, keep)
+    assert got["silent"] and got["trend"] == -1 and got["sel"].tolist() == [0, -1, -1, -1, -1]
+    s0 = got["table"].query("level == 'selector' and selector == 's0'").iloc[0]
+    assert max(s0.p_device, s0.p_capture) <= 1 / 32 and s0.p_adjusted <= 0.05 and not s0.signs_agree
+    # one level in every arm of the controls: no trend of DC, but against them the loss is not above 20%
+    got = E.claims(own, control - 100, keep)
+    assert got["silent"] and got["trend"] == -1 and not got["lost20"]
 
 
 def test_table_of_the_claims():
