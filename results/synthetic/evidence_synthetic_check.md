@@ -34,8 +34,11 @@ Each false-claim value is the largest over its settings.
   selector alone is not a claim about the features.
 - A capture shift removes most of the power. "Loss above 20%" is found in 0.8175 without a shift, 0.287 with a shift of
   0.2 ("x2 at 120 cap.2") and 0.0705 with 0.4 ("x2 at 120 cap.4").
-- Only one selector loses evidence ("one selector x2 at 120"): any trend in 0.035, "loss above 20%" in 0.0005.
-- The attacker does not stop ("x2 at 120 throughout"): any trend in 0.028, "loss above 20%" in 0.026.
+- Only one selector loses evidence ("one selector x2 at 120"): any trend in 0.0345, "loss above 20%" in 0.0005.
+- The attacker does not stop ("x2 at 120 throughout"): any trend in 0.0275, "loss above 20%" in 0.026.
+
+Read the two settings tables with `keep_default_na=False, na_values=[""]` in pandas. One setting has the name "null",
+and pandas reads that name as a missing value without this option.
 
 | File | Content | SHA-256 |
 |---|---|---|
