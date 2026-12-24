@@ -3,7 +3,7 @@
 Status: Draft. Not signed.
 
 The simulations behind these rules are exploratory. The official synthetic run (section 9) uses new seeds.
-That run is in progress.
+That run is complete, and it meets all pass criteria.
 
 Code: `src/iomt/analysis/evidence.py`. The code of the simulations is in `scripts/evidence_synthetic_check/`:
 `final.py` (tests), `gen.py` (synthetic data) and `checks.py` (self-checks).
@@ -233,17 +233,20 @@ change is larger for higher scores.
 
 **Pass criteria, fixed now.** 0.060 is 0.05 + 2 SE for 2,000 studies.
 
-| Check | Settings | Pass | Exploratory value |
-|---|---|---|---|
-| False "loss above 20%" | all 46 null settings | at most 0.060 | largest 0.002 |
-| False "loss above 20%", true loss about 20% | the 6 "retain" settings | at most 0.060 | largest 0.007 |
-| False "keeps above 80%" | the 6 "retain" settings | at most 0.060 | largest 0.023 |
-| Any false trend | the null settings in the first four files (37) | at most 0.060 | largest 0.017 |
-| Any false selector or cell | the same 37 | at most 0.060 | largest 0.011 |
-| Any false trend | the 9 null settings in settings_adverse.json | no bar, always reported | **largest 0.068** |
-| "Loss above 20%" found | "x2 at 120" | at least 0.75 | 0.823 |
-| Trend found | "x2 at 120" | at least 0.80 | 0.859 |
-| Wrong direction of the trend | all settings with a loss | at most 0.01 | 0.000 |
+| Check | Settings | Pass | Exploratory value | Official value |
+|---|---|---|---|---|
+| False "loss above 20%" | all 46 null settings | at most 0.060 | largest 0.002 | largest 0.003 |
+| False "loss above 20%", true loss about 20% | the 6 "retain" settings | at most 0.060 | largest 0.007 | largest 0.009 |
+| False "keeps above 80%" | the 6 "retain" settings | at most 0.060 | largest 0.023 | largest 0.0225 |
+| Any false trend | the null settings in the first four files (37) | at most 0.060 | largest 0.017 | largest 0.0145 |
+| Any false selector or cell | the same 37 | at most 0.060 | largest 0.011 | largest 0.009 (selector), 0.002 (cell) |
+| Any false trend | the 9 null settings in settings_adverse.json | no bar, always reported | **largest 0.068** | **largest 0.098** |
+| "Loss above 20%" found | "x2 at 120" | at least 0.75 | 0.823 | 0.8175 |
+| Trend found | "x2 at 120" | at least 0.80 | 0.859 | 0.8585 |
+| Wrong direction of the trend | all settings with a loss | at most 0.01 | 0.000 | 0.000 |
+
+**Result of the official run.** It used 2,000 studies for each of the 78 settings. All nine pass criteria are met.
+The tables are in `results/synthetic/`.
 
 In the six "retain" settings, the loss in the population is 17% to 20%. The reason: the spread between attacks moves the
 ratio (measured 0.80 to 0.83).
@@ -269,3 +272,11 @@ Report everything else without a bar.
 | Test E(k) - 0.8 E(39) with a gate | The same form on X, no gate | Trend form, two flips, no signal: 0.549 false claims with W and 0.018 with X. |
 | Selection rule for the measure: highest power, 120 s, 2x | X, not Z | By that rule Z wins (cells 0.523 against 0.458). The synthetic signal is Gaussian, which favours Z. With signals in one third of the blocks, Z finds 0.158 and X 0.400. **This is a deviation from our own rule, made after that result.** |
 | Pre-attack blocks as a warning | Same-time control as a condition | 28 attacks in place of 22, and the control now enters the claim. |
+
+**After the official run.** This adds to the record. It changes no definition.
+
+- One value became worse. "null at 60 global-.03 grows3" has no effect of the features. In the official run it gives
+  any false trend in 0.098 of studies; the first value was 0.068.
+- False selectors in that setting are 0.080; the first value was 0.049.
+- The claim "loss above 20%" is 0 there.
+- A trend or a selector alone is not a claim about the features.

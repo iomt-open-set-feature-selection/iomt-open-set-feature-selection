@@ -1,11 +1,47 @@
 # Evidence analysis: synthetic check
 
-Status: the official synthetic run is in progress. This file holds no result yet.
+Status: the official synthetic run is complete. All nine pass criteria are met.
+
+The run used 2,000 studies for each of 78 settings, with seeds `SeedSequence([20261226, setting id, study])`. It took
+4,224 s. Code, calibration and settings did not change after the pass criteria were fixed.
 
 - Code: `scripts/evidence_synthetic_check/`.
 - Rules and pass criteria: `protocol/evidence_rules.md`, section 9.
 - Data: synthetic only. The scripts take the structure from `results/stage1/attacks.csv`.
 - Versions: numpy 2.4.6, pandas 3.1.0, scipy 1.17.1 (`requirements.txt`).
+
+## Results
+
+| Check | Pass | First simulations | Official run |
+|---|---|---|---|
+| False "loss above 20%", 46 null settings | at most 0.060 | 0.002 | 0.003 |
+| False "loss above 20%", 6 "retain" settings | at most 0.060 | 0.007 | 0.009 |
+| False "keeps above 80%", 6 "retain" settings | at most 0.060 | 0.023 | 0.0225 |
+| Any false trend, 37 null settings | at most 0.060 | 0.017 | 0.0145 |
+| Any false selector, the same 37 | at most 0.060 | 0.011 | 0.009 |
+| Any false cell, the same 37 | at most 0.060 | 0.002 | 0.002 |
+| Any false trend, 9 settings in settings_adverse.json | no bar | 0.068 | **0.098** |
+| "Loss above 20%" found, "x2 at 120" | at least 0.75 | 0.823 | 0.8175 |
+| Trend found, "x2 at 120" | at least 0.80 | 0.859 | 0.8585 |
+| Wrong direction of the trend, all settings with a loss | at most 0.01 | 0.000 | 0.000 |
+
+Each false-claim value is the largest over its settings.
+
+**Where the method is weak (no bar).** Values are shares of the 2,000 studies.
+
+- "null at 60 global-.03 grows3" has no effect of the features. It gives any false trend in 0.098 of studies (first
+  value 0.068) and any false selector in 0.080 (first value 0.049). The claim "loss above 20%" is 0 there. A trend or a
+  selector alone is not a claim about the features.
+- A capture shift removes most of the power. "Loss above 20%" is found in 0.8175 without a shift, 0.287 with a shift of
+  0.2 ("x2 at 120 cap.2") and 0.0705 with 0.4 ("x2 at 120 cap.4").
+- Only one selector loses evidence ("one selector x2 at 120"): any trend in 0.035, "loss above 20%" in 0.0005.
+- The attacker does not stop ("x2 at 120 throughout"): any trend in 0.028, "loss above 20%" in 0.026.
+
+| File | Content | SHA-256 |
+|---|---|---|
+| evidence_synthetic_check_settings.csv | each setting, means over 2,000 studies | `3ad91fecec8b00a1c74ce1dd39bc2d667918ca5f29fb027295de200cdb2b5b5b` |
+| evidence_synthetic_check_criteria.csv | the pass criteria | `ac035b7b1d06dbb693b523d2b84a40ae1feee7eb8df9d83e349a4bda9a8560d3` |
+| evidence_synthetic_check_first_50.csv | each setting, means over the first 50 studies | `1b653cf49d16a4e09be2ee2aa8421c142180072720f2baf306f53cf06bb66a0f` |
 
 ## Run it
 
@@ -20,6 +56,11 @@ python scripts/evidence_synthetic_check/official.py 2000 4
 The outputs go to `results/raw/evidence_synthetic_check/`, which is not versioned. The run with 50 studies writes
 `official_settings_pilot50.csv` and `official_criteria_pilot50.csv`. The full run writes the same names without
 `_pilot50`.
+
+**Check your run.** Compare `official_settings_pilot50.csv` with `evidence_synthetic_check_first_50.csv`. On Windows
+with the versions above, the run of the files here with 50 studies and 12 processes (120 s) gave the same file, byte
+for byte. On another system the line ends can differ, so compare the values. The first-50 table comes from the scored
+files of the official run. The pass criteria of a run with 50 studies are not the result: its values are too noisy.
 
 ## Files
 
