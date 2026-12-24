@@ -15,7 +15,7 @@ A10 adds to A9 in these places:
 - Part M3a fixes three things that A8 and A9 §7 leave open: the state of the detector at the onset, the exact capture end, and the random draws.
 - §e can restrict a claim of the A9 §7 primary analysis. It cannot add a claim.
 - §h counts testability for each test on its own. A9 §7 does not say how to count the pairs of the equivalence test.
-- Part M3b changes two points of A9 §8: the count of lost refits in §8(a), and the worst case for an estimate below 1.
+- Part M3b completes three points of A9 §8: the count of lost refits in §8(a), the worst case for an estimate below 1, and the time of §8(e).
 
 A and B are the two authors: A is @rana-rishith, B is @Adithyaa-06.
 We compute no delay, ρ or test output before both authors sign this text.
@@ -185,7 +185,7 @@ Blind part (per-k). The audit ratios at k < 39 are not yet seen.
 4. We commit that file. It has the commit of the passes.
 5. Only then do we open the per-k audit tables.
 
-After step 4, we count the alarms in the second half of the audit part. We take them from the full audit sequence, so the detector state and the reference carry over from the first half. We report this count, the expected count and the ratio beside the RQ6 result (reject or no reject), for cameras and controls separately. We give no pass or fail label. The second half has at most 16.2 expected alarms for each device, and A3 needs 30 for a label.
+After step 4 of this list, we count the alarms in the second half of the audit part. We take them from the full audit sequence, so the detector state and the reference carry over from the first half. We report this count, the expected count and the ratio beside the RQ6 result (reject or no reject), for cameras and controls separately. We give no pass or fail label. The second half has at most 16.2 expected alarms for each device, and A3 needs 30 for a label.
 
 We do not claim the anytime-valid guarantee on real data.
 
