@@ -5,8 +5,8 @@ Status: Draft. Not signed.
 The simulations behind these rules are exploratory. The official synthetic run (section 9) uses new seeds.
 That run is in progress.
 
-Code: `src/iomt/analysis/evidence.py`. Reference code of the simulations: `final.py` (tests), `gen.py` (synthetic data)
-and `checks.py` (self-checks).
+Code: `src/iomt/analysis/evidence.py`. The code of the simulations is in `scripts/evidence_synthetic_check/`:
+`final.py` (tests), `gen.py` (synthetic data) and `checks.py` (self-checks).
 
 ## 1. Status
 
@@ -123,13 +123,32 @@ This question is separate from the trend question. Each question has its own err
 |---|---|
 | A pass, a stream or a score is missing | Stop. Do not fill in a value. |
 | An attack has no control | It stays in the own test only. |
-| Fewer than 7 captures | With 6 captures, the smallest capture p is 2/64 = 1/32: a claim is possible. With 5 or fewer, it is 2/32 = 0.063: no claim is possible, report estimates only. |
+| Fewer than 7 captures | With 6 captures, the smallest two-sided capture p is 2/64 = 1/32: a claim is possible. With 5, 2/32 = 0.063 is the two-sided floor. The one-sided floor is 1/32. By rule, 5 or fewer captures give no claim in any test: report estimates only. |
 | Fewer than 6 devices | Report estimates only. |
-| M9 rejects one capture | Do everything again without that capture, also as a control. A claim must be true in both. |
-| M9 rejects two or three captures | 5 captures or fewer remain. The analysis is descriptive, and the paper says "not confirmed". |
+| M9 rejects one capture | Do everything again without that capture, also as a control. A claim must hold in both. |
+| M9 rejects two or three captures | 5 captures or fewer remain. Nothing holds. The analysis is descriptive, and the paper says "not confirmed". |
 | An arm did not reach calibration | No effect, because h is not used. Report the count. |
 | Two selectors have the same feature set | Keep both columns. The joint flips include their dependence. |
 | All values of a column are 0 | u = 0 and p = 1. |
+
+**M9 result.**
+
+- The program reads the committed file `results/audit/splice_classifier.json`.
+- M9 rejects a capture if `groups[capture]["status"]` is "not_at_chance".
+- The file must have the current protocol_sha256 and the rule_sha256 of the signed changelog row "A10 splice rule,".
+- The program stops if the file is missing, or if its groups differ from the groups of the signed rule.
+- It stops on an unknown status, or if a rejected capture has no counted recon attack.
+- After a rejection, the program runs the tests two times: all attacks, then without all rejected captures.
+
+The column `holds` gives the result. Without a rejection, `holds` is the same as `claimed`.
+
+| Level | It holds if |
+|---|---|
+| trend | you claim it in both runs, with the same direction |
+| selector | the same is true, and the trend holds |
+| cell | the same is true, and its selector holds |
+| loss | you claim it in both runs |
+| retained | you claim that k in both runs |
 
 ## 7. Negative control
 
@@ -139,14 +158,21 @@ Print the trend of DC (device flips and capture flips) beside the result. If the
 In the simulations, this rule loses about 5% to 8% of the claims in clean data. It loses about 40% of them under a
 capture shift of 0.2. It loses almost all of them if controls still react after their own attack.
 
-Sensitivity rows (descriptive):
+**Sensitivity rows (descriptive).** They have no claim.
 
-- only matched pairs (A9 section 5);
-- only controls that are not yet attacked (20 attacks);
-- W = ln of the mean over theta of the product of f(p);
-- E = W / ln h;
-- Z = sum of the normal quantile of (1 - p), with p limited to [1e-9, 1 - 1e-7];
-- part n (leave one capture out).
+| `analysis` | Content | Rows |
+|---|---|---|
+| W | W = ln of the mean over theta of the product of f(p), in place of X | trend |
+| E | E = W / ln h, in place of X | trend |
+| Z | Z = sum of the normal quantile of (1 - p), with p limited to [1e-9, 1 - 1e-7], in place of X | trend |
+| controls not yet attacked | only controls with `first_j > last_i` (20 attacks have one) | trend, loss |
+| without (capture) | part n: leave one capture out, one time for each capture | trend, loss |
+| matched pairs | only matched pairs (A9 section 5) | 30 cell means and n |
+
+- W, E and Z have no loss test. The loss test is not valid for W.
+- The matched pairs have no p, because the set of attacks differs between cells. Thus no trend exists for them.
+- For E, h is the calibrated threshold of the device whose p-values give W. For a control, it is the device of the
+  control.
 
 ## 8. Output
 
@@ -154,26 +180,36 @@ Sensitivity rows (descriptive):
 
 ```
 attack_id, device_id, capture_id, selector, k, seed, first, last, n_blocks, X, Z, W, n_controls, CX,
-pass_sha256, stream_sha256, a10_sha256, evidence_sha256, git_sha
+pass_sha256, stream_sha256, a10_sha256, evidence_sha256, git_sha, E, CZ, CW, CE, CX_before
 ```
+
+CZ, CW and CE are the means over the controls, as CX is for X. CX_before is CX over the controls that are not yet
+attacked.
 
 `results/aggregated/evidence_tests.csv` has one row for each tested column, with these columns:
 
 ```
 level, selector, k, n_attacks, n_devices, n_captures, mean_nats, percent_x39,
-p_device, p_capture, p_adjusted, p_control_trend, signs_agree, claimed, analysis
+p_device, p_capture, p_adjusted, p_control_trend, signs_agree, claimed, analysis, holds,
+protocol_sha256, plan_sha256, a10_sha256, git_sha, evidence_sha256
 ```
 
 - `level` is trend, loss, retained, selector, cell or control.
 - `mean_nats` is the mean per attack in nats. `percent_x39` is that mean as a percent of X(39).
 - `analysis` is "all" or "without rejected capture".
 
-Give the percent of X(39) only if the mean of X(39) is above 0 in both flip tests at 0.05. If not, print "no measurable
-evidence at 39 features". The tests do not change.
+`results/aggregated/evidence_sensitivity.csv` has the same columns without `claimed` and `holds`. Its `analysis` column
+names the sensitivity row (section 7). In the rows for W, E and Z, `percent_x39` is empty, and `mean_nats` is in the
+unit of that measure.
+
+Give the percent of X(39) only if the mean of X(39) is above 0 and both flip tests give a two-sided p <= 0.05. If not,
+print "no measurable evidence at 39 features". The tests do not change.
 
 ## 9. Official synthetic run (before any real delay)
 
 - Generator: `gen.py`. Change only the first number of the seed. Take the structure from attacks.csv only.
+- The code is in `scripts/evidence_synthetic_check/`. `results/synthetic/evidence_synthetic_check.md` gives the commands
+  and the SHA-256 of each file.
 - Settings: the five files below, without changes. They hold 78 settings, and 46 of them have no effect.
 - Seeds: `SeedSequence([20261226, setting id, study])`. The exploratory runs used 990001 to 990005.
 - Run 2,000 studies for each setting.
@@ -217,3 +253,19 @@ Report everything else without a bar.
 - If a false-claim check fails, do not propose the analysis.
 - If only a power check fails, report X as a description, with no claim.
 - Do not change a definition after the official run. A second version needs a new record, new seeds and both results.
+
+## 10. Earlier bars and choices, and why they changed
+
+| Earlier | Now | Why |
+|---|---|---|
+| 0.80 of the cells found (plan v1, before any simulation) | 0.80 for the trend and 0.75 for the 20% claim, no bar for cells | Three estimates found 0.25 to 0.63 of the cells. The question moved to one trend. This is a change after simulation and before real data. |
+| 0.30 above the primary, for cells | Removed | The primary has no trend row. Both cell values are in the report of the exploratory runs. |
+| Null limit 0.079 (500 studies) | 0.060 (2,000 studies) | The standard error is smaller. |
+| Device flips | Device and capture flips | Under a capture shift, false studies were up to 0.41 to 0.43. |
+| Both flips at 0.05 | Both at 1/32, plus the control | Both at 0.05 reaches 0.064 to 0.076 with device and capture effects together, and up to 1.00 under a common shift. |
+| Version 1 of these rules: control-adjusted test on two scales, X and Z | Control-adjusted test on X, and silent controls | Version 1 failed. It looked safe (0.023) only while the common shift was additive on the normal scale, as in the generator. With a shift that grew with the score, it gave up to 0.234 false trends. The record of version 1 is not in this repository. |
+| Headline "a trend" | Headline "a loss above 20%" | Settings made to attack version 2 gave 0.068 false trends, above the limit. The 20% claim stayed at 0.002. |
+| E = W / ln h, then D = W(k) - W(39) | X | The mean of W is not 0 without a signal. The W trend gives up to 0.21 false claims under a device-by-capture shift. X gives 0.04. |
+| Test E(k) - 0.8 E(39) with a gate | The same form on X, no gate | Trend form, two flips, no signal: 0.549 false claims with W and 0.018 with X. |
+| Selection rule for the measure: highest power, 120 s, 2x | X, not Z | By that rule Z wins (cells 0.523 against 0.458). The synthetic signal is Gaussian, which favours Z. With signals in one third of the blocks, Z finds 0.158 and X 0.400. **This is a deviation from our own rule, made after that result.** |
+| Pre-attack blocks as a warning | Same-time control as a condition | 28 attacks in place of 22, and the control now enters the claim. |
