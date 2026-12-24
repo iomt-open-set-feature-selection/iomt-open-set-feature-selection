@@ -99,6 +99,8 @@ def claims(own: pd.DataFrame, control: pd.DataFrame, keep) -> dict:
     sel_slope = np.stack([np.where(sel == s, x, 0) / (x[sel == s] ** 2).sum() for s in selectors], 1)
     loss_weight = (x / x.sum())[:, None]
     k_mean = np.stack([(k == q) / (k == q).sum() for q in ks], 1)
+    # the loss and retained rows report this margin: their mean_nats and percent_x39 are the distance from the 80%
+    # line, not the loss (percent_x39 -10: the loss is 30%; 5: the cells keep 85%)
     margin = E - KEEP_SHARE * E39[:, None]                      # above 0: more than 80% kept
     margin_adjusted = (E - Q) - KEEP_SHARE * (E39 - Q39)[:, None]
 
@@ -220,6 +222,17 @@ def guard() -> dict:
     if rules is None:
         raise SystemExit(f"{RULES} missing at HEAD: the evidence rules are not committed and hashed yet")
     return tags | {"evidence_sha256": K._signed_sha(tags["git_sha"], rules, ROW)}
+
+
+def require_signed_before_passes(rev: str) -> None:
+    """Stop unless the commit of the saved passes already holds the signed row of the rules at rev. Rules signed later
+    could be chosen after a look at the per-k tables."""
+    passes_rev = D.committed_csv(rev, D.AUDIT_CSV).git_sha.iloc[0]      # check_passes: one git_sha for all passes
+    try:
+        K._signed_sha(passes_rev, K._head(rev, RULES), ROW)
+    except SystemExit as stop:
+        raise SystemExit(f"{stop}\nchecked at {passes_rev}, the commit of the saved passes: it must already hold the "
+                         f"signed {ROW} row") from None
 
 
 def rejected_captures(rev: str) -> list[str]:
@@ -368,6 +381,7 @@ def run(cfg, jobs: int = 4) -> None:
     expected = {key: f for key, f in D.expected_passes(cfg).items() if key[1] in ("none", FAMILY)}
     devices_of = {FAMILY: set(attack_rows[attack_rows.family == FAMILY].device_id)}
     npz = D.check_passes(cfg, rev, K.RAW, expected, devices_of, tags, False)
+    require_signed_before_passes(rev)
     counted, devices = D.check_streams(cfg, rev, attack_rows, benign_rows)
     attacks = attack_blocks(rev, counted)
     used = {d: devices[d] for d in sorted(devices_of[FAMILY])}

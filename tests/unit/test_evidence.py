@@ -390,6 +390,7 @@ def built(tmp_path_factory):
         for attack_id in W.ORIGINS:
             edit_stream(root, attack_id, lambda d: d.assign(t_abs=1.7e9 + d.t_start))
     write_protocol(root)
+    W.git(root, "branch", W.PASS_REV)       # the made-up commit of the saved passes: it holds the signed rows
     return root
 
 
@@ -499,6 +500,27 @@ def test_without_the_signed_rules_nothing_runs(world, monkeypatch, rules, log, m
     assert done == [] and not any((world / "results" / "aggregated" / name).exists() for name in OUTPUTS)
 
 
+@pytest.mark.parametrize("log, message", [
+    (None, "CHANGELOG.md missing"),                                         # the rules were not there yet
+    (changelog(), "exactly one A10 evidence rules row"),                    # not signed yet
+    (signed(sha=hashlib.sha256(b"older rules\n").hexdigest()), "must hold exactly one hash")])     # changed since
+def test_rules_signed_after_the_passes_are_refused(world, monkeypatch, log, message):
+    if log is None:
+        at_passes = W.git(world, "rev-list", "--max-parents=0", "HEAD")
+    else:
+        write_protocol(world, log=log)
+        at_passes = W.git(world, "rev-parse", "HEAD")
+        write_protocol(world)                                               # signed now, at HEAD
+    W.git(world, "branch", "-f", W.PASS_REV, at_passes)
+    done = []
+    spy(monkeypatch, D, "fit_score", done)
+    spy(monkeypatch, E, "run_unit", done)
+    with pytest.raises(SystemExit, match=f"(?s){message}.*the commit of the saved passes"):
+        E.run(W.test_cfg(), jobs=1)
+    assert done == [] and not (world / "results" / "raw" / "evidence").exists()
+    assert not any((world / "results" / "aggregated" / name).exists() for name in OUTPUTS)
+
+
 @pytest.mark.parametrize("kw, message", [
     ({"check": False}, "M9 splice check is not committed"),
     ({"splice_rule": None}, "M9 splice check is not committed"),
@@ -575,7 +597,7 @@ def test_a_stopped_run_and_two_jobs_give_the_same_bytes(world, monkeypatch):
     E.run(W.test_cfg(), jobs=1)
     assert done == [("mi", "recon", 6, 1)] and outputs(world) == pooled
 
-    write_protocol(world, b"new rules\n", signed(hashlib.sha256(b"new rules\n").hexdigest()))
+    W.commit(world)
     done.clear()
     E.run(W.test_cfg(), jobs=1)                                             # other tags: every pass again
     assert len(done) == 4 and outputs(world) != pooled
