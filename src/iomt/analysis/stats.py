@@ -244,7 +244,7 @@ def cell(t, threshold, test=True, n_boot=N_BOOT, min_nonzero=0, extras=True) -> 
     if tested_tost:
         row["p_tost"] = tost(raw, raw)
         row["min_p_tost"] = max(attainable_p(low, "greater"), attainable_p(high, "less"))
-    # Testability, decided here only. A10 section h (the co-author has still to agree): each test on its own values,
+    # Testability, decided here only. A10 section h: each test on its own values,
     # so a pair with rho = 1 is a zero for the difference test and not for the equivalence test.
     row["testable_diff"] = row["min_p_diff"] <= threshold
     row["testable_tost"] = row["min_p_tost"] <= threshold
@@ -384,7 +384,9 @@ def second_analysis(rho, first, cfg, drop_captures, n_boot=N_BOOT) -> pd.DataFra
     one = first.set_index(["selector", "k"]).loc[list(zip(out.selector, out.k))]
     # Open: "same direction" is the same side of 1 of the Hodges-Lehmann estimate
     side = np.sign(_r(np.log(one.hl_ratio.to_numpy(float))))
-    same = (side != 0) & (side == np.sign(_r(np.log(out.hl_ratio.to_numpy(float)))))
+    # A10 e: "later" and "earlier" also need the second estimate outside the margin, on the same side
+    a, b = (_r(np.log(t.hl_ratio.to_numpy(float))) for t in (one, out))
+    same = (side != 0) & (side == np.sign(b)) & ((np.abs(a) <= _r(MARGIN)) | (np.abs(b) > _r(MARGIN)))
     for test, yes, extra in (("diff", "H0 rejected", same), ("tost", "equivalent", True)):
         claimed = one[f"{test}_result"].to_numpy() == yes
         holds = claimed & (out[f"{test}_result"] == yes).to_numpy() & extra
@@ -454,7 +456,7 @@ def _fit_mixed(data, formula=FORMULA, reml=True):
 def term_draw(params: pd.Series, terms, references: dict, present: dict) -> np.ndarray:
     """A refit's fixed effects in the order of terms, NaN where a lost level leaves a term without its meaning.
 
-    A10 part M3b (the co-author has to agree): a lost level counts only against the terms that contain it. Without the
+    A10 part M3b: a lost level counts only against the terms that contain it. Without the
     reference level of a factor its other terms, and the intercept, compare with something else, so they count too."""
     draw = params.reindex(terms)
     for factor, reference in references.items():

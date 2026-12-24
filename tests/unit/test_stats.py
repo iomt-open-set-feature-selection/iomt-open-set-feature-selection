@@ -325,6 +325,16 @@ def test_second_analysis(cfg, planted):
     assert (drop(0, 1, 3, 5).n == 10).all() and not drop(0, 1, 3, 5).tested_diff.any()
 
 
+@pytest.mark.parametrize("first_hl, second, claim", [
+    (2.0, 1.1, "primary claim not confirmed"), (2.0, 1.25, "primary claim not confirmed"),
+    (0.5, 0.8, "primary claim not confirmed"), (2.0, 2.0, "holds in both"), (0.5, 0.5, "holds in both"),
+    (1.1, 1.1, "holds in both"), (1.1, 2.0, "holds in both")])
+def test_second_analysis_later_and_earlier_need_both_outside_the_margin(cfg, planted, first_hl, second, claim):
+    first = S.primary(planted[3], cfg, n_boot=0).assign(hl_ratio=first_hl)
+    out = S.second_analysis(planted[3].assign(rho=second), first, cfg, ["attacks/train/recon_0"], n_boot=0)
+    assert (out.diff_result == "H0 rejected").all() and (out.diff_claim == claim).all()
+
+
 def test_leave_one_capture_out_miss_rates_unmatched(cfg, planted):
     delays, pairs, attacks, rho = planted
     out = S.leave_one_capture_out(rho, S.primary(rho, cfg, n_boot=0), cfg)
