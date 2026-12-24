@@ -2,9 +2,10 @@
 
     python -m iomt.analysis.evidence [--jobs N]    # results/raw/run_length_k -> results/aggregated/evidence_*.csv
 
-The rules are protocol/evidence_rules.md. It stops unless the guard of delay.run passes and the rules file is hashed
-and approved in the CHANGELOG row "A10 evidence rules,". One checkpoint per pass under results/raw/evidence, so a
-stopped run resumes; do not commit while it runs. The p-values are those of the delay run.
+The rules are protocol/evidence_rules.md. It stops unless the guard of delay.run passes, the rules file is hashed and
+approved in the CHANGELOG row "A10 evidence rules,", and the committed M9 splice check was made under the signed splice
+rule. One checkpoint per pass under results/raw/evidence, so a stopped run resumes; do not commit while it runs.
+The p-values are those of the delay run.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 from scipy.special import logsumexp, ndtri
 
 from iomt import protocol as P
@@ -30,6 +32,10 @@ from iomt.validity.run_length_k import K_FULL
 
 RULES = "protocol/evidence_rules.md"
 ROW = "A10 evidence rules"
+SPLICE = "results/audit/splice_classifier.json"         # M9
+SPLICE_RULE = "protocol/splice_classifier_rule.yaml"
+SPLICE_ROW = "A10 splice rule"
+SPLICE_STATUS = {"at_chance", "not_assessable", "not_at_chance"}
 FAMILY, DETECTOR = "recon", "conformal_e"
 ALPHA = 0.05
 FLIP_LEVEL = 1 / 32 + 1e-9      # both flips of the own contrast
@@ -45,12 +51,12 @@ def evidence(p, thetas=(0.15, 0.30, 0.50, 0.75, 1.0)) -> dict:
             "W": float(logsumexp(n * np.log(thetas) + (1 - thetas) * s) - np.log(len(thetas)))}
 
 
-def controls(attacks: pd.DataFrame) -> list[list[int]]:
+def controls(attacks: pd.DataFrame, not_yet: bool = False) -> list[list[int]]:
     """Row positions of the controls of each attack: same capture, another device, and either over one free block or more
-    before its active blocks first..last, or after them."""
+    before its active blocks first..last, or after them. not_yet: only those after them, not yet attacked."""
     rows = list(attacks[["capture_id", "device_id", "first", "last"]].itertuples(index=False))
     return [[j for j, b in enumerate(rows) if b.capture_id == a.capture_id and b.device_id != a.device_id
-             and (b.last + 1 < a.first or b.first > a.last)] for a in rows]
+             and (b.first > a.last or (not not_yet and b.last + 1 < a.first))] for a in rows]
 
 
 def flip_max_t(values, groups, one_sided: bool = False) -> np.ndarray:
@@ -107,7 +113,8 @@ def claims(own: pd.DataFrame, control: pd.DataFrame, keep) -> dict:
     def passed(p_dev, p_cap, p_adj):
         return (np.maximum(p_dev, p_cap) <= FLIP_LEVEL) & (p_adj <= ALPHA)
 
-    measurable = max(flip_max_t(-E39[keep, None], g[keep], True)[0] for g in (dev, cap)) <= ALPHA
+    # percent of X(39): a mean above 0 and two-sided p <= 0.05 in both flips
+    measurable = E39[keep].mean() > 0 and max(flip_max_t(E39[keep, None], g[keep])[0] for g in (dev, cap)) <= ALPHA
     table = []
 
     def report(level, names, levels_k, d, r, p, claimed, mask=keep):
@@ -116,7 +123,8 @@ def claims(own: pd.DataFrame, control: pd.DataFrame, keep) -> dict:
             table.append({
                 "level": level, "selector": name, "k": q, "n_attacks": int(mask.sum()),
                 "n_devices": len(set(dev[mask])), "n_captures": len(set(cap[mask])), "mean_nats": mean,
-                "percent_x39": 100 * mean / E39[keep].mean() if measurable else "no measurable evidence at 39 features",
+                "percent_x39": np.nan if not mask.any() else 100 * mean / E39[keep].mean() if measurable
+                else "no measurable evidence at 39 features",
                 "p_device": p[0][i], "p_capture": p[1][i], "p_adjusted": p[2][i], "p_control_trend": p_control,
                 "signs_agree": bool(np.sign(mean) == np.sign(r[kc, i].mean())), "claimed": bool(claimed[i])})
 
@@ -154,6 +162,55 @@ def claims(own: pd.DataFrame, control: pd.DataFrame, keep) -> dict:
             "kept80": np.array(kept), "table": table}
 
 
+def holds(tables: list) -> np.ndarray:
+    """Per row of the claims tables (all attacks, then without the rejected captures): claimed in each of them; trend,
+    selector and cell in the same direction, and only if the step before holds."""
+    first = tables[0]
+    level, selector = first.level.to_numpy(), first.selector.to_numpy()
+    ok = np.logical_and.reduce([t.claimed.to_numpy(bool) for t in tables])
+    ordered = np.isin(level, ["trend", "selector", "cell"])
+    for t in tables[1:]:
+        ok &= ~ordered | (np.sign(t.mean_nats.to_numpy(float)) == np.sign(first.mean_nats.to_numpy(float)))
+    ok &= (level != "selector") | ok[level == "trend"].any()
+    ok &= (level != "cell") | np.isin(selector, selector[(level == "selector") & ok])
+    return ok
+
+
+def tests_table(own: pd.DataFrame, control: pd.DataFrame, rejected: list) -> pd.DataFrame:
+    """claims() on all attacks and, after an M9 rejection, without every rejected capture; both with `holds`."""
+    keeps = {"all": np.ones(len(own), bool)}
+    if rejected:
+        keeps["without rejected capture"] = ~own.index.get_level_values("capture_id").isin(rejected)
+    tables = [claims(own, control, keep)["table"].assign(analysis=name) for name, keep in keeps.items()]
+    held = holds(tables)
+    return pd.concat([t.assign(holds=held) for t in tables], ignore_index=True)
+
+
+def sensitivity(values: dict, matched: pd.DataFrame) -> pd.DataFrame:
+    """The descriptive rows (rules, section 7). values: attacks x arms, by column name of the attacks table. matched: the
+    (device_id, selector, k) that A9 section 5 matches."""
+    own, control = values["X"], values["CX"]
+    device = own.index.get_level_values("device_id")
+    capture = own.index.get_level_values("capture_id")
+    everyone = np.ones(len(own), bool)
+    variants = [(m, values[m], values[f"C{m}"], everyone, ["trend"]) for m in ("W", "E", "Z")]   # no loss test for these
+    variants.append(("controls not yet attacked", own, values["CX_before"], everyone, ["trend", "loss"]))
+    variants += [(f"without {c}", own, control, capture != c, ["trend", "loss"]) for c in sorted(set(capture))]
+    rows = []
+    for name, o, c, keep, levels in variants:
+        t = claims(o, c, keep)["table"]
+        t = t[t.level.isin(levels)].assign(analysis=name)
+        if name in ("W", "E", "Z"):
+            t = t.assign(percent_x39=np.nan)                    # not a measure in the units of X
+        rows.append(t)
+    no_p = dict.fromkeys(("p_device", "p_capture", "p_adjusted", "p_control_trend"), np.nan)
+    for selector, k in own.columns[own.columns.get_level_values("k") != K_FULL]:
+        devices = matched.device_id[(matched.selector == selector) & (matched.k == k)]
+        t = claims(own, control, device.isin(devices))["table"]                 # the attack set differs by cell
+        rows.append(t[(t.level == "cell") & (t.selector == selector) & (t.k == k)].assign(analysis="matched pairs", **no_p))
+    return pd.concat(rows, ignore_index=True).drop(columns="claimed")
+
+
 # --- the run ----------------------------------------------------------------------------------
 
 def guard() -> dict:
@@ -163,6 +220,26 @@ def guard() -> dict:
     if rules is None:
         raise SystemExit(f"{RULES} missing at HEAD: the evidence rules are not committed and hashed yet")
     return tags | {"evidence_sha256": K._signed_sha(tags["git_sha"], rules, ROW)}
+
+
+def rejected_captures(rev: str) -> list[str]:
+    """The captures that M9 rejects, from the committed splice check under its signed rule (the checks of stats.py)."""
+    data, rule = K._head(rev, SPLICE), K._head(rev, SPLICE_RULE)
+    if data is None or rule is None:
+        raise SystemExit(f"{SPLICE} or {SPLICE_RULE} missing at HEAD: the M9 splice check is not committed")
+    out = json.loads(data)
+    want = {"protocol_sha256": P.sha256(), "rule_sha256": K._signed_sha(rev, rule, SPLICE_ROW)}
+    if any(out["tags"][name] != value for name, value in want.items()):
+        raise SystemExit(f"{SPLICE} was not made under this protocol and the signed splice rule")
+    status = {capture: group["status"] for capture, group in out["groups"].items()}
+    if set(status) != set(yaml.safe_load(rule.decode("utf-8-sig"))["groups"]) or set(status.values()) - SPLICE_STATUS:
+        raise SystemExit(f"{SPLICE}: not exactly the groups of the signed rule, or an unknown status")
+    rejected = sorted(c for c, s in status.items() if s == "not_at_chance")
+    attacks = D.committed_csv(rev, D.ATTACKS_CSV)
+    unknown = set(rejected) - set(attacks.capture_id[attacks.counts & (attacks.family == FAMILY)])
+    if unknown:                         # a name that matches nothing would drop nothing, silently
+        raise SystemExit(f"{SPLICE} rejects captures without a counted {FAMILY} attack: {sorted(unknown)}")
+    return rejected
 
 
 def attack_blocks(rev: str, attacks: list) -> list[dict]:
@@ -182,8 +259,9 @@ def attack_blocks(rev: str, attacks: list) -> list[dict]:
     differ = table.groupby("capture_id")[["start", "windows"]].nunique().gt(1).any(axis=1)
     if differ.any():
         raise SystemExit(f"streams of one capture differ in start or number of windows: {list(differ[differ].index)}")
-    for a, found in zip(out, controls(table), strict=True):
+    for a, found, later in zip(out, controls(table), controls(table, not_yet=True), strict=True):
         a["controls"] = [out[j]["attack_id"] for j in found]
+        a["not_yet"] = [out[j]["attack_id"] for j in later]
     return out
 
 
@@ -197,7 +275,7 @@ def run_unit(spec: dict) -> None:
         raise SystemExit(f"{path}: SHA-256 differs from the one checked at the start")
     run_pass = K._load_npz(io.BytesIO(data))[0]
     tags = run_pass["tags"]
-    pvalues, reached, det = {}, {}, None
+    pvalues, calibrated, det = {}, {}, None
     for dev, files in spec["devices"].items():
         segments = [D._cached(path, sha, [*feats, "device_id", "source_capture"]).iloc[:n]
                     for path, sha, n in files["segments"]]
@@ -212,14 +290,20 @@ def run_unit(spec: dict) -> None:
             rng = D.delay_rng(tags["seed"], a["index"], *D.pass_indexes(tags, cfg), tags["k"])
             p = det.pvalues(D.join_blocks(fitted, train, capture, cfg), rng)
             pvalues[a["attack_id"]] = p[D.LEAD_IN_BLOCKS:]          # by block number of the capture
-            reached[a["attack_id"]] = saved["detectors"][DETECTOR]["reached"]
+            calibrated[a["attack_id"]] = saved["detectors"][DETECTOR]
+
+    def measures(attack_id, active) -> dict:
+        m = evidence(pvalues[attack_id][active], det.thetas)
+        return m | {"E": m["W"] / float(np.log(calibrated[attack_id]["h"]))}     # h of the stream's own device
+
     rows = []
     for a in spec["attacks"]:
         active = slice(a["first"], a["last"] + 1)
-        cx = [evidence(pvalues[j][active], det.thetas)["X"] for j in a["controls"]]
-        rows.append({"attack_id": a["attack_id"], **evidence(pvalues[a["attack_id"]][active], det.thetas),
-                     "n_controls": len(cx), "CX": float(np.mean(cx)) if cx else np.nan,
-                     "reached": reached[a["attack_id"]]})
+        other = {j: measures(j, active) for j in a["controls"]}
+        mean = lambda names, m: float(np.mean([other[j][m] for j in names])) if names else np.nan
+        rows.append({"attack_id": a["attack_id"], **measures(a["attack_id"], active), "n_controls": len(other),
+                     **{f"C{m}": mean(a["controls"], m) for m in ("X", "Z", "W", "E")},
+                     "CX_before": mean(a["not_yet"], "X"), "reached": calibrated[a["attack_id"]]["reached"]})
     D.write_checkpoint(Path(spec["checkpoint"]), spec["tags"], rows)
 
 
@@ -241,8 +325,8 @@ def _compute(specs: list, jobs: int) -> None:
             raise
 
 
-def aggregate(specs: list, attacks: list, tags: dict, cfg) -> None:
-    """The two tables, from the checkpoint files only."""
+def aggregate(specs: list, attacks: list, rejected: list, tags: dict, cfg) -> None:
+    """The three tables; the rows of the passes come from the checkpoint files only."""
     by_id = {a["attack_id"]: a for a in attacks}
     rows, missed = [], 0
     for spec in specs:
@@ -258,21 +342,28 @@ def aggregate(specs: list, attacks: list, tags: dict, cfg) -> None:
                 "selector": selector, "k": k, "seed": seed, "first": a["first"], "last": a["last"],
                 "n_blocks": a["last"] - a["first"] + 1, **{c: r[c] for c in ("X", "Z", "W", "n_controls", "CX")},
                 "pass_sha256": spec["npz_sha256"], "stream_sha256": a["sha256"],
-                **{c: tags[c] for c in ("a10_sha256", "evidence_sha256", "git_sha")}})
+                **{c: tags[c] for c in ("a10_sha256", "evidence_sha256", "git_sha")},
+                **{c: r[c] for c in ("E", "CZ", "CW", "CE", "CX_before")}})
     long = pd.DataFrame(rows)
-    mean = long.groupby(["attack_id", "device_id", "capture_id", "selector", "k"])[["X", "CX"]].mean()   # over seeds
+    columns = ["X", "CX", "Z", "CZ", "W", "CW", "E", "CE", "CX_before"]
+    mean = long.groupby(["attack_id", "device_id", "capture_id", "selector", "k"])[columns].mean()        # over seeds
     arms = [("none", K_FULL)] + [(s, k) for s in P.require(cfg, "selection.selectors")
                                  for k in sorted(P.require(cfg, "selection.k_grid"), reverse=True) if k < K_FULL]
     arms = pd.MultiIndex.from_tuples(arms, names=["selector", "k"])
-    own, control = (mean[c].unstack(["selector", "k"])[arms] for c in ("X", "CX"))
-    tests = claims(own, control, np.ones(len(own), bool))["table"].assign(analysis="all")
-    print(f"{DETECTOR} did not reach calibration in {missed} of {len(long)} rows (h is not used)", flush=True)
-    D.write_tables({K.AGG / "evidence_attacks.csv": long, K.AGG / "evidence_tests.csv": tests})
+    values = {c: mean[c].unstack(["selector", "k"])[arms] for c in columns}
+    pairs = D.committed_csv(tags["git_sha"], D.PAIRS_CSV)
+    matched = pairs[(pairs.detector == DETECTOR) & (pairs.held_out_family == FAMILY) & (pairs.status == "matched")]
+    tables = {"tests": tests_table(values["X"], values["CX"], rejected), "sensitivity": sensitivity(values, matched)}
+    print(f"{DETECTOR} did not reach calibration in {missed} of {len(long)} rows (no effect on X)", flush=True)
+    print(f"M9 rejects: {', '.join(rejected) or 'no capture'}", flush=True)
+    D.write_tables({K.AGG / "evidence_attacks.csv": long}
+                   | {K.AGG / f"evidence_{name}.csv": t.assign(**tags) for name, t in tables.items()})
 
 
 def run(cfg, jobs: int = 4) -> None:
     tags = guard()
     rev = tags["git_sha"]
+    rejected = rejected_captures(rev)                           # before anything is computed
     attack_rows, benign_rows = D.stream_index(rev)
     expected = {key: f for key, f in D.expected_passes(cfg).items() if key[1] in ("none", FAMILY)}
     devices_of = {FAMILY: set(attack_rows[attack_rows.family == FAMILY].device_id)}
@@ -293,7 +384,7 @@ def run(cfg, jobs: int = 4) -> None:
         _compute(todo, jobs)
     except SystemExit as stop:
         raise SystemExit(f"{stop}\nstopped while computing evidence: no output table was written") from None
-    aggregate(specs, attacks, tags, cfg)
+    aggregate(specs, attacks, rejected, tags, cfg)
 
 
 def main(argv=None):

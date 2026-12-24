@@ -5,6 +5,7 @@ generator, and the claims of the reference procedure on each: all attacks, and t
 import copy
 import hashlib
 import itertools
+import json
 import os
 import shutil
 from pathlib import Path
@@ -46,39 +47,39 @@ def test_w_is_the_detector_bet_and_needs_only_n_and_the_sum_of_ln_p():
 
 # --- the controls -----------------------------------------------------------------------------
 
-# capture, device, first block, last block, number of controls (31 counted recon attacks)
+# capture, device, first block, last block, number of controls, of them not yet attacked (31 counted recon attacks)
 LAYOUT = """
-OS_Scan_test Singcall 17 20 0
-OS_Scan_test broker 0 16 1
-OS_Scan_train Blink_Camera 49 62 6
-OS_Scan_train Ecobee_Camera 39 49 5
-OS_Scan_train M1T_Camera 63 72 6
-OS_Scan_train Multifunctional_Pager 13 19 6
-OS_Scan_train Owltron_Camera 73 84 6
-OS_Scan_train SenseU 0 13 6
-OS_Scan_train Singcall 26 38 7
-OS_Scan_train broker 85 85 6
-Ping_Sweep_train Singcall 1 8 0
-Port_Scan_test SenseU 2 14 0
-Port_Scan_test Singcall 8 10 1
-Port_Scan_test broker 0 2 1
-Port_Scan_train Blink_Camera 221 228 6
-Port_Scan_train Ecobee_Camera 144 156 7
-Port_Scan_train M1T_Camera 229 240 5
-Port_Scan_train Multifunctional_Pager 192 205 6
-Port_Scan_train Owltron_Camera 240 253 5
-Port_Scan_train SenseU 1 11 7
-Port_Scan_train Singcall 205 221 5
-Port_Scan_train broker 253 260 6
-VulScan_test Multifunctional_Pager 19 37 2
-VulScan_test Owltron_Camera 0 9 1
-VulScan_test broker 9 9 1
-VulScan_train Blink_Camera 24 24 1
-VulScan_train Ecobee_Camera 23 23 4
-VulScan_train M1T_Camera 24 24 1
-VulScan_train Multifunctional_Pager 4 23 3
-VulScan_train Owltron_Camera 24 31 1
-VulScan_train SenseU 0 4 4
+OS_Scan_test Singcall 17 20 0 0
+OS_Scan_test broker 0 16 1 1
+OS_Scan_train Blink_Camera 49 62 6 3
+OS_Scan_train Ecobee_Camera 39 49 5 3
+OS_Scan_train M1T_Camera 63 72 6 2
+OS_Scan_train Multifunctional_Pager 13 19 6 6
+OS_Scan_train Owltron_Camera 73 84 6 1
+OS_Scan_train SenseU 0 13 6 6
+OS_Scan_train Singcall 26 38 7 5
+OS_Scan_train broker 85 85 6 0
+Ping_Sweep_train Singcall 1 8 0 0
+Port_Scan_test SenseU 2 14 0 0
+Port_Scan_test Singcall 8 10 1 0
+Port_Scan_test broker 0 2 1 1
+Port_Scan_train Blink_Camera 221 228 6 3
+Port_Scan_train Ecobee_Camera 144 156 7 6
+Port_Scan_train M1T_Camera 229 240 5 1
+Port_Scan_train Multifunctional_Pager 192 205 6 4
+Port_Scan_train Owltron_Camera 240 253 5 0
+Port_Scan_train SenseU 1 11 7 7
+Port_Scan_train Singcall 205 221 5 3
+Port_Scan_train broker 253 260 6 0
+VulScan_test Multifunctional_Pager 19 37 2 0
+VulScan_test Owltron_Camera 0 9 1 1
+VulScan_test broker 9 9 1 1
+VulScan_train Blink_Camera 24 24 1 0
+VulScan_train Ecobee_Camera 23 23 4 3
+VulScan_train M1T_Camera 24 24 1 0
+VulScan_train Multifunctional_Pager 4 23 3 3
+VulScan_train Owltron_Camera 24 31 1 0
+VulScan_train SenseU 0 4 4 4
 """
 
 
@@ -91,11 +92,11 @@ def test_the_control_list_is_the_layout_of_the_31_recon_attacks():
     a = a.assign(first=index.delay_origin_t.to_numpy().astype(int) // 10,
                  last=np.minimum(index.last_attacker_t.to_numpy().astype(int) // 10,
                                  (np.floor(a.capture_seconds).astype(int) + 1) // 10 - 1))
-    found = E.controls(a)
-    got = sorted((r.capture_id.split("/Recon-")[1], r.device_id, r.first, r.last, len(c))
-                 for r, c in zip(a.itertuples(), found))
-    want = sorted((c, d, int(f), int(last), int(n)) for c, d, f, last, n in map(str.split, LAYOUT.split("\n")[1:-1]))
-    assert got == want and sum(map(bool, found)) == 28
+    found, later = E.controls(a), E.controls(a, not_yet=True)
+    got = sorted((r.capture_id.split("/Recon-")[1], r.device_id, r.first, r.last, len(c), len(n))
+                 for r, c, n in zip(a.itertuples(), found, later))
+    want = sorted((c, d, *map(int, numbers)) for c, d, *numbers in map(str.split, LAYOUT.split("\n")[1:-1]))
+    assert got == want and sum(map(bool, found)) == 28 and sum(map(bool, later)) == 20
 
 
 def test_a_control_is_on_another_device_and_its_blocks_keep_the_rule():
@@ -237,12 +238,101 @@ def test_table_of_the_claims():
     assert set(t.percent_x39) == {"no measurable evidence at 39 features"}
 
 
+def test_the_percent_of_x39_needs_the_two_sided_tests():
+    own, control, _, capture = strong(False)                # every attack above 0 at 39 features
+    five = E.claims(own, control, np.isin(capture, np.unique(capture)[:5]))["table"]
+    assert set(five.percent_x39) == {"no measurable evidence at 39 features"}       # two-sided floor 2/32
+    six = E.claims(own, control, np.isin(capture, np.unique(capture)[:6]))["table"]
+    assert six.percent_x39.map(lambda v: isinstance(v, float)).all()
+
+
+# --- M9 and the sensitivity rows --------------------------------------------------------------
+
+def rows(table, analysis, level):
+    return table[(table.analysis == analysis) & (table.level == level)]
+
+
+def test_after_one_rejection_a_claim_must_be_in_both_runs():
+    own, control, _, capture = strong(True)
+    one = E.tests_table(own, control, [])
+    assert set(one.analysis) == {"all"} and (one.holds == one.claimed).all() and one.claimed.sum() == 37
+    two = E.tests_table(own, control, [1])
+    first, second = (two[two.analysis == name].reset_index(drop=True) for name in ("all", "without rejected capture"))
+    assert first.n_attacks.max() == 31 and second.n_attacks.max() == (capture != 1).sum()
+    assert (first.holds == second.holds).all() and (first.holds == (first.claimed & second.claimed)).all()
+
+
+def test_holds_needs_the_same_direction_and_the_step_before():
+    own, control, _, _ = strong(True)
+    table = E.claims(own, control, np.ones(31, bool))["table"]
+    assert (E.holds([table]) == table.claimed).all()
+    n = len(table)
+    for level, lost in (("trend", {"trend", "selector", "cell"}), ("selector", {"selector", "cell"}), ("cell", {"cell"}),
+                        ("loss", set()), ("retained", set())):
+        second = table.copy()
+        second.loc[second.level == level, "mean_nats"] *= -1        # claimed in both, but the other way
+        held = E.holds([table, second])
+        assert set(table.level[table.claimed & ~held]) == lost, level
+    kept = E.claims(*strong(False)[:2], np.ones(31, bool))["table"]        # no loss: the retained rows are claimed
+    for one, level, lost in ((table, "trend", {"trend", "selector", "cell"}), (table, "loss", {"loss"}),
+                             (kept, "retained", {"retained"})):
+        second = one.copy()
+        second.loc[second.level == level, "claimed"] = False                # claimed in "all" only
+        assert set(one.level[one.claimed & ~E.holds([one, second])]) == lost, level
+    second = table.copy()
+    second.loc[(second.level == "selector") & (second.selector == "s2"), "claimed"] = False
+    held = E.holds([table, second])
+    assert set(table.selector[table.claimed & ~held]) == {"s2"} and (~held).sum() == n - 37 + 7     # s2 and its 6 cells
+
+
+def test_after_two_rejections_nothing_holds():
+    for lose in (True, False):
+        own, control, _, capture = strong(lose)
+        t = E.tests_table(own, control, list(np.unique(capture)[:2]))
+        assert t[t.analysis == "all"].claimed.any() and not t.holds.any()
+
+
+def test_sensitivity_rows():
+    own, control, device, capture = strong(True)
+    values = {name: own for name in ("X", "Z", "W", "E")} | {f"C{name}": control for name in ("X", "Z", "W", "E")}
+    before = control.copy()
+    before.iloc[::2] = np.nan
+    values["CX_before"] = before
+    cells = own.columns[1:]
+    matched = pd.DataFrame([(d, s, k) for s, k in cells for d in np.unique(device)[: 8 if s == "s0" else 3]],
+                           columns=["device_id", "selector", "k"])
+    t = E.sensitivity(values, matched)
+    assert "claimed" not in t and "holds" not in t
+    assert t.level.value_counts().to_dict() == {"cell": 30, "trend": 11, "loss": 8}
+    assert set(t.analysis) == {"W", "E", "Z", "controls not yet attacked", "matched pairs"} | {
+        f"without {c}" for c in np.unique(capture)}
+    assert t[t.analysis.isin(["W", "E", "Z"])].percent_x39.isna().all()
+    assert t[t.analysis.isin(["W", "E", "Z"])].level.tolist() == ["trend"] * 3
+    pairs = t[t.analysis == "matched pairs"]
+    assert pairs[["p_device", "p_capture", "p_adjusted", "p_control_trend"]].isna().all(axis=None)
+    for row in pairs.itertuples():
+        keep = np.isin(device, np.unique(device)[: 8 if row.selector == "s0" else 3])
+        assert row.n_attacks == keep.sum()
+        assert row.mean_nats == pytest.approx((own[row.selector, row.k] - own["none", 39])[keep].mean())
+    none = E.sensitivity(values, matched[matched.selector == "s0"])         # no matched device for the other selectors
+    none = none[(none.analysis == "matched pairs") & (none.selector == "s1")]
+    assert (none.n_attacks == 0).all() and none.percent_x39.isna().all()
+    less = rows(t, f"without {capture[0]}", "trend")
+    assert less.n_attacks.item() == (capture != capture[0]).sum()
+    assert rows(t, "controls not yet attacked", "trend").n_attacks.item() == 31
+
+
 # --- main on a synthetic repository -----------------------------------------------------------
 
 RULES = b"rules of the evidence analysis\n"
-OUTPUTS = ("evidence_attacks.csv", "evidence_tests.csv")
+SPLICE_RULE = b"groups:\n  recon: [a, b]\n"
+OUTPUTS = ("evidence_attacks.csv", "evidence_tests.csv", "evidence_sensitivity.csv")
 COLUMNS = ["attack_id", "device_id", "capture_id", "selector", "k", "seed", "first", "last", "n_blocks", "X", "Z", "W",
-           "n_controls", "CX", "pass_sha256", "stream_sha256", "a10_sha256", "evidence_sha256", "git_sha"]
+           "n_controls", "CX", "pass_sha256", "stream_sha256", "a10_sha256", "evidence_sha256", "git_sha",
+           "E", "CZ", "CW", "CE", "CX_before"]
+TEST_COLUMNS = ["level", "selector", "k", "n_attacks", "n_devices", "n_captures", "mean_nats", "percent_x39", "p_device",
+                "p_capture", "p_adjusted", "p_control_trend", "signs_agree", "claimed", "analysis", "holds"]
+TAGS = ["protocol_sha256", "plan_sha256", "a10_sha256", "git_sha", "evidence_sha256"]
 
 
 def changelog(*rows):
@@ -250,18 +340,31 @@ def changelog(*rows):
     return head + "".join(f"| 2026-12-27 | 2 | {change} | x | {who} | none |\n" for change, who in rows)
 
 
-def signed(sha=hashlib.sha256(RULES).hexdigest(), who="A, B (B: 27 Dec)"):
-    return changelog((f"{E.ROW}, {sha}", who))
+def signed(sha=hashlib.sha256(RULES).hexdigest(), who="A, B (B: 27 Dec)", splice=SPLICE_RULE):
+    rows = [(f"{E.ROW}, {sha}", who)]
+    if splice is not None:
+        rows.append((f"{E.SPLICE_ROW}, {hashlib.sha256(splice).hexdigest()}", "A, B (B: 27 Dec)"))
+    return changelog(*rows)
 
 
-def write_protocol(root, rules=RULES, log=None):
-    (root / "protocol").mkdir(exist_ok=True)
-    for name, data in (("evidence_rules.md", rules), ("CHANGELOG.md", (log or signed()).encode())):
-        path = root / "protocol" / name
+def splice_check(status="at_chance", **tags):
+    want = {"protocol_sha256": E.P.sha256(), "rule_sha256": hashlib.sha256(SPLICE_RULE).hexdigest()}
+    return {"tags": want | tags, "groups": {"recon": {"status": status}}}
+
+
+def write_protocol(root, rules=RULES, log=None, check=None, splice_rule=SPLICE_RULE):
+    """The signed files the run reads, committed. check: the splice output as a dict; False: none."""
+    check = splice_check() if check is None else check
+    for name, data in (("protocol/evidence_rules.md", rules), ("protocol/CHANGELOG.md", (log or signed()).encode()),
+                       ("protocol/splice_classifier_rule.yaml", splice_rule),
+                       ("results/audit/splice_classifier.json", json.dumps(check).encode() if check else None)):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         if data is not None:
             path.write_bytes(data)
-    W.git(root, "add", "-A", "protocol")
+    (root / "results" / "audit" / "keep").write_bytes(b"")      # so that results/audit can always be added
+    W.git(root, "add", "-A", "protocol", "results/audit")
     W.commit(root)
 
 
@@ -352,6 +455,29 @@ def test_main_from_passes_to_tables(world, monkeypatch, capsys):
     tests = pd.read_csv(world / "results" / "aggregated" / "evidence_tests.csv")
     assert tests.level.tolist() == ["trend", "selector", "cell", "loss", "retained", "control"]
     assert (tests.analysis == "all").all() and not tests.claimed.any()                  # two devices: estimates only
+    assert list(tests.columns) == TEST_COLUMNS + TAGS and (tests.holds == tests.claimed).all()
+    run_tags = E.guard()
+    more = pd.read_csv(world / "results" / "aggregated" / "evidence_sensitivity.csv")
+    assert list(more.columns) == [c for c in TEST_COLUMNS if c not in ("claimed", "holds")] + TAGS
+    for table in (tests, more):
+        assert all((table[c] == run_tags[c]).all() for c in TAGS)
+    # b is attacked after a, so only a has a control that is not yet attacked
+    assert np.allclose(a.CX_before, a.CX) and b.CX_before.isna().all()
+    # E = W / ln h, with h of the device whose p-values give W
+    h = {(seed, k): {dev: d["detectors"]["conformal_e"]["h"] for dev, d in
+                     K.read_pass("none" if k == 39 else "mi", "none" if k == 39 else "recon", k, seed, K.RAW)["devices"].items()}
+         for seed in (0, 1) for k in (39, 6)}
+    for row in t.itertuples():
+        other = t[(t.k == row.k) & (t.seed == row.seed) & (t.attack_id != row.attack_id)].iloc[0]
+        assert row.E == pytest.approx(row.W / np.log(h[row.seed, row.k][row.device_id]))
+        assert (row.CZ, row.CW, row.CE) != (row.Z, row.W, row.E) and np.isfinite([row.CZ, row.CW, row.CE]).all()
+        at = D.LEAD_IN_BLOCKS + row.first
+        [p] = [p for p in mine if E.evidence(p[at:at + 3])["X"] == pytest.approx(row.CX)]
+        assert row.CW == pytest.approx(E.evidence(p[at:at + 3])["W"])
+        assert row.CE == pytest.approx(row.CW / np.log(h[row.seed, row.k][other.device_id]))
+    assert more.level.value_counts().to_dict() == {"trend": 5, "loss": 2, "cell": 1}    # one capture to leave out
+    pair = more[more.analysis == "matched pairs"]
+    assert pair.n_attacks.item() == 1 and pair.n_devices.item() == 1                    # conformal_e matches device a
     mean = t.groupby(["attack_id", "k"]).X.mean().unstack()
     assert tests[tests.level == "cell"].mean_nats.item() == pytest.approx((mean[6] - mean[39]).mean())
 
@@ -371,6 +497,43 @@ def test_without_the_signed_rules_nothing_runs(world, monkeypatch, rules, log, m
     with pytest.raises(SystemExit, match=message):
         E.run(W.test_cfg(), jobs=1)
     assert done == [] and not any((world / "results" / "aggregated" / name).exists() for name in OUTPUTS)
+
+
+@pytest.mark.parametrize("kw, message", [
+    ({"check": False}, "M9 splice check is not committed"),
+    ({"splice_rule": None}, "M9 splice check is not committed"),
+    ({"log": signed(splice=None)}, "exactly one A10 splice rule row"),
+    ({"log": signed(splice=b"another rule")}, "must hold exactly one hash"),
+    ({"check": splice_check(rule_sha256="0" * 64)}, "signed splice rule"),
+    ({"check": splice_check(protocol_sha256="0" * 64)}, "signed splice rule"),
+    ({"check": splice_check("rejected")}, "unknown status"),
+    ({"check": splice_check() | {"groups": {"other": {"status": "at_chance"}}}}, "not exactly the groups"),
+    ({"check": splice_check("not_at_chance") | {"groups": {"mqtt": {"status": "not_at_chance"}}},
+      "splice_rule": b"groups:\n  mqtt: [a]\n", "log": signed(splice=b"groups:\n  mqtt: [a]\n")},
+     "signed splice rule")])
+def test_a_splice_check_that_does_not_fit_stops_before_any_fit(world, monkeypatch, kw, message):
+    done = []
+    spy(monkeypatch, D, "fit_score", done)
+    write_protocol(world, **kw)
+    with pytest.raises(SystemExit, match=message):
+        E.run(W.test_cfg(), jobs=1)
+    assert done == [] and not (world / "results" / "raw" / "evidence").exists()
+
+
+def test_a_rejected_capture_without_a_recon_attack_stops(world):
+    rule = b"groups:\n  mqtt: [a]\n"
+    check = splice_check(rule_sha256=hashlib.sha256(rule).hexdigest()) | {"groups": {"mqtt": {"status": "not_at_chance"}}}
+    write_protocol(world, log=signed(splice=rule), check=check, splice_rule=rule)
+    with pytest.raises(SystemExit, match="without a counted recon attack"):
+        E.run(W.test_cfg(), jobs=1)
+
+
+def test_a_rejected_capture_gives_a_second_analysis(world):
+    write_protocol(world, check=splice_check("not_at_chance"))
+    E.run(W.test_cfg(), jobs=1)
+    tests = pd.read_csv(world / "results" / "aggregated" / "evidence_tests.csv")
+    assert tests.analysis.value_counts().to_dict() == {"all": 6, "without rejected capture": 6}
+    assert (tests[tests.analysis != "all"].n_attacks == 0).all() and not tests.holds.any()
 
 
 def test_the_a10_signature_of_the_delay_guard_is_needed_too(world, monkeypatch):
