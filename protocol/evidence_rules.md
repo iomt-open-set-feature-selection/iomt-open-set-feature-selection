@@ -15,6 +15,8 @@ Code: `src/iomt/analysis/evidence.py`. The code of the simulations is in `script
 - It uses the 5 selectors, k in {39, 30, 24, 18, 12, 9, 6} and seeds 0 to 4.
 - It uses no threshold h. Therefore the A9 matching rule is not necessary, and all 31 counted attacks enter.
 - The program stops on real data until A and B sign A10 and the changelog row of this file.
+- Sign before anyone opens the per-k tables. The program checks this with the commit of the saved passes. That commit
+  must already hold the signed row with the SHA-256 of this file.
 
 ## 2. Data for one attack, arm and seed
 
@@ -105,6 +107,9 @@ finds 0.91 if all five selectors have a loss.
 - Both flips must give p <= 1/32. Device flips on the control-adjusted L must give p <= 0.05.
 - The claim is: "the loss, weighted over k, is more than 20% of the evidence".
 - Only this claim can be in the abstract.
+- **Meaning of the headline.** "More than 20% of the evidence is lost" describes the evidence in these recordings. It
+  does not prove that the missing features cause the loss in other recordings. The paper always uses the words "in these
+  recordings".
 - If step 1 is true and this test is not, the paper says: "The test finds a loss. We do not claim that the features
   cause it", with the estimate. The A10 claim table uses the same form for a small difference.
 
@@ -231,7 +236,8 @@ A setting with a name that starts with "null" has no effect of the features. "gl
 that all attack captures share. It is in SD of the benign scores, k arms against the 39 arm. "grows" means that the
 change is larger for higher scores.
 
-**Pass criteria, fixed now.** 0.060 is 0.05 + 2 SE for 2,000 studies.
+**Pass criteria, fixed now.** 0.060 is 0.05 + 2 SE for 2,000 studies. We set the power limits 0.75 and 0.80 after the
+first simulations gave 0.823 and 0.859.
 
 | Check | Settings | Pass | Exploratory value | Official value |
 |---|---|---|---|---|
@@ -280,3 +286,41 @@ Report everything else without a bar.
 - False selectors in that setting are 0.080; the first value was 0.049.
 - The claim "loss above 20%" is 0 there.
 - A trend or a selector alone is not a claim about the features.
+
+**Known limit, found after the official run.** A change of the recording can lower only high scores, and only in the
+smaller sets. Such a change can stay invisible in the controls, because controls rarely have high scores. The features
+have no effect in these settings, but the evidence falls by 24% to 32%. We did not change the test.
+
+The table gives the share of studies with a false "loss above 20%". Each run has 1,000 studies for each setting, and the
+two runs use different seeds. SD is the standard deviation of the benign scores.
+
+| Change in the smaller sets | Median delay at 39 features | Run 1 | Run 2 |
+|---|---|---|---|
+| the part of a score above 2 SD is 80% smaller | 30 s | 0.658 | 0.655 |
+| the part of a score above 1.5 SD is 50% smaller | 30 s | 0.385 | 0.358 |
+| the part of a score above 2 SD is 65% smaller | 30 s | 0.154 | 0.135 |
+| the part of a score above 1.5 SD is 50% smaller | 60 s | 0.064 | 0.053 |
+
+At a median delay of 120 s, the share is at most 0.005 (200 studies, one seed).
+`results/synthetic/evidence_synthetic_check.md` gives the command for the four rows.
+
+## 11. Additions after the freeze
+
+We froze the specification on 25 December 2026 at 01:52 (UTC+05:30). We added these items later.
+
+Before the result of the official run (25 December, 03:05):
+
+- the reason of the rule for 5 or fewer captures (section 6);
+- the two-sided test for the percent of X(39) (section 8);
+- the M9 result and the `holds` table (section 6);
+- the loss row for "controls not yet attacked", and the details of the other sensitivity rows (section 7);
+- more output columns (section 8).
+
+After the result:
+
+- the official values (sections 9 and 10);
+- the sentence on a trend or a selector alone (section 10);
+- the known limit (section 10);
+- the meaning of the headline (section 5);
+- the check of the commit of the saved passes (section 1);
+- the note on the time of the power limits (section 9).
