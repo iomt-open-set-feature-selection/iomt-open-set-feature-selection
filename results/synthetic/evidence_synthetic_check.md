@@ -89,6 +89,51 @@ layout.csv and the five settings files, in this order.
 
 `study()` of the two copies of gen.py gives identical arrays for settings 0 and 17 with seeds 0 and 1.
 
+## A change that lowers only high scores
+
+We found this after the official run. We did not change the test. Rules: `protocol/evidence_rules.md`, section 10.
+
+The features have no effect in the four settings of `settings_tail.json`. A change of the recording makes the part of a
+score above a threshold smaller. It does this only in the smaller sets, in every device of the capture. In a name,
+"tail>2.0 -0.8" means that the part above 2 SD of the benign scores is 80% smaller.
+
+| Setting | Median delay at 39 features | Evidence, smaller sets / 39 features | False "loss above 20%", seed 77412025 | Seed 31415926 |
+|---|---|---|---|---|
+| null 30 tail>2.0 -0.8 | 30 s | 0.679 / 0.680 | 0.658 | 0.655 |
+| null 30 tail>1.5 -0.5 | 30 s | 0.727 / 0.728 | 0.385 | 0.358 |
+| null 30 tail>2.0 -0.65 | 30 s | 0.760 / 0.761 | 0.154 | 0.135 |
+| null 60 tail>1.5 -0.5 | 60 s | 0.745 / 0.747 | 0.064 | 0.053 |
+
+Each value uses 1,000 studies. In the third column, the two numbers are for the two seeds.
+
+At a median delay of 120 s, the false "loss above 20%" is at most 0.005. That value uses 200 studies and one seed. It
+covers four changes of this type: above 1 SD by 30%, above 1.5 SD by 50%, and above 2 SD by 50% and by 80%.
+`settings_tail.json` does not hold those settings, so `tail.py` does not give this value.
+
+Run this command from the repository root. It does 1,000 studies for each setting and each seed, with 12 processes.
+
+```
+python scripts/evidence_synthetic_check/tail.py 1000 12
+```
+
+It writes `tail_77412025_n1000.csv` and `tail_31415926_n1000.csv` to `results/raw/evidence_synthetic_check/`. The column
+`lost20` is the false "loss above 20%". The column `ratio` is the evidence of the smaller sets over that of 39 features.
+
+`tail.py` changes the text of `gen.study()` when it starts: it sets the first seed number and adds one line. `gen.py`
+does not change.
+
+The 1,000-study values come from runs made before `tail.py`, with copies of `gen.py` that have the same change. We did
+not run them again with `tail.py`. For "null 30 tail>1.5 -0.5", `tail.py` and those copies give identical arrays for
+studies 0 to 49 with both seeds.
+
+| File | SHA-256 |
+|---|---|
+| settings_tail.json | `eaf6da64873451bbc5aae36ace21e37bbda79388fe64c615ed0f457c32a1f5bf` |
+| tail.py | `21c12072df70b7112a67122aa799b95237ca1d2cebb9d6a5dca0e3aba21c178d` |
+
+The docstring at the top of `gen.py` names the seed 990001 of the first simulations. The code of `gen.py` uses 20261226.
+We keep the file as it is, because its SHA-256 is published.
+
 ## Limits
 
 `official.py` is the only script that the check needs. `analyse.py` and `final.py` as commands need `cells.csv` of the
