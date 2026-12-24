@@ -1,6 +1,6 @@
 # Evidence analysis: rules (secondary, pre-registered)
 
-Status: Draft. Not signed.
+Status: these rules apply only after A and B sign the changelog row "A10 evidence rules," with the SHA-256 of this file.
 
 The simulations behind these rules are exploratory. The official synthetic run (section 9) uses new seeds.
 That run is complete, and it meets all pass criteria.
@@ -17,6 +17,8 @@ Code: `src/iomt/analysis/evidence.py`. The code of the simulations is in `script
 - The program stops on real data until A and B sign A10 and the changelog row of this file.
 - Sign before anyone opens the per-k tables. The program checks this with the commit of the saved passes. That commit
   must already hold the signed row with the SHA-256 of this file.
+- The program cannot detect an earlier run of the passes. If someone opens per-k tables before the signature, tell the
+  other author and write it in the changelog.
 
 ## 2. Data for one attack, arm and seed
 
@@ -108,8 +110,8 @@ finds 0.91 if all five selectors have a loss.
 - The claim is: "the loss, weighted over k, is more than 20% of the evidence".
 - Only this claim can be in the abstract.
 - **Meaning of the headline.** "More than 20% of the evidence is lost" describes the evidence in these recordings. It
-  does not prove that the missing features cause the loss in other recordings. The paper always uses the words "in these
-  recordings".
+  does not prove that the missing features cause the loss, in these recordings or in others (section 10, known limit).
+  The paper always uses the words "in these recordings".
 - If step 1 is true and this test is not, the paper says: "The test finds a loss. We do not claim that the features
   cause it", with the estimate. The A10 claim table uses the same form for a small difference.
 
@@ -201,6 +203,8 @@ protocol_sha256, plan_sha256, a10_sha256, git_sha, evidence_sha256
 
 - `level` is trend, loss, retained, selector, cell or control.
 - `mean_nats` is the mean per attack in nats. `percent_x39` is that mean as a percent of X(39).
+  In the loss and retained rows, both give the distance from the 80% line, not the loss. For example, -10 in a loss row
+  is a loss of 30%.
 - `analysis` is "all" or "without rejected capture".
 
 `results/aggregated/evidence_sensitivity.csv` has the same columns without `claimed` and `holds`. Its `analysis` column
@@ -314,7 +318,7 @@ Before the result of the official run (25 December, 03:05):
 - the two-sided test for the percent of X(39) (section 8);
 - the M9 result and the `holds` table (section 6);
 - the loss row for "controls not yet attacked", and the details of the other sensitivity rows (section 7);
-- more output columns (section 8).
+- more output columns, and the third table `evidence_sensitivity.csv` (section 8).
 
 After the result:
 
@@ -322,5 +326,7 @@ After the result:
 - the sentence on a trend or a selector alone (section 10);
 - the known limit (section 10);
 - the meaning of the headline (section 5);
-- the check of the commit of the saved passes (section 1);
+- the check of the commit of the saved passes, and the note on an earlier run (section 1);
+- the meaning of `percent_x39` in the loss and retained rows (section 8);
+- the status line;
 - the note on the time of the power limits (section 9).
