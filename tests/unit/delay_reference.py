@@ -1,6 +1,6 @@
 """Slow reference for the detection delay of one recorded attack, one detector, one seed.
 
-Written from: CHANGELOG row A8, analysis_plan_A9.md section 7, A10 part M3a (open with the co-author),
+Written from: CHANGELOG row A8, analysis_plan_A9.md section 7, A10 part M3a,
 protocol.yaml detectors, and the detector definitions. Imports no project code.
 """
 import sys
