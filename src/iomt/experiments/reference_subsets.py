@@ -4,8 +4,9 @@
 
 121 audit passes (held-out family recon, seed 0, all detectors and devices), saved under results/raw/reference_subsets
 as run_length_k saves its passes; read one with run_length_k.read_pass(..., folder=RAW). A saved pass with the current
-tags is skipped, so do not commit while it runs. Stops unless the A9 plan and A10 are signed, the tree is ready and the
-RQ6 output is committed and unchanged.
+tags is skipped, so do not commit while it runs. Stops unless the A9 plan and A10 are signed, the tree is ready, the RQ6
+output and run_length_k_pairs.csv are committed and unchanged, both were made under the signed A10, and the output comes
+from the passes of the table.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from iomt.validity import run_length_k as K
 
 RAW = RESULTS / "raw" / "reference_subsets"
 RQ6 = "results/aggregated/rq6_self_audit.csv"
+PAIRS = "results/aggregated/run_length_k_pairs.csv"
 FAMILY, SEED = "recon", 0   # proposed for A10
 DRAW_KEY = (20260101, 2)      # proposed for A10; SeedSequence([*DRAW_KEY, draw]), 2 = index of recon in A9
 DRAWS = range(1, 21)          # proposed for A10; draw 0 would give the A9 random ranking again
@@ -41,22 +43,22 @@ def passes(cfg) -> list[tuple[str, list[str]]]:
     return out + [("number_only", [ONE_FEATURE])]
 
 
-def guard() -> tuple[str, str]:
-    """Stop unless a real run is allowed, at one resolved HEAD; return that commit and the A9 plan hash."""
+def guard() -> tuple[str, str, str]:
+    """Stop unless a real run is allowed, at one resolved HEAD; return that commit and the A9 plan and A10 hashes."""
     rev = K._git("rev-parse", "HEAD")
     plan = K.plan_sha(rev)
     K.check_ready(rev)
-    K.require_signed(rev)
-    K.require_committed(rev, K.REPO_ROOT / RQ6)
-    return rev, plan
+    a10 = K.require_signed(rev)
+    K.check_rq6(rev, a10, K.REPO_ROOT / RQ6, K.REPO_ROOT / PAIRS)
+    return rev, plan, a10
 
 
 def run():
-    rev, plan = guard()                                         # before any data is read
+    rev, plan, a10 = guard()                                    # before any data is read
     cfg = P.load()
     segments = load.benign_segments()
     b, calib, roles = RL.block_size(), RL.chosen_calibration(cfg), K.device_roles()
-    hashes = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "git_sha": rev}
+    hashes = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "a10_sha256": a10, "git_sha": rev}
     for selector, features in passes(cfg):
         unit = {"selector": selector, "held_out_family": FAMILY, "k": len(features), "seed": SEED}
         tags = {**hashes, **unit}

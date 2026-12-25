@@ -1,4 +1,4 @@
-# Stage 1 gate report, Person A (2026-12-07)
+# Stage 1 gate report, Person A (2026-12-23)
 
 Protocol SHA-256 (frozen on 2026-11-29): `cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9`
 
@@ -11,6 +11,7 @@ B closes items 1-5 by re-running `pytest -m gate tests/gates -v` on their machin
 | 3 | FAIL | recon: 31; malformed_mqtt: 2; arp_spoofing: 7 |
 | 4 | FAIL | block = 10 windows (10.0 s); above threshold: ['Blink_Camera', 'Ecobee_Camera', 'M1T_Camera', 'Multifunctional_Pager', 'Owltron_Camera', 'SenseU', 'Singcall', 'broker', 'dev_192_168_137_210'] |
 | 5 | FAIL | calibration mbb30 (chosen on the tuning split); conformal_e fail (4/10 audited devices pass; failed ['Blink_Camera', 'Ecobee_Camera', 'M1T_Camera', 'Owltron_Camera']; inconclusive ['Singcall', 'dev_192_168_137_210']); pooled calibrated ratio 0.62 with broker, 0.65 without; theory-threshold ARL 83 vs nominal 180 blocks (reported only) |
+| 6 | PASS | 2 pass with >= 3 phases (Blink_Camera, Owltron_Camera); 2 pass with fewer (dev_192_168_137_185, dev_192_168_137_59); 6 fail; 1 not testable (dev_192_168_137_210); rule 4d65341f; permutations run |
 
 Recorded failures stay on record: the gate 3 test `test_enough_non_flood_classes` (recorded class count, changelog A1) and the gate 4 test `test_block_size_below_threshold_on_every_device` (ACF, changelog A2) are expected to fail.
 
@@ -34,7 +35,7 @@ Calibration study (tuning split): the audited devices choose mbb30; the pool of 
 | dev_192_168_137_210 | 0.43 | 0.47 | 0.47 |
 | dev_192_168_137_59 | 0.10 | 0.01 | 0.42 |
 
-Item 6 (phase separation) is B's; A reviews and closes it once B submits it.
+Gate 6 is B's item; A ran the closer (22 Dec 2026): 0 differences against B's committed result.
 
 ### Item 2: excluded features
 

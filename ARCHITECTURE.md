@@ -132,6 +132,9 @@ Handoff artefacts go through a PR like code. If B's block size changes, A sees i
 | `audit/autocorr.py` | B | Autocorrelation and block size | validity |
 | `detectors/` | A | Conformal e-detector, CUSUM, fixed threshold, benign-only score | RQ1 |
 | `validity/run_length.py` | A | Run-length audit | validity |
+| `validity/run_length_k.py` | A | Run-length audit at each k (A9) | validity |
+| `validity/self_audit.py` | A | Self-audit on saved block scores (A10) | RQ6 |
+| `validity/testability.py` | A | Cells that can reach the Holm threshold (A9) | RQ1 |
 | `selection/` | B | Three selectors, k sweep, held-out family | RQ1, RQ3 |
 | `closedset/` | B | Closed-set baselines at each k | RQ1 contrast |
 | `experiments/delay.py`, `experiments/sweep.py` | A | RQ1 delay-cost curves | **RQ1 (novel 1)** |
@@ -203,7 +206,11 @@ One ranking gives every k. `tests/checks/test_holdout_isolation.py` fails if `he
 
 ### 4.4 Delay record (A → B, and into stats)
 
-`DelayRecord` in `contracts.py`: stream, attack, family, selector, k, detector, seed, onset time, alarm time, delay in seconds (NaN on a miss), detected-within-horizon flag, pre-onset false alarms, benign hours. Misses stay in the table.
+`DelayRecord` in `contracts.py` has these fields: `stream_id`, `attack_id`, `family`, `selector`, `k`, `detector`, `seed`, `onset_t`, `alarm_t`, `delay_s`, `detected_within_horizon`, `pre_onset_false_alarms`, `benign_hours`.
+
+The Stage 2 fields have defaults: `device_id`, `held_out_family`, `delay_origin_t`, `censoring_value_s`, `attacker_active_s`, `observable_s`, `last_attacker_t`, `calibration_reached`.
+
+`alarm_t` and `delay_s` are NaN on a miss. Misses stay in the table.
 
 ### 4.5 Frozen function: `measure_delay`
 
@@ -218,6 +225,8 @@ Lives in `src/iomt/experiments/delay.py`, owned by A, called by B.
 | cfg | Loaded protocol |
 
 **Returns** a list of delay records in the 4.4 schema, one per attack stream.
+
+`measure_delay` is not implemented, and the delay run writes tables instead.
 
 B's add-back ablation calls it with chosen subsets. Until A's version lands, B uses a stub with the same inputs and outputs. Write the signature down in the first PR and change it only with both approvals.
 

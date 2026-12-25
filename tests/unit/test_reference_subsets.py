@@ -14,6 +14,10 @@ from iomt.validity import run_length_k as K
 
 REV = "r" * 40
 PLAN = "p" * 64
+A10 = "s" * 64
+PASSES_REV = "g" * 40                       # the commit of the run_length_k passes
+RQ6_TABLE = f"a10_sha256,passes_git_sha\n{A10},{PASSES_REV}\n"
+PAIRS_TABLE = f"a10_sha256,git_sha\n{A10},{PASSES_REV}\n"
 
 
 @pytest.fixture(autouse=True)
@@ -81,8 +85,9 @@ def fake_git(monkeypatch, root, committed):
 def ready(monkeypatch, tmp_path):
     """Every guard passes, with no rankings pin; outputs and the A9 folders are in tmp_path."""
     (tmp_path / "results" / "aggregated").mkdir(parents=True)
-    (tmp_path / S.RQ6).write_text("x", encoding="utf-8")
-    committed = {S.RQ6: b"x"}
+    (tmp_path / S.RQ6).write_bytes(RQ6_TABLE.encode())
+    (tmp_path / S.PAIRS).write_bytes(PAIRS_TABLE.encode())
+    committed = {S.RQ6: RQ6_TABLE.encode(), S.PAIRS: PAIRS_TABLE.encode()}
     fake_git(monkeypatch, tmp_path, committed)
     monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
     monkeypatch.setattr(K, "require_signed", lambda rev: "s" * 64)
@@ -124,12 +129,14 @@ def test_run_saves_each_pass_and_resumes(ready, synth):
     for selector, features in three:
         got = K.read_pass(selector, "recon", len(features), 0, folder=S.RAW)
         assert got["features"] == features and list(got["devices"]) == ["a", "broker"]
-        assert got["tags"] == {"protocol_sha256": P.sha256(), "plan_sha256": PLAN, "git_sha": REV, "selector": selector,
+        assert got["tags"] == {"protocol_sha256": P.sha256(), "plan_sha256": PLAN, "a10_sha256": A10, "git_sha": REV,
+                               "selector": selector,
                                "held_out_family": "recon", "k": len(features), "seed": 0}
         assert got["devices"]["a"]["rng_state"] == np.random.default_rng(0).bit_generator.state
         rows = pd.read_csv(S.RAW / f"{selector}__recon__k{len(features)}__s0.csv")
         # the column order run_length_k writes: the audit rows' own columns, then these
-        assert list(rows.columns[-4:]) == ["held_out_family", "protocol_sha256", "plan_sha256", "git_sha"]
+        assert list(rows.columns[-5:]) == ["held_out_family", "protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"]
+        assert set(rows.a10_sha256) == {A10}
         assert set(rows.threshold_mode.dropna()) == {"calibrated"} and set(rows.status) >= {"ok", "too little benign data"}
         assert set(rows.detector.dropna()) == {"conformal_e", "cusum", "threshold"}
 
@@ -161,5 +168,32 @@ def test_every_guard_refuses_before_data_is_read(ready, monkeypatch, fails, msg)
     for mod, name in ((load, "benign_segments"), (RL, "load_inventory"), (RL, "block_size"), (K, "resume_pass")):
         monkeypatch.setattr(mod, name, read)
     with pytest.raises(SystemExit, match=msg):
+        S.run()
+    assert not S.RAW.exists()
+
+
+@pytest.mark.parametrize("path,content,msg", [
+    (S.RQ6, RQ6_TABLE.replace(A10, "t" * 64), "rq6_self_audit.csv was not made under the signed A10"),
+    (S.RQ6, f"passes_git_sha\n{PASSES_REV}\n", "rq6_self_audit.csv was not made under the signed A10"),
+    (S.RQ6, "", "rq6_self_audit.csv was not made under the signed A10"),
+    (S.PAIRS, PAIRS_TABLE.replace(A10, "t" * 64), "run_length_k_pairs.csv was not made under the signed A10"),
+    (S.PAIRS, PAIRS_TABLE + f"{A10},{'h' * 40}\n", "run_length_k_pairs.csv mixes commits"),
+    (S.RQ6, RQ6_TABLE.replace(PASSES_REV, "h" * 40), "passes_git_sha is not the git_sha of run_length_k_pairs.csv"),
+    (S.RQ6, RQ6_TABLE + f"{A10},{'h' * 40}\n", "passes_git_sha is not the git_sha"),
+    (S.RQ6, f"a10_sha256\n{A10}\n", "passes_git_sha is not the git_sha")])
+def test_guard_refuses_a_stale_rq6_output_or_table(ready, monkeypatch, path, content, msg):
+    root, committed = ready
+    (root / path).write_bytes(content.encode())
+    committed[path] = content.encode()
+    monkeypatch.setattr(load, "benign_segments", lambda: pytest.fail("data was read"))
+    with pytest.raises(SystemExit, match=msg):
+        S.run()
+    assert not S.RAW.exists()
+
+
+def test_guard_needs_the_pairs_table_committed(ready):
+    root, committed = ready
+    del committed[S.PAIRS]
+    with pytest.raises(SystemExit, match="run_length_k_pairs.csv is not committed"):
         S.run()
     assert not S.RAW.exists()

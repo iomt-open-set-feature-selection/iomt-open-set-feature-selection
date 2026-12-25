@@ -6,9 +6,11 @@ a fresh default_rng(seed) and every device in sorted order, exactly as run_lengt
 
     python -m iomt.validity.run_length_k reproduce   # stop rule only: recompute k = 39, seed 0 and compare
     python -m iomt.validity.run_length_k run         # reproduce, then every other pass, then the tables
+    python -m iomt.validity.run_length_k run --jobs N    # the passes after the first one in N processes
 
 Both commands stop at plan_sha() unless protocol/analysis_plan_A9.md is hashed in the A9 changelog row.
-`run` also stops at require_signed() unless A10 is hashed and signed.
+`run` also stops at require_signed() unless A10 is hashed and signed, and once results/aggregated/rq6_self_audit.csv
+exists (on disk or at HEAD): the saved passes are its input. `reproduce` needs no A10.
 
 Each pass is saved under results/raw/run_length_k as <stem>.npz (block scores, rng state, calibrated thresholds; read it
 with read_pass) and <stem>.csv (audit rows). `run` skips a saved pass whose two files carry the current tags and whose
@@ -17,12 +19,18 @@ CSV has the SHA-256 stored in the npz, so do not commit while it runs.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import io
 import json
+import multiprocessing
 import os
+import pickle
 import re
 import subprocess
+import tempfile
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
 
 import numpy as np
@@ -44,7 +52,8 @@ RAW = RESULTS / "raw" / "run_length_k"
 UNIT = ["device_id", "detector", "selector", "held_out_family", "k"]
 K_FULL = 39
 PARTS = ("ref", "tune", "audit")                          # the block scores a saved pass holds
-TEXT_TAGS = ("selector", "held_out_family", "protocol_sha256", "plan_sha256", "git_sha")
+TEXT_TAGS = ("selector", "held_out_family", "protocol_sha256", "plan_sha256", "a10_sha256", "git_sha")
+RQ6 = "results/aggregated/rq6_self_audit.csv"
 # Tree hash of results/rankings in the commit that carries B's rankings; set it in a follow-up commit once they merge.
 RANKINGS_TREE = None
 RANDOM_SEED = 20260101       # random selector: SeedSequence([RANDOM_SEED, index of the family in sorted non_flood])
@@ -130,6 +139,27 @@ def require_committed(rev: str, path) -> None:
     if (_head(rev, rel) is None or not path.exists()
             or _git("hash-object", rel) != _git("rev-parse", f"{rev}:{rel}")):
         raise SystemExit(f"{rel} is not committed at HEAD and unchanged: commit it first")
+
+
+def check_rq6(rev: str, a10: str, rq6, pairs) -> None:
+    """Stop unless the RQ6 output and the pairs table are committed and unchanged, were both made under this A10, and
+    the output comes from the passes of the table."""
+    for path in (rq6, pairs):
+        require_committed(rev, path)
+    tables = []
+    for path in (rq6, pairs):
+        try:
+            table = pd.read_csv(io.BytesIO(_head(rev, path.relative_to(REPO_ROOT).as_posix())), dtype=str)
+        except pd.errors.EmptyDataError:
+            table = pd.DataFrame()                          # no columns: refused below
+        if "a10_sha256" not in table or set(table.a10_sha256) != {a10}:
+            raise SystemExit(f"{path.name} was not made under the signed A10 at HEAD")
+        tables.append(table)
+    out, table = tables
+    if "git_sha" not in table or table.git_sha.nunique() != 1:
+        raise SystemExit(f"{pairs.name} mixes commits")
+    if "passes_git_sha" not in out or set(out.passes_git_sha) != set(table.git_sha):
+        raise SystemExit(f"{rq6.name}: passes_git_sha is not the git_sha of {pairs.name}")
 
 
 def check_ready(rev: str, need_rankings=False) -> None:
@@ -318,6 +348,91 @@ def resume_pass(tags, folder) -> pd.DataFrame | None:
     return df
 
 
+def _one_pass(ctx: dict, job: tuple, base=False):
+    """Rows, tags and kept arrays of one pass; job = (selector, family, features, seed). base is always recomputed and
+    left for the caller to save."""
+    selector, family, features, seed = job
+    tag = {**ctx["tags"], "selector": selector, "held_out_family": family, "k": len(features), "seed": seed}
+    df, kept = None if base else resume_pass(tag, ctx["folder"]), {}
+    if df is not None:
+        print(f"{selector} {family} k={len(features)} seed={seed} already saved", flush=True)
+        return df, tag, kept
+    df = audit_pass(ctx["cfg"], ctx["segments"], features, seed, ctx["calib"], ctx["b"], ctx["roles"], keep=kept)
+    df = df.assign(selector=selector, held_out_family=family, k=len(features), seed=seed, **ctx["tags"])
+    if len(features) < K_FULL:
+        df = df[df.threshold_mode != "theory"]      # theory rows are reported at k = 39 only
+    if not base:
+        write_pass(df, kept, tag, features, ctx["folder"])
+    print(f"{selector} {family} k={len(features)} seed={seed} done", flush=True)
+    return df, tag, kept
+
+
+_WORKER: dict = {}      # the ctx of one pool process, read from a file once
+
+
+def _init_worker(path: str) -> None:
+    with open(path, "rb") as f:
+        _WORKER.update(pickle.load(f))
+
+
+def _worker_pass(job) -> pd.DataFrame:
+    return _one_pass(_WORKER, job)[0]
+
+
+def _pool_passes(ctx: dict, todo: list, jobs: int) -> list[pd.DataFrame]:
+    """The rows of the passes in todo, in its order, from jobs processes.
+
+    A failed pass stops the run with its name; the running passes finish and keep their files. A dead worker or Ctrl+C
+    ends every worker at once."""
+    # the spawned workers inherit these before they import numpy; the forest's n_jobs=-1 then sees one worker's share
+    os.environ.update(dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"))
+    os.environ["LOKY_MAX_CPU_COUNT"] = os.environ.get("LOKY_MAX_CPU_COUNT") or str(max(1, os.cpu_count() // jobs))
+    feats = features_for(ctx["cfg"])                # a pass reads only these columns, and each process holds a copy
+    ctx = ctx | {"segments": {d: [f[feats] for f in segs] for d, segs in ctx["segments"].items()}}
+    frames = [None] * len(todo)
+    before = set(multiprocessing.active_children())
+    # the ctx goes by file: through the spawn pipe, the parent blocks for ever if a starting worker dies before reading it
+    handle, path = tempfile.mkstemp(prefix="per_k_ctx_", suffix=".pkl")
+    try:
+        with os.fdopen(handle, "wb") as f:
+            pickle.dump(ctx, f, protocol=pickle.HIGHEST_PROTOCOL)
+        with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(path,)) as pool:
+            futures = {}
+            try:
+                for i, job in enumerate(todo):
+                    futures[pool.submit(_worker_pass, job)] = i
+                for done in as_completed(futures):
+                    frames[futures[done]] = done.result()
+            except BaseException as error:          # drop the queued passes
+                # submit also raises OSError when a worker died before its data was sent (Access is denied)
+                died = isinstance(error, BrokenProcessPool) or (
+                    len(futures) < len(todo) and isinstance(error, OSError))
+                workers = set()
+                if died or pool._broken or isinstance(error, KeyboardInterrupt):
+                    # also a worker that was starting and is not in the pool's list; shutdown would wait for it
+                    workers = set(multiprocessing.active_children()) - before
+                for p in workers:
+                    p.terminate()
+                pool.shutdown(cancel_futures=True)
+                for p in workers:
+                    p.join()
+                if isinstance(error, KeyboardInterrupt):
+                    raise
+                for future, i in futures.items():   # a failed pass keeps its name, also when a worker died too
+                    own = future.exception() if future.done() and not future.cancelled() else None
+                    if own is not None and not isinstance(own, BrokenProcessPool):
+                        selector, family, features, seed = todo[i]
+                        raise SystemExit(f"pass {_stem(selector, family, len(features), seed)} failed: "
+                                         f"{type(own).__name__}: {own}") from own
+                if died:                                    # no pass can be named
+                    raise SystemExit("a worker process stopped (out of memory?): use a smaller --jobs") from error
+                raise
+    finally:
+        with contextlib.suppress(OSError):          # a program that holds the file must not cost the finished run
+            os.remove(path)
+    return frames
+
+
 def reproduction_diffs(new: pd.DataFrame, old: pd.DataFrame) -> list[str]:
     """Differences between a recomputed gate 5 table and the frozen one (empty list = reproduced).
 
@@ -395,39 +510,31 @@ def pairs(pooled: pd.DataFrame, band) -> pd.DataFrame:
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Per-k run-length audit (amendment A9)")
     ap.add_argument("cmd", choices=["reproduce", "run"])
+    ap.add_argument("--jobs", type=int, default=1)
     a = ap.parse_args(argv)
+    if a.jobs < 1:
+        ap.error("--jobs must be 1 or more")
     rev = _git("rev-parse", "HEAD")                 # one commit for the guard, the readiness check and git_sha
     plan = plan_sha(rev)
     check_ready(rev, a.cmd == "run")
+    a10 = None                                      # reproduce saves nothing and needs no A10
     if a.cmd == "run":
-        require_signed(rev)
+        a10 = require_signed(rev)
+        if (AGG / "rq6_self_audit.csv").exists() or _head(rev, RQ6) is not None:
+            raise SystemExit(f"{RQ6} exists: it was made from the saved passes, so run must not write them again")
     cfg = P.load()
     rankings = load_rankings(cfg) if a.cmd == "run" else []
-    tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "git_sha": rev}
+    tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "a10_sha256": a10, "git_sha": rev}
     feats = features_for(cfg)
     segments = load.benign_segments()
     seeds = P.require(cfg, "selection.seeds")
     b, calib, roles = RL.block_size(), RL.chosen_calibration(cfg), device_roles()   # read once, not once per pass
 
-    def one_pass(selector, family, features, seed, base=False):
-        """Rows, tags and kept arrays of one pass. base is always recomputed and left for the caller to save."""
-        tag = {**tags, "selector": selector, "held_out_family": family, "k": len(features), "seed": seed}
-        df, kept = None if base else resume_pass(tag, RAW), {}
-        if df is not None:
-            print(f"{selector} {family} k={len(features)} seed={seed} already saved", flush=True)
-            return df, tag, kept
-        df = audit_pass(cfg, segments, features, seed, calib, b, roles, keep=kept)
-        df = df.assign(selector=selector, held_out_family=family, k=len(features), seed=seed, **tags)
-        if len(features) < K_FULL:
-            df = df[df.threshold_mode != "theory"]      # theory rows are reported at k = 39 only
-        if not base:
-            write_pass(df, kept, tag, features, RAW)
-        print(f"{selector} {family} k={len(features)} seed={seed} done", flush=True)
-        return df, tag, kept
+    ctx = {"cfg": cfg, "segments": segments, "calib": calib, "b": b, "roles": roles, "tags": tags, "folder": RAW}
 
-    base, base_tag, base_kept = one_pass("none", "none", feats, 0, base=True)   # written only once it reproduces gate 5
+    base, base_tag, base_kept = _one_pass(ctx, ("none", "none", feats, 0), base=True)    # written once it reproduces gate 5
     old = subprocess.run(["git", "show", f"{GATE5_COMMIT}:results/aggregated/run_length.csv"], cwd=REPO_ROOT,
-                         capture_output=True, text=True, encoding="utf-8", check=True).stdout
+                         capture_output=True, text=True, encoding="utf-8", check=True, env=_git_env()).stdout
     old = pd.read_csv(io.StringIO(old))
     print("baseline columns not compared (not in the new table):", ", ".join(c for c in old.columns if c not in base.columns) or "none")
     diffs = reproduction_diffs(base, old)
@@ -438,16 +545,18 @@ def main(argv=None):
     if a.cmd == "reproduce":
         return
     write_pass(base, base_kept, base_tag, feats, RAW)
-    frames = [base] + [one_pass("none", "none", feats, s)[0] for s in seeds if s != 0]
+    todo = [("none", "none", feats, s) for s in seeds if s != 0]
     for r in rankings:
         for k in P.require(cfg, "selection.k_grid"):
             if k < K_FULL:
-                frames += [one_pass(r["selector"], r["held_out_family"], subset(r["ranking"], k, cfg), s)[0] for s in seeds]
+                todo += [(r["selector"], r["held_out_family"], subset(r["ranking"], k, cfg), s) for s in seeds]
+    frames = [base] + ([_one_pass(ctx, job)[0] for job in todo] if a.jobs == 1 else _pool_passes(ctx, todo, a.jobs))
     allrows = pd.concat(frames, ignore_index=True)
     pooled = pool_seeds(allrows, seeds, int(P.require(cfg, "validity.min_alarms_for_audit")))
     ensure(AGG)
-    allrows.to_csv(AGG / "run_length_k.csv", index=False)
-    pairs(pooled, band_from(cfg)).assign(**tags).to_csv(AGG / "run_length_k_pairs.csv", index=False)
+    _replace(AGG / "run_length_k.csv", lambda tmp: allrows.to_csv(tmp, index=False))
+    matched = pairs(pooled, band_from(cfg)).assign(**tags)
+    _replace(AGG / "run_length_k_pairs.csv", lambda tmp: matched.to_csv(tmp, index=False))     # last: run has finished
 
 
 if __name__ == "__main__":

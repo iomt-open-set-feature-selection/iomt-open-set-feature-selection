@@ -1,10 +1,18 @@
 """A9 per-k audit code on synthetic data only. Real streams are blocked by the autouse fixture."""
 import copy
+import faulthandler
 import io
 import json
+import multiprocessing.context
+import os
 import subprocess
+import sys
+import tempfile
+import threading
+import time
 import types
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -274,7 +282,8 @@ def test_check_ready_refuses_files_git_hides(monkeypatch):
 
 def test_check_ready_pins_the_rankings_tree_for_run_only(monkeypatch):
     fake_git(monkeypatch)
-    assert K.RANKINGS_TREE is None and K.check_ready(REV) is None          # reproduce does not need the pin
+    monkeypatch.setattr(K, "RANKINGS_TREE", None)                          # not the committed pin
+    assert K.check_ready(REV) is None                                       # reproduce does not need the pin
     for pin in (None, "x" * 40):
         monkeypatch.setattr(K, "RANKINGS_TREE", pin)
         with pytest.raises(SystemExit, match="pinned tree"):
@@ -592,6 +601,7 @@ def e2e(monkeypatch, tmp_path, synth, cfg):
     monkeypatch.setattr(K, "plan_sha", lambda rev: "p" * 64)
     monkeypatch.setattr(K, "check_ready", lambda rev, need_rankings=False: None)
     monkeypatch.setattr(K, "require_signed", lambda rev: "s" * 64)
+    monkeypatch.setattr(K, "_head", lambda rev, path: None)                 # no RQ6 output at HEAD
     monkeypatch.setattr(K.load, "benign_segments", lambda: synth)
     for name in ("RAW", "AGG", "RANKINGS"):
         monkeypatch.setattr(K, name, tmp_path / name.lower())
@@ -605,6 +615,7 @@ def e2e(monkeypatch, tmp_path, synth, cfg):
     def git_show(old):
         def fake(cmd, **kw):
             assert cmd[:2] == ["git", "show"] and cmd[2].startswith(K.GATE5_COMMIT + ":") and kw["encoding"] == "utf-8"
+            assert kw["env"] == K._git_env()
             return types.SimpleNamespace(stdout=old.to_csv(index=False))
         monkeypatch.setattr(K.subprocess, "run", fake)
     return types.SimpleNamespace(tmp=tmp_path, gate5=gate5, calls=calls, git_show=git_show)
@@ -618,7 +629,7 @@ def test_main_run_end_to_end(e2e):
         ("none", "none", 39, 0), ("none", "none", 39, 1), ("mi", "recon", 6, 0), ("mi", "recon", 6, 1)}
     assert e2e.calls == [0, 1, 0, 1]
     assert (allrows.plan_sha256 == "p" * 64).all() and (allrows.git_sha == "g" * 40).all()
-    assert (allrows.protocol_sha256 == P.sha256()).all()
+    assert (allrows.protocol_sha256 == P.sha256()).all() and (allrows.a10_sha256 == "s" * 64).all()
     assert (allrows[allrows.k == 39].threshold_mode == "theory").any()
     assert not (allrows[allrows.k < 39].threshold_mode == "theory").any()
     assert sorted(f.name for f in (e2e.tmp / "raw").iterdir()) == [
@@ -628,6 +639,17 @@ def test_main_run_end_to_end(e2e):
     assert len(pairs) and set(pairs.k) == {6} and set(pairs.selector) == {"mi"}
     assert {"E", "false_alarms_per_hour", "false_alarms_per_hour_39", "status"} <= set(pairs.columns)
     assert (pairs.plan_sha256 == "p" * 64).all() and (pairs.git_sha == "g" * 40).all()
+    assert (pairs.a10_sha256 == "s" * 64).all()
+    assert K.read_pass("mi", "recon", 6, 1, folder=e2e.tmp / "raw")["tags"]["a10_sha256"] == "s" * 64
+
+
+def test_main_run_writes_the_two_tables_through_replace_pairs_last(e2e, monkeypatch):
+    e2e.git_show(e2e.gate5)
+    names, real = [], K._replace
+    monkeypatch.setattr(K, "_replace", lambda path, write: names.append(path.name) or real(path, write))
+    K.main(["run"])
+    assert names[-2:] == ["run_length_k.csv", "run_length_k_pairs.csv"]
+    assert sorted(f.name for f in (e2e.tmp / "agg").iterdir()) == names[-2:]
 
 
 def test_main_reads_block_size_calibration_and_inventory_once(e2e, monkeypatch):
@@ -675,7 +697,8 @@ def test_main_run_stops_when_the_reproduction_differs(e2e):
 # --- 12. the pass files --------------------------------------------------------------------------
 
 def tags_for(**over):
-    return {"protocol_sha256": "1" * 64, "plan_sha256": "2" * 64, "git_sha": "3" * 40, "selector": "mi",
+    return {"protocol_sha256": "1" * 64, "plan_sha256": "2" * 64, "a10_sha256": "5" * 64, "git_sha": "3" * 40,
+            "selector": "mi",
             "held_out_family": "recon", "k": 12, "seed": 3} | over
 
 
@@ -685,7 +708,7 @@ def save_pass(folder, cfg, segments, k=12, seed=3):
     tags, kept = tags_for(k=k, seed=seed), {}
     df = K.audit_pass(cfg, segments, feats, seed, keep=kept)
     df = df.assign(selector="mi", held_out_family="recon", k=k, seed=seed,
-                   **{c: tags[c] for c in ("protocol_sha256", "plan_sha256", "git_sha")})
+                   **{c: tags[c] for c in ("protocol_sha256", "plan_sha256", "a10_sha256", "git_sha")})
     K.write_pass(df, kept, tags, feats, folder)
     return df, kept, tags, feats
 
@@ -706,8 +729,9 @@ def test_saved_pass_rebuilds_the_rows(synth, cfg, tmp_path, monkeypatch, k):
     monkeypatch.setattr(pd, "read_csv", lambda *a, **kw: pytest.fail("read_pass opened a CSV"))
     got = K.read_pass("mi", "recon", k, 3, folder=tmp_path)
     assert got["features"] == feats and got["tags"] == tags
-    assert list(got["tags"]) == ["protocol_sha256", "plan_sha256", "git_sha", "selector", "held_out_family", "k", "seed"]
-    assert [type(v) for v in got["tags"].values()] == [str] * 5 + [int] * 2
+    assert list(got["tags"]) == ["protocol_sha256", "plan_sha256", "a10_sha256", "git_sha", "selector",
+                                 "held_out_family", "k", "seed"]
+    assert [type(v) for v in got["tags"].values()] == [str] * 6 + [int] * 2
     assert list(got["devices"]) == ["a", "b", "broker"]
     assert len(got["devices"]["a"]["audit"]) == 2 and len(got["devices"]["b"]["audit"]) == 1   # one list entry per segment
     assert got["devices"]["a"]["rng_state"] == np.random.default_rng(3).bit_generator.state   # before the first device
@@ -760,7 +784,7 @@ def test_resumed_floats_are_exact(tmp_path):
 
 
 def test_resume_keeps_text_tags_that_look_like_numbers(tmp_path):
-    tags = tags_for(git_sha="1" * 39 + "7", plan_sha256="12e4")
+    tags = tags_for(git_sha="1" * 39 + "7", plan_sha256="12e4", a10_sha256="13e4")
     K.write_pass(pd.DataFrame([tags]), {}, tags, ["f"], tmp_path)
     assert K.resume_pass(tags, tmp_path) is not None
 
@@ -787,6 +811,8 @@ def test_resume_refuses_missing_damaged_or_retagged_files(tmp_path):
         other = 99 if tag in ("k", "seed") else "9" * 40
         fresh()                                                             # the CSV carries another value
         pd.DataFrame([tags, tags | {tag: other}]).to_csv(csv, index=False)
+        assert K.resume_pass(tags, tmp_path) is None, tag
+        K.write_pass(pd.DataFrame([tags, tags | {tag: other}]), kept, tags, ["f"], tmp_path)    # the hash matches this CSV
         assert K.resume_pass(tags, tmp_path) is None, tag
         fresh()                                                             # the npz carries another value
         K.write_pass(pd.DataFrame([tags, tags]), kept, tags, ["f"], tmp_path / "other")   # same CSV bytes, same hash
@@ -904,6 +930,23 @@ def test_only_run_asks_for_the_signed_a10(e2e, monkeypatch):
     assert len(seen) == 1 and e2e.calls == [0] and reads == [1]
 
 
+@pytest.mark.parametrize("where", ["on disk", "at HEAD"])
+def test_run_stops_once_the_rq6_output_exists(e2e, monkeypatch, where):
+    e2e.git_show(e2e.gate5)
+    if where == "on disk":
+        (e2e.tmp / "agg").mkdir()
+        (e2e.tmp / "agg" / "rq6_self_audit.csv").write_text("x", encoding="utf-8")
+    else:                                                                   # the file is gone from the tree
+        monkeypatch.setattr(K, "_head", lambda rev, path: b"x" if (rev, path) == ("g" * 40, K.RQ6) else None)
+    reads, real = [], K.load.benign_segments
+    monkeypatch.setattr(K.load, "benign_segments", lambda: reads.append(1) or real())
+    with pytest.raises(SystemExit, match="rq6_self_audit.csv exists: it was made from the saved passes"):
+        K.main(["run"])
+    assert e2e.calls == [] and reads == [] and not (e2e.tmp / "raw").exists()
+    K.main(["reproduce"])                                                   # writes no pass, so it still works
+    assert e2e.calls == [0]
+
+
 # --- 14. require_signed --------------------------------------------------------------------------
 
 def a10_files(tmp_path, monkeypatch, text="# A10\n", rows=("A10, delays. plan {sha}",), approved="A, B", why="y",
@@ -964,3 +1007,259 @@ def test_require_signed_refuses_a_missing_amendment(tmp_path, monkeypatch):
     (tmp_path / "analysis_plan_amendment_a10.md").unlink()
     with pytest.raises(SystemExit, match="analysis_plan_amendment_a10.md missing"):
         K.require_signed(REV)
+
+
+# --- run --jobs: the same numbers from a process pool -----------------------------------------------
+
+def per_k_output(e2e, monkeypatch, name, *extra):
+    """main(["run", ...]) into its own folders; every npz array, pass CSV and table that it wrote."""
+    monkeypatch.setattr(K, "RAW", e2e.tmp / name / "raw")
+    monkeypatch.setattr(K, "AGG", e2e.tmp / name / "agg")
+    K.main(["run", *extra])
+    return read_output(e2e.tmp / name)
+
+
+def read_output(folder):
+    out = {}
+    for path in sorted(folder.glob("*/*")):
+        if path.suffix == ".npz":
+            with np.load(path, allow_pickle=False) as z:
+                out[path.name] = {n: (z[n].dtype.str, z[n].shape, z[n].tobytes()) for n in z.files}
+        else:
+            out[path.name] = path.read_bytes()
+    return out
+
+
+@pytest.fixture
+def pool_env(monkeypatch):
+    """The pool sets thread variables for its workers; put the old values back after the test."""
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "LOKY_MAX_CPU_COUNT"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def test_jobs_give_the_arrays_rows_and_tables_of_one_job(e2e, monkeypatch, pool_env):
+    e2e.git_show(e2e.gate5)
+    one = per_k_output(e2e, monkeypatch, "one")
+    assert e2e.calls == [0, 1, 0, 1]
+    three = per_k_output(e2e, monkeypatch, "three", "--jobs", "2")
+    assert e2e.calls == [0, 1, 0, 1, 0]                 # only the base pass ran in this process
+    assert len(one) == 4 * 2 + 2 and one.keys() == three.keys()
+    for name in one:
+        assert one[name] == three[name], name
+    assert K.os.environ["OMP_NUM_THREADS"] == "1"
+    assert int(K.os.environ["LOKY_MAX_CPU_COUNT"]) == max(1, K.os.cpu_count() // 2)
+
+
+def test_a_failing_pass_stops_the_pool_and_another_jobs_number_resumes(e2e, monkeypatch, pool_env):
+    e2e.git_show(e2e.gate5)
+    clean = per_k_output(e2e, monkeypatch, "clean")
+    raw = e2e.tmp / "stopped" / "raw"
+    blocker = raw / "mi__recon__k6__s0.npz.tmp"         # write_pass cannot write over a folder
+    blocker.mkdir(parents=True)
+    with pytest.raises(SystemExit, match="pass mi__recon__k6__s0 failed: PermissionError"):
+        per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2")
+    assert not (e2e.tmp / "stopped" / "agg").exists()
+    kept = {p: p.stat().st_mtime_ns for p in raw.glob("none__none__*")}
+    assert len(kept) == 4                               # the base pass and the pass that ran beside the failed one
+    blocker.rmdir()
+    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "1") == clean
+    base = "none__none__k39__s0"                        # written again on every run; the other saved pass is not
+    assert all(p.stat().st_mtime_ns == t for p, t in kept.items() if p.stem != base)
+
+
+def _mark_and_fail(job):
+    """In a worker: note that the pass ran, and fail for seed 0."""
+    seed = job[3]
+    Path(os.environ["POOL_MARK"], str(seed)).write_text(os.environ.get("LOKY_MAX_CPU_COUNT", ""))
+    if seed == 0:
+        raise ValueError("boom in the first pass")
+    time.sleep(0.3)
+
+
+def _fail_one_hold_the_rest(job):
+    """In a worker: the k = 39, seed 1 pass fails at once; every other pass stays busy until it is ended."""
+    if (len(job[2]), job[3]) == (39, 1):
+        Path(os.environ["POOL_MARK"], "failed").write_text("x")
+        raise ValueError("boom")
+    time.sleep(60)
+
+
+def test_a_failed_pass_drops_the_queued_passes_and_keeps_its_error(cfg, tmp_path, pool_env, monkeypatch):
+    monkeypatch.setenv("POOL_MARK", str(tmp_path))
+    monkeypatch.setenv("LOKY_MAX_CPU_COUNT", "1")                  # a set value wins over the share of one worker
+    monkeypatch.setattr(K, "_worker_pass", _mark_and_fail)
+    todo = [("mi", "recon", features_for(cfg)[:6], s) for s in range(30)]
+    with pytest.raises(SystemExit, match="pass mi__recon__k6__s0 failed: ValueError: boom in the first pass"):
+        K._pool_passes({"cfg": cfg, "segments": {}}, todo, 2)
+    ran = list(tmp_path.iterdir())
+    assert 1 <= len(ran) < 12                                      # the pool holds back only a few queued passes
+    assert {p.read_text() for p in ran} == {"1"} and os.environ["LOKY_MAX_CPU_COUNT"] == "1"
+
+
+# Forced faults. Every case has its own time limit: a watchdog ends the workers and empties the pipes, so that a bug
+# that hangs the pool makes the test fail. faulthandler ends the whole process if even that does not help.
+
+WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="the faults act on spawned Windows workers")
+
+
+@pytest.fixture
+def faults(tmp_path):
+    """arm(fault, n): the fault happens at the n-th worker that starts. check(): all clean. undo(): no more faults."""
+    import _winapi
+    from multiprocessing import popen_spawn_win32
+    mp, at, started, popens = pytest.MonkeyPatch(), {}, [], []
+    hung, finished = threading.Event(), threading.Event()
+    real_start, real_popen = multiprocessing.context.SpawnProcess.start, popen_spawn_win32.set_spawning_popen
+
+    def set_popen(popen):                               # called just before the parent writes the worker's data
+        real_popen(popen)
+        if popen is not None:
+            popens.append(popen)
+            if len(popens) == at.get("dies_before_read"):
+                _winapi.TerminateProcess(int(popen._handle), 1)
+                _winapi.WaitForSingleObject(int(popen._handle), 10_000)
+
+    def start(self):
+        real_start(self)
+        started.append(self)
+        if len(started) == at.get("dies_in_start"):     # worker 1 ends while this one is not yet in the pool's list
+            at.get("wait", lambda: None)()
+            started[0].terminate()
+            time.sleep(1.5)
+        if len(started) == at.get("ctrl_c_in_start"):
+            raise KeyboardInterrupt
+
+    def watchdog():
+        if finished.wait(30):
+            return
+        hung.set()
+        while not finished.wait(0.05):
+            for p in list(started):
+                p.terminate()
+            for popen in list(popens):
+                try:
+                    pipe = popen.finalizer._args[1]     # the parent's read end: a blocked write ends when it is read
+                    while _winapi.PeekNamedPipe(pipe)[0]:
+                        _winapi.ReadFile(pipe, _winapi.PeekNamedPipe(pipe)[0])
+                except (OSError, AttributeError, TypeError):
+                    pass
+
+    def arm(fault, n=2):
+        (tmp_path / "tmp").mkdir()
+        mp.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+        mp.setattr(popen_spawn_win32, "set_spawning_popen", set_popen)
+        mp.setattr(multiprocessing.context.SpawnProcess, "start", start)
+        if fault == "ctrl_c_in_middle":
+            real = K.as_completed
+
+            def interrupted(futures):
+                yield next(iter(real(futures)))
+                raise KeyboardInterrupt
+            mp.setattr(K, "as_completed", interrupted)
+        else:
+            at[fault] = n
+        faulthandler.dump_traceback_later(120, exit=True)
+        threading.Thread(target=watchdog, daemon=True).start()
+
+    def check():
+        assert not hung.is_set(), "the pool did not stop"
+        assert popens, "no worker was made"         # a worker whose start failed is not in started
+        assert not any(p.is_alive() for p in started) and not multiprocessing.active_children(), "a worker is alive"
+        assert not list((tmp_path / "tmp").iterdir()), "a temporary file is left"
+
+    yield types.SimpleNamespace(arm=arm, check=check, undo=mp.undo, at=at, patch=mp)
+    finished.set()
+    faulthandler.cancel_dump_traceback_later()
+    for p in started:
+        p.terminate()
+    mp.undo()
+
+
+@WINDOWS
+@pytest.mark.parametrize("fault,n", [("dies_before_read", 1), ("dies_before_read", 2), ("dies_in_start", 2),
+                                     ("ctrl_c_in_start", 1), ("ctrl_c_in_start", 2), ("ctrl_c_in_middle", 0)])
+def test_a_fault_with_large_data_and_long_passes_stops_at_once(cfg, pool_env, faults, monkeypatch, fault, n):
+    segments = {"d": [pd.DataFrame(np.zeros((180_000, 39)), columns=features_for(cfg))]}
+    assert segments["d"][0].memory_usage().sum() > 50e6            # far more than a pipe holds
+    monkeypatch.setattr(K, "_worker_pass", time.sleep)             # a job is a number of seconds
+    faults.arm(fault, n)
+    interrupt = fault.startswith("ctrl_c")
+    with pytest.raises(KeyboardInterrupt if interrupt else SystemExit, match=None if interrupt else "worker process stopped"):
+        K._pool_passes({"cfg": cfg, "segments": segments}, [0.1, 60, 60, 60], 2)
+    faults.check()
+
+
+@WINDOWS
+def test_a_held_pool_file_does_not_stop_a_good_run(cfg, tmp_path, pool_env, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(K, "_worker_pass", time.sleep)
+    real, held = K.as_completed, []
+
+    def hold(futures):                                  # Windows cannot remove a file that is open
+        held.extend(open(p, "rb") for p in tmp_path.glob("per_k_ctx_*.pkl"))
+        return real(futures)
+    monkeypatch.setattr(K, "as_completed", hold)
+    try:
+        assert K._pool_passes({"cfg": cfg, "segments": {}}, [0.1], 1) == [None]
+        assert len(held) == 1 and list(tmp_path.glob("per_k_ctx_*.pkl"))
+    finally:
+        for f in held:
+            f.close()
+
+
+def _wait_for(path):
+    end = time.time() + 20
+    while not path.exists() and time.time() < end:
+        time.sleep(0.1)
+    time.sleep(1.0)                                     # until the parent has the result
+
+
+@WINDOWS
+def test_a_failed_pass_seen_first_still_ends_a_worker_that_the_pool_missed(cfg, tmp_path, pool_env, faults, monkeypatch):
+    mark = tmp_path / "mark"                            # every pass is submitted before the parent sees an error
+    mark.mkdir()
+    monkeypatch.setenv("POOL_MARK", str(mark))
+    monkeypatch.setattr(K, "_worker_pass", _fail_one_hold_the_rest)
+    real = K.as_completed
+    monkeypatch.setattr(K, "as_completed", lambda futures: sorted(
+        real(futures), key=lambda f: isinstance(f.exception(), K.BrokenProcessPool)))
+    faults.arm("dies_in_start")
+    faults.at["wait"] = lambda: _wait_for(mark / "failed")
+    feats = features_for(cfg)
+    todo = [("none", "none", feats, 1), ("mi", "recon", feats[:6], 0)]
+    with pytest.raises(SystemExit, match="pass none__none__k39__s1 failed: ValueError: boom"):
+        K._pool_passes({"cfg": cfg, "segments": {}}, todo, 2)
+    faults.check()
+
+
+@WINDOWS
+@pytest.mark.parametrize("fault", ["failed_pass_and_dead_worker", "ctrl_c_in_middle"])
+def test_after_a_fault_the_same_command_resumes_to_the_same_tables(e2e, tmp_path, monkeypatch, pool_env, faults, fault):
+    e2e.git_show(e2e.gate5)
+    clean = per_k_output(e2e, monkeypatch, "clean")
+    error, match = SystemExit, "a worker process stopped"
+    if fault == "failed_pass_and_dead_worker":          # the pass fails first, then a worker dies as the next one starts
+        mark = tmp_path / "mark"
+        mark.mkdir()
+        faults.patch.setenv("POOL_MARK", str(mark))
+        faults.patch.setattr(K, "_worker_pass", _fail_one_hold_the_rest)
+        faults.arm("dies_in_start")
+        faults.at["wait"] = lambda: _wait_for(mark / "failed")
+        match = "pass none__none__k39__s1 failed: ValueError: boom"
+    else:
+        faults.arm(fault)
+        error, match = KeyboardInterrupt, None
+    with pytest.raises(error, match=match):
+        per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2")
+    faults.check()
+    assert not (e2e.tmp / "stopped" / "agg").exists()
+    faults.undo()
+    assert per_k_output(e2e, monkeypatch, "stopped", "--jobs", "2") == clean
+    assert not list((e2e.tmp / "stopped").glob("*/*.tmp"))
+
+
+def test_jobs_must_be_positive(capsys):
+    with pytest.raises(SystemExit):
+        K.main(["run", "--jobs", "0"])
+    assert "--jobs must be 1 or more" in capsys.readouterr().err
