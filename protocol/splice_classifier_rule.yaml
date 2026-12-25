@@ -1,0 +1,13 @@
+# Splice check (M9). The values of amendment A10, section e. Lengths are in windows of 1 s.
+test: far_placebo_lr_one_sided
+n_placebos: 19
+unit_windows: 10
+side_windows: 1990          # 199 units
+min_units: 10
+reserved_windows: 3600      # the end of Benign_train that no placebo uses
+session_capture: profiling/Active/Active
+sessions: [1, 2, 3, 4, 5, 6, 8]
+groups:
+  attacks/train/Recon-Port_Scan_train: [Blink_Camera, Ecobee_Camera, M1T_Camera, Multifunctional_Pager, Owltron_Camera, Singcall, broker]
+  attacks/train/Recon-OS_Scan_train: [Blink_Camera, Ecobee_Camera, M1T_Camera, Multifunctional_Pager, Owltron_Camera, Singcall, broker]
+  attacks/train/Recon-VulScan_train: [Blink_Camera, Ecobee_Camera, M1T_Camera, Owltron_Camera]
