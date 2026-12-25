@@ -358,7 +358,7 @@ Co-first authors, equal contribution. Effort 1–5, novelty 0–3, visibility 1�
 │   ├── rq1_delay/            # A
 │   ├── rq2_kl/               # B: KL_S, KL_score, bootstrap, add-back ablation
 │   ├── rq3_selectors/        # B
-│   └── stats/                # A: mixed-effects, Wilcoxon + Holm, equivalence
+│   └── stats/                # B: mixed-effects, Wilcoxon + Holm, equivalence
 └── paper/                    # manuscript, figures
 ```
 
