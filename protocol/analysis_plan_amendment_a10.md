@@ -34,6 +34,7 @@ We compute no delay, ρ or test output before both authors sign this text.
 | l. Placebo onsets | A | A, B |
 | m. Reference subsets | A | A, B |
 | n. Leave one capture out | B | A, B |
+| o. IAT check | A, from B's proposal | A, B |
 | M3a. Detector state, censoring value, random draws | A | A, B |
 | M3b. Censoring and A9 §8 statistics | B | A, B |
 | Harm count | A | A, B |
@@ -49,15 +50,17 @@ The git log shows the order.
 4. The per-k run starts. Its tables are committed, but nobody opens them.
 5. The RQ6 blind output is committed, with the SHA-256 of each saved pass.
 6. We open the per-k tables. Testability is counted (§h).
-7. The delay code and the statistics code are reviewed and committed, and tested on synthetic delays.
-8. The delays, the placebo onsets and the statistics run.
-9. The reference subsets (part m) and the harm count run.
+7. The delay code is reviewed and committed, and tested on synthetic delays.
+8. The delays and the placebo onsets run. Their tables are committed, but nobody opens them.
+9. The statistics code is reviewed and committed, and tested on synthetic delays. Both authors sign its CHANGELOG row. This can also occur before step 8.
+10. We open the delay tables. The statistics run.
+11. The IAT run (part o), the reference subsets (part m) and the harm count run.
 
 M9 runs after step 1. It runs before the per-k run starts, or after the per-k run is finished. Its output is committed before step 6.
 
 ## Rule for later changes
 
-**Code.** The commit of the Stage 2 code is in a CHANGELOG row before the per-k run starts. After that, each change to analysis code needs a CHANGELOG row. The row gives the defect, the results that were already visible, and the result before and after the change. A change of a comment does not need a row. New analysis code that this amendment or a signed CHANGELOG row plans gets a row with its commit before it runs on real data. It needs no defect. The commit of the statistics code gets its own CHANGELOG row before the delay run.
+**Code.** The commit of the Stage 2 code is in a CHANGELOG row before the per-k run starts. After that, each change to analysis code needs a CHANGELOG row. The row gives the defect, the results that were already visible, and the result before and after the change. A change of a comment does not need a row. New analysis code that this amendment or a signed CHANGELOG row plans gets a row with its commit before it runs on real data. It needs no defect. The commit of the statistics code gets its own CHANGELOG row. The delay run can start before this row is signed. Nobody opens a delay table before both authors sign the row. "Open" means to read, print, plot, compare or push a delay value. A program that checks only hashes, tags or commits does not open a table. This rule applies to each file that the delay code writes. The statistics code does not run on real delays before the signature. If a person sees a value earlier, the row says who saw it and what they saw, and the paper says it.
 
 **New run.** After a result is visible, we repeat a run only if the code or the data had a defect. A new dated amendment gives the reason. The paper reports both results.
 
@@ -323,6 +326,22 @@ This needs 121 more audit passes (20 × 6 + 1). They run after the §d blind out
 **Output.** For each primary cell: the smallest and largest Hodges-Lehmann estimate over the seven runs. We count the runs in which the Holm decision changes, separately for the difference test and the equivalence test. We name each capture that changes a decision. A cell that cannot reach its threshold is "not testable at this n" (A9 §7).
 
 **Use.** Descriptive. It does not replace the primary analysis. If M9 rejects a capture, the second analysis of §e governs the claim, not this part.
+
+## o. The IAT check
+
+**Why.** results/stage1/GATE_REPORT.md says: if IAT or Rate ranks in the top k for any selector, we repeat the analysis without that feature. Gate 2 did not check these two features. With recon held out, both rank in a top k. Rate has rank 2 or 3 for each selector except random. IAT is in the feature set of 16 of the 30 primary cells: 6 of lgbm_importance, 4 of benign_variance, 3 of mi and 3 of binary_mi.
+
+**Rate.** With windows of 1 s, Rate is equal to Number, and gate 2 checked Number. Rate needs no run.
+
+**IAT.** We do one run: lgbm_importance at k = 6, held-out family recon. In this cell, IAT is 1 of only 6 features. No other cell gives it a larger share. We take IAT out of the ranking, and the next feature takes its place. The set then has 6 features again. The set of 39 features does not change, so it still contains IAT.
+
+**Method.** Five audit passes (seeds 0 to 4), as in A9 §3. They run after the §d blind output is committed. The delays use the rules of part M3a, with 26 as the selector index in the random draws. Part m uses 5 to 25. The matching rule is that of A9 §5. The code is new, and B reviews it before it runs.
+
+**Output.** The status of each pair, n, the median ρ and the Hodges-Lehmann estimate, beside the primary cell. There is no test.
+
+**Use.** Descriptive. It replaces the wider check of the gate report. It says nothing about the other 15 cells with IAT. We made this choice after we saw the rankings, and before any delay or audit at k < 39. The paper says all of this.
+
+**Equal features.** Rate is equal to Number, and AVG is equal to Tot size. A set of k features can therefore hold fewer than k different signals. The rankings do not change. The paper says this.
 
 ## M3a. Detector state at the onset, censoring value and random draws
 

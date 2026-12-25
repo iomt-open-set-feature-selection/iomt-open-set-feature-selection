@@ -57,9 +57,11 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 
 - Do not commit while step 4, 8, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
-- After step 4 starts, each change to analysis code, the statistics code included, needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after.
+- After step 4 starts, each change to analysis code needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after. New code that A10 or a signed row plans needs a row with its commit, but no defect. The statistics code has its own row (step 8b).
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
+- Do not open a file that step 8 writes before A and B sign the row of the statistics code (step 8b). This includes the files in `results/raw/delay/`. `git show`, `git diff` and a pull request page also show the delays. After you commit the delay tables, push nothing from the run branch until this row is signed.
 - Use the same machine and the same Python environment for steps 4, 8, 9 and 10.
+- The steps here have their own numbers. Steps 9 to 11 here are step 11 of A10.
 
 ### Run day
 
@@ -79,9 +81,9 @@ Do not use a GPU for these runs. A GPU forest gives other numbers, and gate 5 is
 1. Put the rankings in `results/rankings/`. There is one file for each selector and each held-out family. Merge them. Late rankings delay step 2, not the signature.
 2. Run `git rev-parse HEAD:results/rankings`. Put the value in `RANKINGS_TREE` in `src/iomt/validity/run_length_k.py`. Commit this change alone. B reviews this commit (A9 section 11, item 3b).
 3. Add `protocol/splice_classifier_rule.yaml`.
-4. When the open questions of A10 are answered, update the branch `a/stage-2-chain` and push it. Add a row of its own to `protocol/CHANGELOG.md` that gives its commit SHA.
+4. After PR #8 is merged, add a row of its own to `protocol/CHANGELOG.md` on the run branch. It gives the SHA of the `main` commit that has the code for steps 2 to 8. A and B sign it before step 4.
 5. If A10 keeps the RQ1 prediction: B writes the estimator code, A reviews it, and B commits it. A CHANGELOG row of its own gives its commit SHA. A10 names this row.
-6. Add two rows to `protocol/CHANGELOG.md`. The Change cell of one row starts with `A10 splice rule,` and gives the SHA-256 of the rule file. The Change cell of the other row starts with `A10,` and gives the SHA-256 of A10. Each cell has only one hash. Get each hash with `python -c "from iomt import protocol as P; print(P.sha256('../protocol/<file>'))"`.
+6. Add three rows to `protocol/CHANGELOG.md`. The Change cells start with `A10 splice rule,`, `A10,` and `A10 harm rules,`. They give the SHA-256 of the splice rule file, of A10 and of `protocol/harm_rules.md`. Each cell has only one hash. Get each hash with `python -c "from iomt import protocol as P; print(P.sha256('../protocol/<file>'))"`.
 7. A and B sign the rows. The "Approved by" cell has pull request numbers, for example `A, B (A: PR #8; B: PR #8)`. The rows for the saved passes and the resume of `run_length_k` also need this form. Their Change cells must not start with `A9,` or `A10,`.
 8. Commit all files. Merge the A10 pull request (PR #8).
 
@@ -97,7 +99,7 @@ After the rankings and the pin are merged, also check the pin:
 python -c "from iomt.validity import run_length_k as K; K.check_ready(K._git('rev-parse', 'HEAD'), True); print('pinned')"
 ```
 
-The harm rules are not part of this step. See step 8.
+The harm row can also come later, in its own pull request, but before any harm count and by 31 December 2026. If it is not signed by then, do not run step 11. The delays do not wait.
 
 Commit: all files of this step.
 
@@ -234,12 +236,7 @@ Stops and recovery:
 
 Before this step:
 
-1. The statistics code is merged and tested on a synthetic `delay.csv`. A CHANGELOG row of its own gives its merge commit.
-2. Make `protocol/harm_rules.md` final. Get its SHA-256 as in step 1, item 6.
-3. Add a row of its own to `protocol/CHANGELOG.md`. Its Change cell starts with `A10 harm rules,` and has only this hash. A10 names this row.
-4. A and B sign the row, before the delays and before any harm count. Commit.
-
-Items 2 to 4 are necessary unless the harm count is cut. If it is cut, do not run step 11.
+The statistics code does not have to be ready. If its row is not signed, run this step, commit the tables, and do not open or push them.
 
 ```
 python -m iomt.experiments.delay run
@@ -252,6 +249,24 @@ Stops and recovery:
 - `is not committed at HEAD and unchanged`: commit the file that the message names.
 - `writing the tables failed`: close the program that holds the table open. Run the command again.
 - A stopped run: run the command again. It uses the saved passes in `results/raw/delay/`.
+
+Then copy `results/raw/delay/` and the three tables to a safe place. Post the SHA of the commit on the pull request. Do not post a value.
+
+### Step 8b. Statistics
+
+1. The statistics code is reviewed and tested on a synthetic `delay.csv`.
+2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit, and says which results were already open. Do not put this row on the run branch.
+3. A and B sign the row. Merge the pull request with a merge commit.
+4. When step 8 is finished, merge `main` into the run branch.
+5. Now you can open and push the delay tables. Run:
+
+```
+python -m iomt.analysis.stats
+```
+
+Commit: `stats_*.csv` in `results/aggregated/`.
+
+The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
 
 ### Step 9. Reference subsets
 
@@ -286,7 +301,7 @@ Stops and recovery:
 
 ### Step 11. Harm points
 
-The `A10 harm rules,` row of step 8 must be signed.
+The `A10 harm rules,` row of step 1 must be signed.
 
 ```
 python -m iomt.experiments.harm_points

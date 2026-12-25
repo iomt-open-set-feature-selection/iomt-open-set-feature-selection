@@ -1,6 +1,6 @@
 # Harm rules (X4), CICIoMT2024
 
-Written on 22 Dec 2026 and made more exact on 23 Dec 2026, before any harm count. The changes of 23 Dec come from synthetic cases only.
+Written on 22 Dec 2026 and made more exact on 23 and 25 Dec 2026, before any harm count. The changes of 23 Dec come from synthetic cases only. The changes of 25 Dec describe the existing code.
 A CHANGELOG row that starts "A10 harm rules," gives the SHA-256 of this file. Both authors sign that row before any harm count. The code does not run without it.
 
 ## 1. Purpose and limits
@@ -20,7 +20,7 @@ This note sets how we find harm points in the attack captures. It sets the rules
 - **End:** the last attacker packet to the target device in that capture.
 - **Benign reference:** the full `Benign_train` capture of the same device. All thresholds below come from it. We do not use attack data to set a threshold. A device that sent no IPv4 packet in Benign_train has no benign reference.
 - **Percentile:** the nearest-rank percentile.
-- **Time without data:** a gap, a delay or a block that spans more than 300 s without any frame in the capture does not count, in the benign reference or in the attack. We did not observe that time.
+- **Time without data:** a gap, a delay or a block that spans more than 300 s without any frame in the capture does not count, in the benign reference or in the attack. We did not observe that time. For a gap of H1 in the attack, section 3 says which part of the gap must be observed.
 
 ## 3. Harm signs
 
@@ -34,7 +34,9 @@ A PUBLISH belongs to the device by its source IP address, whatever its source MA
 - Harm sign: after a PUBLISH, more than 3 medians pass without another PUBLISH. The harm time is the time of the last PUBLISH plus 3 medians. The gap can start before the onset. It counts only if its harm time is at or after the onset and at or before the end. H1 uses the earliest harm time that counts.
 - An open gap also counts: if no PUBLISH follows before the end, the gap runs to the end.
 - **Evidence rule.** The gap counts only if the capture shows that no PUBLISH is hidden in it. Between the last PUBLISH and the harm time, no device data to port 1883 may be missing or out of order. The first segment of a connection that the capture shows without its start counts as missing data before it. A segment that is sent again with the same boundaries hides nothing. Each device segment with payload in that time must complete a framed PUBLISH or be a whole number of valid other MQTT messages. The same applies to data before the first PUBLISH of the window, and to the part of a gap before the onset. If the earliest gap does not meet this rule, H1 is not assessable for the stream, even if a later gap meets it.
-- A pause in the capture after the harm time does not remove the harm point.
+- For a gap in the attack, only the time from the last PUBLISH to the harm time must be observed. A pause in the capture after the harm time does not remove the harm point.
+- A gap of more than 3 medians can reach past the onset and still not count, because its harm time is before the onset or was not observed. Such a gap must meet the evidence rule up to the next PUBLISH, or up to the end. If it does not, H1 is not assessable for the stream.
+- For the evidence rule, an old data segment that arrives late and a SYN that comes again after data also count as missing data.
 - For each device, we also report the number of benign gaps longer than 3 medians for each hour of the benign reference, with the same rules. We read each H1 harm point beside this number. It changes no sign.
 
 **H2. Retransmission burst.**
