@@ -239,6 +239,8 @@ Before this step:
 3. Add a row of its own to `protocol/CHANGELOG.md`. Its Change cell starts with `A10 harm rules,` and has only this hash. A10 names this row.
 4. A and B sign the row, before the delays and before any harm count. Commit.
 
+Items 2 to 4 are necessary unless the harm count is cut. If it is cut, do not run step 11.
+
 ```
 python -m iomt.experiments.delay run
 ```
@@ -267,6 +269,8 @@ Stops and recovery:
 
 ### Step 10. Reference delays
 
+Run this step only if part m runs (the CHANGELOG row for part m).
+
 ```
 python -m iomt.experiments.delay reference
 ```
@@ -275,6 +279,7 @@ Commit: `delay_reference.csv` and `delay_placebo_reference.csv` in `results/aggr
 
 Stops and recovery:
 
+- `no reference pass in`: run step 9 first.
 - `more than one commit`: a commit came before step 9 was complete. Run step 9 again to the end. Then run step 10.
 - `made with other tags`: a table of step 8 is from an older A10, plan or protocol. Do the full reset.
 - A stopped run: run the command again.
