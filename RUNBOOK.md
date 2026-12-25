@@ -113,7 +113,7 @@ Stops and recovery (the later steps show them):
 
 1. Cut `a/stage-2-runs` from `origin/main` after these are merged: PR #12, the rankings, the per-k run code, the splice check, PR #8 and the pin.
 2. Push each commit at once, but not the two per-k tables of step 4. After you commit the tables, push nothing more until the commits of step 5 are made (the blind file with the two decision rows and, if A10 keeps the RQ1 prediction, the prediction output), because a push also sends the tables.
-3. Merge `main` into this branch only when step 4 is finished.
+3. Merge `main` into this branch only when step 8 is finished and A and B have signed the row of the statistics code (step 8b).
 4. Never squash this branch.
 
 ### Step 2. Reproduce gate 5
