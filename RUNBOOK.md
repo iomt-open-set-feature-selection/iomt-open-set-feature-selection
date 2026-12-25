@@ -187,6 +187,20 @@ Stops and recovery:
 - `pass ... is missing`: restore the copy of `results/raw/run_length_k/`, or run step 4 again.
 - `second-half alarms are out`: step 6 started. Do not run step 5 again.
 
+### Step 5b. Block-score quantiles (A9 section 9)
+
+This step needs the committed blind file and pairs table of the steps above.
+
+```
+python -m iomt.validity.score_quantiles
+```
+
+Commit: `results/aggregated/score_quantiles.csv`.
+
+Stops and recovery:
+
+- `the saved pass is not from the commit of run_length_k_pairs.csv`: do not continue. The saved passes are not the passes of the table.
+
 ### Step 6. Self-audit, compare part
 
 ```
@@ -225,6 +239,8 @@ Before this step:
 3. Add a row of its own to `protocol/CHANGELOG.md`. Its Change cell starts with `A10 harm rules,` and has only this hash. A10 names this row.
 4. A and B sign the row, before the delays and before any harm count. Commit.
 
+Items 2 to 4 are necessary unless the harm count is cut. If it is cut, do not run step 11.
+
 ```
 python -m iomt.experiments.delay run
 ```
@@ -253,6 +269,8 @@ Stops and recovery:
 
 ### Step 10. Reference delays
 
+Run this step only if part m runs (the CHANGELOG row for part m).
+
 ```
 python -m iomt.experiments.delay reference
 ```
@@ -261,6 +279,7 @@ Commit: `delay_reference.csv` and `delay_placebo_reference.csv` in `results/aggr
 
 Stops and recovery:
 
+- `no reference pass in`: run step 9 first.
 - `more than one commit`: a commit came before step 9 was complete. Run step 9 again to the end. Then run step 10.
 - `made with other tags`: a table of step 8 is from an older A10, plan or protocol. Do the full reset.
 - A stopped run: run the command again.

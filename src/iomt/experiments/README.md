@@ -4,11 +4,13 @@ The headline: delay against feature count.
 
 | Planned file | Does |
 |---|---|
-| `delay.py` | `measure_delay`: the frozen function in `ARCHITECTURE.md` §4.5. Runs one detector on one feature subset over attack streams; returns delay records |
+| `delay.py` | Delay of every attack under every saved pass. `run` reads the passes of `run_length_k`. `reference` reads the reference subsets. It writes tables. `measure_delay` (`ARCHITECTURE.md` §4.5) is not implemented |
 | `sweep.py` | RQ1. For every selector × held-out family × k × detector × seed, cuts the ranking at k and calls `measure_delay`; logs CPU latency per k |
 | `harm.py` | Case study. Detection-before-harm margin on fixed-rate captures that have a measured harm point |
 
-**Outputs:** `results/raw/delay/*.parquet` (not committed); `results/aggregated/delay.csv` with delay inflation (delay at k ÷ delay at all features) and probability of detection within the horizon.
+**Outputs** in `results/aggregated/`: `delay.csv`, `delay_placebo.csv`, `delay_placebo_rho.csv`, `delay_reference.csv` and `delay_placebo_reference.csv`. The files in `results/raw/` are not committed.
+
+The run order is in `RUNBOOK.md`, section 5.
 
 Rules:
 
