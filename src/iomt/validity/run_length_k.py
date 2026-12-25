@@ -54,8 +54,8 @@ K_FULL = 39
 PARTS = ("ref", "tune", "audit")                          # the block scores a saved pass holds
 TEXT_TAGS = ("selector", "held_out_family", "protocol_sha256", "plan_sha256", "a10_sha256", "git_sha")
 RQ6 = "results/aggregated/rq6_self_audit.csv"
-# Tree hash of results/rankings in the commit that carries B's rankings; set it in a follow-up commit once they merge.
-RANKINGS_TREE = None
+# Tree hash of results/rankings in the commit that carries B's rankings.
+RANKINGS_TREE = "26eb26e461c0f9302a28b317b2b0d3bdd0c72312"
 RANDOM_SEED = 20260101       # random selector: SeedSequence([RANDOM_SEED, index of the family in sorted non_flood])
 _M = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 _D = rf"(?:[1-9]|[12]\d|3[01]) {_M}"
