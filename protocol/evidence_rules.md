@@ -15,8 +15,10 @@ Code: `src/iomt/analysis/evidence.py`. The code of the simulations is in `script
 - It uses the 5 selectors, k in {39, 30, 24, 18, 12, 9, 6} and seeds 0 to 4.
 - It uses no threshold h. Therefore the A9 matching rule is not necessary, and all 31 counted attacks enter.
 - The program stops on real data until A and B sign A10 and the changelog row of this file.
-- Sign before anyone opens the per-k tables. The program checks this with the commit of the saved passes. That commit
-  must already hold the signed row with the SHA-256 of this file.
+- Sign before the per-k run starts. The program checks this with the commit of the saved passes. That commit must
+  already hold the signed row with the SHA-256 of this file. If the row is not signed then, the run does not wait, and
+  we leave this analysis out. The program does not run on real data without the row.
+- Run this analysis on real data only after both authors sign the changelog row of the statistics code (A10).
 - The program cannot detect an earlier run of the passes. If someone opens per-k tables before the signature, tell the
   other author and write it in the changelog.
 
@@ -102,14 +104,17 @@ Note: with 7 captures there are 64 different patterns. In a step-down test, one 
 and increase all p-values. In the simulations at 60 s and 2x, the test finds 0.55 of four selectors with a loss. It
 finds 0.91 if all five selectors have a loss.
 
-**Size of the loss: the headline claim.** Do this test only if you claim step 1 with less evidence.
+**Size of the loss: the main claim of this analysis.** Do this test only if you claim step 1 with less evidence.
 
 - L = sum over the cells of x_k * (X(cell) - 0.8 * X(39)) / (5 * sum of x_k).
 - The test is one-sided (mean below 0).
 - Both flips must give p <= 1/32. Device flips on the control-adjusted L must give p <= 0.05.
 - The claim is: "the loss, weighted over k, is more than 20% of the evidence".
-- Only this claim can be in the abstract.
-- **Meaning of the headline.** "More than 20% of the evidence is lost" describes the evidence in these recordings. It
+- This claim is in the results section only. It is not in the abstract, because claims in the abstract rest on the A9
+  section 7 primary.
+- The paper prints this limit beside the result: "In simulations, a change of the recording gave a false loss above 20%
+  in up to 66% of the studies at a usual delay of 30 s. The features had no effect there."
+- **Meaning of this claim.** "More than 20% of the evidence is lost" describes the evidence in these recordings. It
   does not prove that the missing features cause the loss, in these recordings or in others (section 10, known limit).
   The paper always uses the words "in these recordings".
 - If step 1 is true and this test is not, the paper says: "The test finds a loss. We do not claim that the features
@@ -164,6 +169,9 @@ Print the trend of DC (device flips and capture flips) beside the result. If the
 
 In the simulations, this rule loses about 5% to 8% of the claims in clean data. It loses about 40% of them under a
 capture shift of 0.2. It loses almost all of them if controls still react after their own attack.
+
+The paper also prints this row beside each "later" of the A9 section 7 primary, as a description only. It is one trend
+over the 30 cells, so it is the same row for each cell. It changes no decision of the primary.
 
 **Sensitivity rows (descriptive).** They have no claim.
 
@@ -325,8 +333,17 @@ After the result:
 - the official values (sections 9 and 10);
 - the sentence on a trend or a selector alone (section 10);
 - the known limit (section 10);
-- the meaning of the headline (section 5);
+- the meaning of the main claim (section 5);
 - the check of the commit of the saved passes, and the note on an earlier run (section 1);
 - the meaning of `percent_x39` in the loss and retained rows (section 8);
 - the status line;
 - the note on the time of the power limits (section 9).
+
+After the review of the proposal (25 December), before any real score or delay:
+
+- the main claim is not in the abstract, and the known limit is printed beside it (section 5);
+- the control row is printed beside each "later" of the primary (section 7);
+- the analysis is left out if its row is not signed before the per-k run, and it runs after the statistics row
+  (section 1).
+
+These items change no test and no limit.
