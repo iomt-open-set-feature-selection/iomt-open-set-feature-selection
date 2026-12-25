@@ -37,6 +37,7 @@ Median time = median first-reject step among rejected streams (nan = no rejects)
 
 | rate mixture | median time mixture |
 |---|---|
+| 1.000 | 135 |
 
 ## 4. Size under dependence: p_t = Phi(AR(1) z), uniform marginals, 1000 replicates (no assert)
 

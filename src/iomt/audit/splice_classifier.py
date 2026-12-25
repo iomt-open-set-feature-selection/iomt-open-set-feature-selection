@@ -8,7 +8,7 @@ sides are far apart in time, as at a real splice. Every side is scored out of sa
 AUC over the streams of a group, and p is its one-sided rank among the placebo values of the same statistic. Logistic regression
 decides. The gate 6 forest is reported; its rejection alone only stops a group from being called at chance.
 
-Session reference (descriptive; proposed, not signed yet): the same statistic with the attack side taken from the start of each
+Session reference (descriptive): the same statistic with the attack side taken from the start of each
 listed benign session of session_capture, on the same device and with the unit count of the real split. It shows what a normal
 change of session gives. Logistic regression only; it has no p-value and never enters the test, the power or the status.
 

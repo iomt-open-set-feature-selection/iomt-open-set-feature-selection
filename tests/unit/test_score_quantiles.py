@@ -67,8 +67,8 @@ def test_ratios_and_counts_of_the_ten_audited_devices(env):
     assert list(one.q_tuning) == pytest.approx([500.5, 900.1, 990.01, 1 + 999 * 179 / 180])     # method "linear"
     assert list(one.ratio) == pytest.approx([2.0] * 4)
     assert list(one.tuning_blocks_beyond) == list(one.audit_blocks_beyond) == [500, 100, 10, 6]
-    assert list(one.audit_blocks_beyond_q_tuning) == [750, 550, 505, 503]
-    assert list(one.tuning_blocks_beyond_q_audit) == [0, 0, 0, 0]
+    assert list(one.extra_audit_blocks_beyond_q_tuning) == [750, 550, 505, 503]
+    assert list(one.extra_tuning_blocks_beyond_q_audit) == [0, 0, 0, 0]
 
 
 @pytest.mark.parametrize("gate", ["plan_sha", "check_ready", "require_signed"])
