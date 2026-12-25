@@ -45,6 +45,7 @@ for a in (0.9, 0.8, 0.7, 0.5):
 L += ["\n## 3. Power, p ~ Beta(1, 0.7) (too few small p-values), n = 1000, B = 10, mixture only, 1000 replicates\n",
       "| rate mixture | median time mixture |", "|---|---|"]
 s = stats(*run(np.clip(rng.beta(1, 0.7, (R, 1000)), 1e-300, 1), 10))
+L.append(f"| {s[0]:.3f} | {s[1]:.0f} |")
 erf = np.frompyfunc(math.erf, 1, 1)
 def ar1_unif(R, n, phi):
     """Uniform(0,1) marginals with Gaussian AR(1) dependence: p_t = Phi(z_t)."""

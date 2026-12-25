@@ -124,7 +124,7 @@ def test_main_prints_both_counts_and_says_upper_bound(ready, capsys):
     assert "for the exact test; with ties or zeros the approximate test can differ" in out
     row = next(l.split() for l in out.splitlines() if l.split()[:2] == ["mi", "30"])
     assert row == ["mi", "30", "11", "0.000977", "True", "0.000488", "True", "6", "0.0312", "False", "0.0156", "False"]
-    assert "11 non-zero pairs" in out and "10" in out and "open" in out
+    assert "11 non-zero pairs" in out and "10" in out
     T.main([])
     out = capsys.readouterr().out
     assert "upper bounds" in out and "without" not in out

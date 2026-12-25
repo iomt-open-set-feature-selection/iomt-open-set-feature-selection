@@ -6,7 +6,7 @@ Checks that the false-alarm rate we claim is the one we get.
 |---|---|
 | `run_length.py` | Runs each calibrated detector on benign-only streams; reports measured vs nominal average run length per configuration (detector × selector × k) |
 | `run_length_k.py` | Amendment A9: gate 5 audit at every k < 39 and seeds 0 to 4, seed pooling and the matched-pair table. Refuses to run until `protocol/analysis_plan_A9.md` is hashed in the A9 changelog row |
-| `self_audit.py` | Amendment A10, RQ6 (section d, open): a self-audit on the saved block scores. `blind` decides reject or not. `compare` counts the second-half alarms after the blind file is committed |
+| `self_audit.py` | Amendment A10, RQ6 (section d): a self-audit on the saved block scores. `blind` decides reject or not. `compare` counts the second-half alarms after the blind file is committed |
 | `score_quantiles.py` | A9 section 9: block-score quantiles of the tuning and audit parts at k = 39 and seed 0, with their ratios. Descriptive only |
 | `testability.py` | A9 section 7: counts the attacks of the matched devices in each primary cell, before any delay. It only prints |
 
