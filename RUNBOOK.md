@@ -187,6 +187,20 @@ Stops and recovery:
 - `pass ... is missing`: restore the copy of `results/raw/run_length_k/`, or run step 4 again.
 - `second-half alarms are out`: step 6 started. Do not run step 5 again.
 
+### Step 5b. Block-score quantiles (A9 section 9)
+
+This step needs the committed blind file and pairs table of the steps above.
+
+```
+python -m iomt.validity.score_quantiles
+```
+
+Commit: `results/aggregated/score_quantiles.csv`.
+
+Stops and recovery:
+
+- `the saved pass is not from the commit of run_length_k_pairs.csv`: do not continue. The saved passes are not the passes of the table.
+
 ### Step 6. Self-audit, compare part
 
 ```
