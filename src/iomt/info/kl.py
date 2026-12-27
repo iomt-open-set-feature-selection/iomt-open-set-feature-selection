@@ -1,5 +1,8 @@
 """RQ2: KL prediction of delay inflation (amendment A12). Core maths, no file access."""
+from functools import lru_cache
+
 import numpy as np
+
 from iomt.detectors.score import BenignScore
 
 LAMBDA = 0.01                                   # ridge, A12 section 3
@@ -60,13 +63,21 @@ def kl_left_out(device, attack, subset):
     return total
 
 
+@lru_cache(maxsize=5)
+def _score(device, subset, seed):
+    """The detector's score on these features, with the mean and SD of its benign values."""
+    c = [device.names.index(f) for f in subset]
+    model = BenignScore(seed=seed).fit(device.raw[:, c])
+    normal = model.window_scores(device.raw[:, c])
+    return model, c, normal.mean(), normal.std()
+
+
 def kl_score(device, attack, subset, seeds=range(5)):
     """KL_score: the same KL on the detector's score. 0 if the attack does not raise the score."""
-    c, values = [device.names.index(f) for f in subset], []
+    values = []
     for seed in seeds:
-        model = BenignScore(seed=seed).fit(device.raw[:, c])
-        normal, attacked = model.window_scores(device.raw[:, c]), model.window_scores(attack[:, c])
-        d = (attacked.mean() - normal.mean()) / normal.std()
+        model, c, mean, sd = _score(device, tuple(subset), seed)
+        d = (model.window_scores(attack[:, c]).mean() - mean) / sd
         values.append(max(0.0, 0.5 * (d * d - 1 / len(attack))) if d > 0 else 0.0)
     return float(np.mean(values))
 
