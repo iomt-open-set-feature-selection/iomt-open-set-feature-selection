@@ -749,6 +749,12 @@ The script takes each expected value from arithmetic.
 
 {_table(["Case", "Version", "Holds"], [(*key, "yes" if ok else "NO") for key, ok in hands.items()])}
 """
+    ceiling = [(r["version"], r["quantity"], r["expected"], r["got"]) for r in hand if r["case"].startswith("13 ")]
+    text += f"""
+Case 13 counts the recon attacks with a ceiling below 1.25. It reads the attack times of `results/stage1/attacks.csv`.
+
+{_table(["Version", "Count", "Expected", "Got"], ceiling)}
+"""
     wrong = [r for r in hand if not r["ok"]]
     if wrong:
         text += "\n" + _table(["Case", "Version", "Cell", "Quantity", "Expected", "Got"],
@@ -827,10 +833,16 @@ def pilot(jobs, hand, total, bad) -> list[str]:
         if not r["ok"]:
             print(f"  WRONG {r['case']} {r['version']} cell {r['cell']} {r['quantity']}: {r['expected']} != {r['got']}")
     print(f"  {sum(r['ok'] for r in hand)} of {len(hand)} values hold")
+    for r in hand:
+        if r["case"].startswith("13 "):
+            print(f"  13 ceiling, {r['version']}, {r['quantity']}: {r['got']}")
     print("\nBad input")
     for fault, words in bad:
         print(f"  {fault}: " + ", ".join(f"{n} {w}" for n, w in words.items()))
-    print(f"\n{len(total['decisions']):,} cells with another decision or claim")
+    cells = {(d[0], d[1], d[2], d[3], d[4]) for d in total["decisions"]}
+    print(f"\n{len(total['decisions']):,} rows with another decision or claim, {len(cells):,} cells over all pairs")
+    for cell in sorted(cells):
+        print("  " + " ".join(map(str, cell)))
     cpu = 0.0
     print(f"\nTime, {jobs} processes, pilot wall time {wall:.0f} s")
     for label, _, _, _, _, full in PILOT:

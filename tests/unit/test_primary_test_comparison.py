@@ -264,9 +264,11 @@ def test_the_report_lists_each_difference_and_both_files(monkeypatch):
     assert (hl.n_compared, hl.n_different, hl["class"]) == (60, 2, C.UNEXPLAINED)
     assert rows[rows.quantity == "p_diff"].n_different.tolist() == [0]
     assert len(decisions_csv.decode().splitlines()) == 3
-    hand = [{"case": "c", "version": "B", "cell": 0, "quantity": "n", "expected": 1, "got": 2, "ok": False}]
+    hand = [{"case": "c", "version": "B", "cell": 0, "quantity": "n", "expected": 1, "got": 2, "ok": False},
+            {"case": "13 ceiling", "version": "arithmetic", "cell": 0, "quantity": "primary", "expected": 1, "got": 1,
+             "ok": True}]
     text = C.report(total, hand, [("missing seed", {"B": "refused"})], ["x failed"], counts_csv, decisions_csv)
-    for part in ("Result: x failed.", "hl_rho", "| c | B | NO |", "| c | B | 0 | n | 1 | 2 |", "| 0.2500 |",
+    for part in ("Result: x failed.", "hl_rho", "| c | B | NO |", "| c | B | 0 | n | 1 | 2 |", "| arithmetic | primary | 1 | 1 |", "| 0.2500 |",
                  "| 0.5000 |", "| 0.7500 |", "| missing seed | refused |", C.hashlib.sha256(counts_csv).hexdigest(),
                  C.hashlib.sha256(decisions_csv).hexdigest()):
         assert part in text, part
