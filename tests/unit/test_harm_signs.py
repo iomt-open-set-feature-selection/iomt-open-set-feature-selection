@@ -656,6 +656,14 @@ def test_a_benign_gap_that_may_hide_a_publish_is_not_in_the_rate():
     assert benign([*rows, tcp(T + 12, 1)], stop=3600)["h1_gaps_per_hour"] == 1.0
 
 
+def test_a_benign_gap_with_old_data_with_other_boundaries_is_not_in_the_rate(tmp_path):
+    """A PUBLISH each second from 1 to 11 and from 21 to 31: one long gap, in one hour."""
+    frames = [syn(0), *(mq(1 + i, MSG, seq=1000 + 7 * i) for i in range(11)), mq(12, PING, seq=1077),
+              mq(12.2, PING, seq=1079), *(mq(21 + i, MSG, seq=1081 + 7 * i) for i in range(11))]
+    for extra, rate in (([], 1.0), ([mq(12.5, PING + PING, seq=1077)], 0.0)):
+        assert benign(parsed(tmp_path, [*frames, *extra]), stop=3600)["h1_gaps_per_hour"] == rate
+
+
 @pytest.mark.parametrize("syn", [True, False], ids=["syn-seen", "first-syn-not-seen"])
 def test_a_new_connection_that_reuses_the_numbers_gives_no_h1_harm(tmp_path, syn):
     """25 publishes up to 10, then the same port and the same first number, a publish each second: no harm is true. The new
@@ -712,6 +720,7 @@ def test_h3_harm_stands_if_every_puback_has_its_publish(tmp_path, extra):
 
 @pytest.mark.parametrize("extra", [
     (mq(11, b"zz", seq=1009),),                                   # unframed data between PUBLISH and PUBACK
+    (mq(11, PING, seq=1009), mq(11.2, PING, seq=1011), mq(11.5, PING + PING, seq=1009)),      # old data, other boundaries
     (mq(11.5, PING, seq=1018),),                                  # a lost PUBLISH may have used identifier 1 again
     (puback_frame(11, 9, seq=4996),),                             # a PUBACK without a framed PUBLISH
     (puback_frame(5, 9, seq=4996),),                              # the same exactly at the onset
