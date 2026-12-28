@@ -10,7 +10,8 @@ Step 2: the signs H1-H3 as pure functions on those events, the harm point and th
 results/aggregated/harm_streams.csv and harm_families.csv; it stops before any read unless the rules, src, protocol,
 results/stage1 and results/handoff are committed and clean, protocol.yaml is the frozen one, and A10 and the rules are each
 signed in their own changelog row. It stops before any sign if a capture file is truncated, or unless every onset equals the
-delay_origin_t of the feature tables index.
+delay_origin_t of the feature tables index. The extraction runs once (rules section 7): it stops before any read of a
+capture if one of the two tables exists, on disk or at HEAD.
 
     python -m iomt.experiments.harm_points [--jobs N] [--force]
 """
@@ -599,6 +600,7 @@ COUNTED = {"recon": 31, "arp_spoofing": 7, "malformed_mqtt": 2}    # rules secti
 RULES = "protocol/harm_rules.md"
 STAGE1_FILES = ("attack_inventory.json", "device_inventory.json")
 ONSETS = "results/handoff/feature_tables_index.csv"
+TABLES = ("harm_streams.csv", "harm_families.csv")     # in results/aggregated
 
 
 def onset_end(ev, ips, mac, att_macs, t_first):
@@ -848,6 +850,10 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
     """Stage 1 parses each capture once, in parallel and cached; stage 2 is this one process."""
     rev, rules_sha = guard()                       # before anything below reads a capture, a cache or an inventory
     from iomt.validity import run_length_k as K
+    outdir = Path(outdir)
+    for name in TABLES:                            # existence only; a run that stopped before the tables can resume
+        if (outdir / name).exists() or K._head(rev, f"results/aggregated/{name}") is not None:
+            raise SystemExit(f"{name} exists: the extraction runs once (harm_rules section 7); a repeat needs a new dated amendment")
     protocol = K.REPO_ROOT / "protocol" / "protocol.yaml"          # the committed files, whatever IOMT_PROTOCOL says
     stage1 = K.REPO_ROOT / "results" / "stage1"
     psha = P.sha256(protocol)
@@ -938,9 +944,8 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
     df = pd.DataFrame(rows).astype({c: "Int64" for c in ("h1_n", "h2_threshold", "h2_n_blocks", "h3_n")})
 
     tags = {"protocol_sha256": psha, "harm_rules_sha256": rules_sha, "git_sha": rev}
-    outdir = Path(outdir)
     ensure(outdir)
-    for name, table in (("harm_streams.csv", df), ("harm_families.csv", summarise(df))):
+    for name, table in zip(TABLES, (df, summarise(df))):
         K._replace(outdir / name, lambda tmp: table.assign(**tags).to_csv(tmp, index=False, lineterminator="\n"))
 
 

@@ -1216,6 +1216,12 @@ def unsorted(path, frames, first=()):
     write(path, [*first, *frames[1:], frames[0]])
 
 
+def drop_tables(out):
+    """A repeat is refused. The tests that compare two runs on one cache remove the tables of the first."""
+    for name in H.TABLES:
+        (out / name).unlink()
+
+
 def test_run_end_to_end(world, repo):
     go, _, tmp = world
     first = go()
@@ -1256,10 +1262,48 @@ def test_run_end_to_end(world, repo):
     for col in ("protocol_sha256", "harm_rules_sha256", "git_sha"):
         assert set(fam[col]) == set(df[col]), col
     assert b"\r" not in first[0] + first[1]
+    drop_tables(tmp / "out")
     assert go() == first                                  # from the cache
+    drop_tables(tmp / "out")
     assert go(force=True) == first
     assert go("two", jobs=2) == first
     assert not list(tmp.rglob("*.tmp"))
+
+
+@pytest.mark.parametrize("name", ["harm_streams.csv", "harm_families.csv"])
+@pytest.mark.parametrize("where", ["disk", "head"])
+def test_run_refuses_a_repeat_before_any_read(repo, tmp_path, monkeypatch, where, name):
+    path = tmp_path / "o" / name if where == "disk" else repo / "results" / "aggregated" / name
+    path.parent.mkdir(parents=True)
+    path.write_text("x\n")
+    if where == "head":
+        commit(repo)
+        path.unlink()                                      # committed, and gone from the tree
+    reads = []
+    for n in ("by_id", "load_inventory", "parse_all", "load_events", "load_gaps"):
+        monkeypatch.setattr(H, n, lambda *a, _n=n, **kw: reads.append(_n))
+    with pytest.raises(SystemExit, match=f"{name} exists.*a repeat needs a new dated amendment"):
+        H.run(root=tmp_path / "no_root", cache=tmp_path / "c", outdir=tmp_path / "o")
+    assert reads == []
+
+
+def test_a_run_that_stopped_before_the_tables_resumes_from_the_cache(world, monkeypatch):
+    go, _, tmp = world
+    real_h3, real_parse, seen = H.h3, H.parse_all, []
+
+    def stop(*a):
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(H, "h3", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        go()
+    assert not (tmp / "out").exists()
+    monkeypatch.setattr(H, "h3", real_h3)
+    monkeypatch.setattr(H, "parse_all", lambda *a, **kw: seen.append(real_parse(*a, **kw)) or seen[-1])
+    go()
+    assert {status for status, _ in seen[0].values()} == {"skipped"}
+    with pytest.raises(SystemExit, match="a repeat needs a new dated amendment"):
+        go()
 
 
 def test_signs_apply_lists_a_sign_that_has_no_harm_time(world, monkeypatch):
@@ -1288,6 +1332,7 @@ def test_run_passes_its_tags_jobs_and_force_to_the_parse(world, repo, monkeypatc
     seen, real = [], H.parse_all
     monkeypatch.setattr(H, "parse_all", lambda *a, **kw: seen.append(kw) or real(*a, **kw))
     go()
+    drop_tables(tmp / "out")
     go(force=True, jobs=2)
     head = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
     tags = {"protocol_sha256": P.sha256(repo / "protocol" / "protocol.yaml"), "git_sha": head}
