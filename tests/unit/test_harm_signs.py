@@ -382,6 +382,23 @@ def test_a_forwarded_publish_is_matched():
     assert delays(pub(T + 1, qos=1, smac=ATT_MAC), ack(T + 3)) == [(1.0, 2.0)]
 
 
+@pytest.mark.parametrize("other", [{"dst": DEV_IP + 1}, {"src": BRK_IP + 1}, {"dport": 40001}, {"sport": 1884}],
+                         ids=["device-ip", "broker-ip", "device-port", "broker-port"])
+def test_a_puback_answers_only_on_the_same_connection(other):
+    answer = dict(src=BRK_IP, dst=DEV_IP, smac=BRK_MAC, dmac=DEV_MAC, sport=1883, dport=40000, mqtt=H.PUBACK, pid=1)
+    for change, n in (({}, 1), (other, 0)):
+        ev = events(pub(T + 1, qos=1), row(T + 2, **{**answer, **change}))
+        assert len(H.puback_delays(ev, [DEV_IP, DEV_IP + 1])[0]) == n
+
+
+@pytest.mark.parametrize("other", [{"src": DEV_IP + 1}, {"dst": BRK_IP + 1}, {"sport": 40001}, {"dport": 1884}],
+                         ids=["source-ip", "destination-ip", "source-port", "destination-port"])
+def test_a_retransmission_repeats_a_segment_of_the_same_4_tuple(other):
+    for change, n in (({}, 1), (other, 0)):
+        ev = events(tcp(T + 1, 1000), tcp(T + 2, 1000, **change))
+        assert H.retransmissions(ev, [DEV_IP, DEV_IP + 1], DEV_MAC).sum() == n
+
+
 # ---- H1 ----
 
 def test_h1_needs_20_reference_publishes():
@@ -515,6 +532,7 @@ def test_h1_harm_stands_if_no_publish_can_be_hidden(tmp_path, extra):
     (mq(2, seq=999, sport=40001, flags=SYN), mq(11, b"z" * 7, seq=1000, sport=40001)),   # numbers of another connection:
     (mq(2, seq=999, dst=BRK_IP + 9, flags=SYN), mq(11, b"z" * 7, seq=1000, dst=BRK_IP + 9)),   # no repeat
     (mq(11, b"zz", seq=1000),),                                   # the number of the PUBLISH, other length
+    (mq(11, PING, seq=1002),),                                    # an old segment that arrives late, a valid message
 ])
 def test_h1_is_not_assessable_if_a_publish_can_be_hidden_before_the_harm_time(tmp_path, extra):
     assert h1_gap(tmp_path, *extra) == (False, None)
@@ -1188,7 +1206,8 @@ def test_run_end_to_end(world, repo):
     assert tuple(fam.loc["recon", ["n_streams", "n_harm", "first_H1", "h3_signs"]]) == (31, 1, 1, 1)
     assert (fam.loc["arp_spoofing", "n_harm"], fam.loc["arp_spoofing", "first_H2"]) == (1, 1)
     assert fam.loc["malformed_mqtt", "n_not_assessable"] == 2 and fam["case_study"].all()     # d38 and d39
-    assert {"protocol_sha256", "harm_rules_sha256", "git_sha"} <= set(fam.columns)
+    for col in ("protocol_sha256", "harm_rules_sha256", "git_sha"):
+        assert set(fam[col]) == set(df[col]), col
     assert b"\r" not in first[0] + first[1]
     assert go() == first                                  # from the cache
     assert go(force=True) == first
