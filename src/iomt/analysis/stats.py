@@ -4,8 +4,8 @@
 
 The command stops unless the installed versions are those of requirements.txt, the A9 plan and A10 are signed, the tree
 is ready with the pinned rankings, the delay, pairs, attack and RQ6 tables and the splice check output are committed
-and unchanged, and that output was made under the signed splice rule. The second analysis drops the capture files that
-the splice check calls not_at_chance.
+and unchanged, the delays were made from the per-k tables at HEAD, and that output was made under the signed splice
+rule. The second analysis drops the capture files that the splice check calls not_at_chance.
 
 In every test cell, ratio = numerator arm / denominator arm: k / 39 (RQ1) or first / second selector (RQ3).
 Comments that start with "Open:" mark a point the plan does not fix; each takes the more cautious reading.
@@ -43,6 +43,7 @@ FACTORS = ("k", "selector", "detector", "family")    # of FORMULA
 INTERACTS = {"k": "selector", "selector": "k"}
 FORMULA = "log_rho ~ C(k) + C(selector) + C(detector) + C(family) + C(k):C(selector) + fa_per_hour"
 INPUTS = ("results/aggregated/delay.csv", "results/aggregated/run_length_k_pairs.csv", "results/stage1/attacks.csv")
+PER_K = ("results/aggregated/run_length_k.csv", INPUTS[1])      # the delay command needs both committed
 SPLICE = "results/audit/splice_classifier.json"
 SPLICE_STATUS = {"not_at_chance", "at_chance", "not_assessable"}
 SPLICE_RULE = "protocol/splice_classifier_rule.yaml"
@@ -610,6 +611,18 @@ def write_tables(tables: dict) -> None:
         raise SystemExit(f"{error}\nwriting the tables failed, {state}. Rerun the same command to repair it") from None
 
 
+def check_delays(rev: str, made: str) -> None:
+    """Stop unless made, the git_sha of delay.csv, is in the history of rev and has the per-k tables of rev.
+
+    The delay command stops without both tables committed, so a later merge does not change this result."""
+    if made not in K._git("rev-list", rev).split():
+        raise SystemExit(f"delay.csv: git_sha {made} is not a commit in the history of HEAD")
+    other = [path.split("/")[-1] for path in PER_K
+             if K._head(rev, path) is None or K._head(rev, path) != K._head(made, path)]
+    if other:
+        raise SystemExit(f"delay.csv was not made from {' and '.join(other)} at HEAD: run the delays again")
+
+
 def run(n_boot=N_BOOT, jobs=4) -> None:
     rev = K._git("rev-parse", "HEAD")
     require_versions((K._head(rev, "requirements.txt") or b"").decode("utf-8-sig"))
@@ -626,6 +639,7 @@ def run(n_boot=N_BOOT, jobs=4) -> None:
                 raise SystemExit(f"{name}: {column} is not the current one")
     if delays.git_sha.isna().any() or delays.git_sha.nunique() != 1:        # nunique leaves out a blank
         raise SystemExit("delay.csv mixes commits")
+    check_delays(rev, delays.git_sha.iloc[0])
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "a10_sha256": a10, "git_sha": rev}
     rule = K._head(rev, SPLICE_RULE)
     if rule is None:

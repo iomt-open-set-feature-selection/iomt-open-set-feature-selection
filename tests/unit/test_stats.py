@@ -503,6 +503,7 @@ def test_leave_one_capture_out_names_the_captures_that_change_a_decision(cfg, pl
 CAPTURES = [f"attacks/train/recon_{c}" for c in (0, 1, 2)]
 RULE = "test: far_placebo_lr_one_sided\ngroups:\n" + "".join(f"  {c}: [broker]\n" for c in CAPTURES)
 RULE_SHA = hashlib.sha256(RULE.encode()).hexdigest()
+AUDIT = "results/aggregated/run_length_k.csv"
 
 
 def splice(*rejected, status="at_chance", rule_sha=RULE_SHA):
@@ -517,12 +518,15 @@ def changelog(sha, approved="A, B"):
 
 @pytest.fixture
 def repo(cfg, tmp_path, monkeypatch):
-    """A committed synthetic repository; A9, A10, readiness and versions are stubbed, the commit guards are real."""
+    """A committed synthetic repository; A9, A10, readiness and versions are stubbed, the commit guards are real.
+
+    As in a real run, the per-k tables are committed first, and delay.csv names that commit."""
     delays, pairs, attacks = world(cfg)
     rq6 = pd.DataFrame([{"device_id": "broker", "a10_sha256": A10, "passes_git_sha": "g" * 40}])
     for rel, t in zip((*S.INPUTS, K.RQ6), (delays, pairs, attacks, rq6)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         t.to_csv(tmp_path / rel, index=False)
+    (tmp_path / AUDIT).write_text("device_id,alarms\nbroker,10\n", encoding="utf-8")
     for rel, text in ((S.SPLICE, splice(0)), (S.SPLICE_RULE, RULE), ("protocol/CHANGELOG.md", changelog(RULE_SHA))):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_bytes(text.encode())
@@ -538,6 +542,8 @@ def repo(cfg, tmp_path, monkeypatch):
     git("init", "-q")
     commit()
     monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    delays.assign(git_sha=K._git("rev-parse", "HEAD")).to_csv(tmp_path / S.INPUTS[0], index=False)
+    commit()
     monkeypatch.setattr(K, "AGG", tmp_path / "results" / "aggregated")
     monkeypatch.setattr(K, "CHANGELOG", tmp_path / "protocol" / "CHANGELOG.md")
     monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
@@ -622,6 +628,58 @@ def test_run_stops_on_an_rq6_output_of_other_passes(repo):
     commit()
     with pytest.raises(SystemExit, match="passes_git_sha"):
         S.run(n_boot=0)
+
+
+def edit(path, change):
+    change(pd.read_csv(path)).to_csv(path, index=False)
+
+
+def passes_again(root):
+    """New passes under the same A10: both per-k tables and the RQ6 output change, delay.csv stays."""
+    edit(root / AUDIT, lambda t: t.assign(alarms=11))
+    edit(root / S.INPUTS[1], lambda t: t.assign(git_sha="h" * 40))
+    edit(root / K.RQ6, lambda t: t.assign(passes_git_sha="h" * 40))
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda root: edit(root / AUDIT, lambda t: t.assign(alarms=11)), "not made from run_length_k.csv at HEAD"),
+    (lambda root: edit(root / S.INPUTS[1], lambda t: t.assign(note="x")), "not made from run_length_k_pairs.csv at"),
+    (passes_again, "not made from run_length_k.csv and run_length_k_pairs.csv at HEAD: run the delays again"),
+    (lambda root: edit(root / S.INPUTS[0], lambda t: t.assign(git_sha="h" * 40)), "git_sha h{40} is not a commit in"),
+    (lambda root: edit(root / S.INPUTS[0], lambda t: t.assign(git_sha="HEAD")), "git_sha HEAD is not a commit in"),
+])
+def test_run_stops_on_delays_of_other_per_k_tables(repo, change, message):
+    root, commit = repo
+    change(root)
+    commit()
+    with pytest.raises(SystemExit, match=f"delay.csv.*{message}"):
+        S.run(n_boot=0)
+    assert not tables()
+
+
+def test_run_stops_when_a_per_k_table_is_in_neither_commit(repo):
+    root, commit = repo
+    (root / AUDIT).unlink()
+    commit()
+    rev = K._git("rev-parse", "HEAD")
+    edit(root / S.INPUTS[0], lambda t: t.assign(git_sha=rev))
+    commit()
+    with pytest.raises(SystemExit, match="not made from run_length_k.csv at HEAD"):
+        S.run(n_boot=0)
+
+
+def test_run_passes_after_a_merge_into_the_run_branch(repo):
+    """The run branch merges main after the delays: delay.csv then names an older commit of the history."""
+    root, commit = repo
+    run_branch, made = K._git("branch", "--show-current"), K._git("rev-parse", "HEAD~1")
+    K._git("checkout", "-q", "-b", "other", made)
+    (root / "code.py").write_text("", encoding="utf-8")
+    commit()
+    K._git("checkout", "-q", run_branch)
+    K._git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-ff", "-m", "x", "other")
+    assert len(K._git("rev-list", "--parents", "-1", "HEAD").split()) == 3
+    S.run(n_boot=0)
+    assert len(tables()) == 9
 
 
 @pytest.mark.parametrize("rel", [*S.INPUTS, S.SPLICE, K.RQ6])
