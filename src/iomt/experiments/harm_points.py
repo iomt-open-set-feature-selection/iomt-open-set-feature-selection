@@ -677,8 +677,8 @@ def _unclear(ev, ips):
     t = _us(seg["ts"])
     repeat = np.zeros(len(seg), dtype=bool)          # data sent again: it hides nothing and moves nothing
     sent = defaultdict(set)                          # per connection, since its last SYN: (sequence number, length) of data
-    begun = defaultdict(set)                         # per connection: the sequence numbers of all its data
-    syns = set()                                     # (connection, sequence number) of the SYNs
+    begun = set()                                    # (connection, sequence number) of all data
+    ndata, syns = Counter(), defaultdict(dict)       # per connection: data segments so far; per SYN number, those not its own
     nxt, last, lost = {}, {}, []                     # per connection: the next sequence number, the time of its last segment
     for i, (sip, sport, dip, seq, n, mark) in enumerate(zip(*(seg[c].tolist() for c in (
             "src_ip", "sport", "dst_ip", "tcp_seq", "payload_len", "mark")))):
@@ -692,11 +692,12 @@ def _unclear(ev, ips):
                 continue
         if syn:
             sent[key].clear()
-            again = (key, seq) in syns
-            syns.add((key, seq))
+            again = seq in syns[key]
+            # data before the first SYN of a connection may be its own; data before a later new number is not
+            before = syns[key].setdefault(seq, ndata[key] if syns[key] else 0)
             # a late copy, or a new connection with the same numbers: data starts at ISN + 1 (the first SYN may not be
-            # captured), or this SYN was here before and data follows it, from any later byte
-            if (seq + 1) & _M in begun[key] or again and any((s - seq - 1) & _M < MAX_REWIND for s in begun[key]):
+            # captured), or this SYN was here before and there is data for it
+            if (key, (seq + 1) & _M) in begun or again and ndata[key] > before:
                 lost.append((t[i], t[i]))
         else:
             behind = (nxt[key] - seq) & _M if key in nxt else None
@@ -708,7 +709,8 @@ def _unclear(ev, ips):
                 lost.append((last.get(key, 0), t[i]))
         if n:
             sent[key].add((seq, n))
-            begun[key].add(seq)
+            begun.add((key, seq))
+            ndata[key] += 1
         nxt[key] = (seq + n + syn + fin) & _M
         last[key] = t[i]
     data = (seg["payload_len"] > 0) & (seg["mark"] & (WHOLE_OTHER | STALE_SEGMENT) == 0) & ~repeat
