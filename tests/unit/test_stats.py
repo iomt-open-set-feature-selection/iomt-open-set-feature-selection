@@ -602,6 +602,7 @@ def test_run_stops_when_a_rejected_capture_has_no_attack(repo):
     (0, "plan_sha256", "0" * 64, "delay.csv: plan_sha256"),
     (0, "a10_sha256", "0" * 64, "delay.csv: a10_sha256"),
     (0, "git_sha", "h" * 40, "delay.csv mixes commits"),
+    (0, "git_sha", None, "delay.csv mixes commits"),
     (1, "plan_sha256", "0" * 64, "run_length_k_pairs.csv: plan_sha256"),
 ])
 def test_run_stops_on_a_wrong_tag(repo, rel, column, value, message):

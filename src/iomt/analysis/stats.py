@@ -624,7 +624,7 @@ def run(n_boot=N_BOOT, jobs=4) -> None:
         for column, value in (("protocol_sha256", P.sha256()), ("plan_sha256", plan), ("a10_sha256", a10)):
             if column not in t or set(t[column]) != {value}:
                 raise SystemExit(f"{name}: {column} is not the current one")
-    if delays.git_sha.nunique() != 1:
+    if delays.git_sha.isna().any() or delays.git_sha.nunique() != 1:        # nunique leaves out a blank
         raise SystemExit("delay.csv mixes commits")
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": plan, "a10_sha256": a10, "git_sha": rev}
     rule = K._head(rev, SPLICE_RULE)
