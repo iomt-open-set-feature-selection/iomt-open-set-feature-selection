@@ -300,11 +300,15 @@ def test_the_delays_are_those_of_the_reference_with_selector_index_26(world, mon
     assert checked == 4
 
 
-def test_the_k39_arm_is_the_committed_one_and_no_table_changes(world):
+def test_the_k39_arm_is_the_committed_one_and_no_table_changes(world, monkeypatch):
+    computed = spy(monkeypatch, K, "audit_pass")
+    saved = {p: p.read_bytes() for p in K.RAW.iterdir()}                # the k = 39 passes and the rest
     before = (world / I.DELAY_CSV).read_bytes()
     committed = D.committed_csv(W.git(world, "rev-parse", "HEAD"), D.PAIRS_CSV)
     head = D.guard()["git_sha"]
     I.run(W.test_cfg(), jobs=1)
+    assert [len(c[2]) for c in computed] == [6, 6]                      # no k = 39 pass is computed again
+    assert {p: p.read_bytes() for p in K.RAW.iterdir()} == saved
     assert (world / I.DELAY_CSV).read_bytes() == before
     assert not list((world / "results").rglob("delay_reference*"))
 
