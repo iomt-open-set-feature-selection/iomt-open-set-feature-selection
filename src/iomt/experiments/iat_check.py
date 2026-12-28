@@ -5,8 +5,9 @@ cell comes from the committed stats_rq1.csv. The check is descriptive: there is 
 
     python -m iomt.experiments.iat_check run [--jobs N]    # -> results/aggregated/iat_check.csv, iat_check_rho.csv
 
-The command stops before it reads a stream unless the delay command could run, the "IAT check code," row is signed for
-this file, delay.csv and stats_rq1.csv are committed and current, and iat_check.csv does not exist.
+The command checks these points before it reads a stream. The delay command can run. The "IAT check code," row of
+this file has both signatures. delay.csv and stats_rq1.csv are committed and current. iat_check.csv does not exist.
+If one point fails, the command stops.
 
 Passes and delay checkpoints go to results/raw/iat_check, so a stopped run resumes at the same commit.
 """

@@ -91,7 +91,8 @@ def test_the_selector_index_shares_no_draws():
 
 # --- the synthetic repository -------------------------------------------------------------------
 
-ROW = "| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A10 part o). SHA-256 {}. | y | {} | none |\n"
+ROW = ("| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A10 part o). SHA-256 {}. "
+       "| y | {} | none |\n")
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
 RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10, "git_sha": "t" * 40}
 
@@ -116,6 +117,9 @@ def edit_csv(root, path, change, committed=True):
 def built(tmp_path_factory):
     """delay_world with its delays, then what this command also needs: capture ids, the statistics row, the code row."""
     root = W.build(tmp_path_factory.mktemp("built"))
+    # 20.1 has no exact binary form: both arms must read it back as the same value
+    edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(attacker_active_s="20.1"), committed=False)
+    W.commit(root)
     with pytest.MonkeyPatch.context() as mp:
         W.patch(mp, root)
         D.run(W.test_cfg(), jobs=1)
@@ -169,9 +173,11 @@ def module_changed(root):
     commit(root)
 
 
-def module_not_committed(root):
-    W.git(root, "rm", "-q", "--cached", I.MODULE)
-    W.git(root, "commit", "-q", "-m", "y")
+def never_committed(path):
+    def change(root):
+        W.git(root, "rm", "-q", "--cached", path)
+        W.git(root, "commit", "-q", "-m", "y")
+    return change
 
 
 def uncommitted(path):
@@ -205,7 +211,8 @@ GUARDS = {
     "no code row": (lambda r: changelog(r, row=""), "exactly one IAT check code row"),
     "unsigned code row": (lambda r: changelog(r, approved="A"), "not approved by A and B"),
     "module changed after the row": (module_changed, "exactly one hash"),
-    "module not committed": (module_not_committed, "iat_check.py is not committed"),
+    "module not committed": (never_committed(I.MODULE), "iat_check.py is not committed"),
+    "statistics row not at HEAD": (never_committed(I.RQ1_CSV), "stats_rq1.csv is not committed"),
     "no statistics row committed": (uncommitted(I.RQ1_CSV), "stats_rq1.csv is not committed"),
     "delays not committed": (uncommitted(I.DELAY_CSV), "delay.csv is not committed"),
     "statistics of an older A10": (column("results/aggregated/stats_rq1.csv", "a10_sha256", "0" * 64),
@@ -399,7 +406,7 @@ def test_a_missing_checkpoint_stops_the_delay_rows(tmp_path):
         I.delay_rows([spec], [])
 
 
-def test_three_jobs_give_the_same_tables_as_one(world):
+def test_two_jobs_give_the_same_tables_as_one(world):
     I.run(W.test_cfg(), jobs=1)
     one = [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)]
     for path in (I.RHO_OUT, I.OUT):
