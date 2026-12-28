@@ -223,6 +223,11 @@ GUARDS = {
                                    "stats_rq1.csv: a10_sha256 is not the current"),
     "delays of an older A10": (column("results/aggregated/delay.csv", "a10_sha256", "0" * 64),
                                "delay.csv: a10_sha256 is not the current"),
+    **{f"{path.split('/')[-1]} with another {name}": (column(path, name, "0" * 64, where=rows),
+                                                     f"{path.split('/')[-1]}: {name} is not the current")
+       for path, rows in (("results/aggregated/stats_rq1.csv", lambda t: t.index),
+                          ("results/aggregated/delay.csv", lambda t: t.index), (D.AUDIT_CSV, FULL))
+       for name in ("protocol_sha256", "plan_sha256")},
     "statistics of two commits": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40, slice(1)),
                                   "stats_rq1.csv: not exactly one git_sha"),
     "delays of two commits": (column("results/aggregated/delay.csv", "git_sha", "h" * 40, slice(1)),
@@ -358,6 +363,23 @@ def test_the_k39_arm_is_the_committed_one_and_no_table_changes(world, monkeypatc
     assert set(table.delay_git_sha) == set(output(world, I.DELAY_CSV).git_sha) != {head}
 
 
+def test_a_missing_k39_pass_stops_before_any_pass(world, monkeypatch):
+    computed = spy(monkeypatch, K, "audit_pass")
+    (K.RAW / "none__none__k39__s0.npz").unlink()
+    with pytest.raises(SystemExit, match="none__none__k39__s0.npz is missing"):
+        I.run(W.test_cfg(), jobs=1)
+    assert not computed and not (world / I.OUT).exists()
+
+
+def test_a_device_with_too_few_expected_alarms_is_not_confirmed(world):
+    """The minimum comes from the protocol: one above every E of the world marks each row."""
+    audit = pd.read_csv(world / D.AUDIT_CSV)
+    cfg = W.test_cfg()
+    cfg["validity"]["min_alarms_for_audit"] = int(audit.expected_alarms.max()) + 1
+    I.run(cfg, jobs=1)
+    assert output(world, I.RHO_OUT).not_confirmed.tolist() == [True, True]
+
+
 # --- 8: a k = 39 seed that did not reach its calibration ----------------------------------------
 
 def test_a_false_in_the_committed_k39_rows_stays_false(world):
@@ -435,6 +457,16 @@ def test_a_run_stopped_between_its_two_tables_resumes(world, monkeypatch):
     assert (world / I.RHO_OUT).exists() and not (world / I.OUT).exists()
     I.run(W.test_cfg(), jobs=1)
     assert [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)] == unbroken
+
+
+def test_a_checkpoint_of_other_inputs_is_computed_again(world, monkeypatch):
+    I.run(W.test_cfg(), jobs=1)
+    for path in (I.RHO_OUT, I.OUT):
+        (world / path).unlink()
+    monkeypatch.setattr(I, "SELECTOR_INDEX", 27)                        # same commit and passes, other random draws
+    units = spy(monkeypatch, D, "run_unit")
+    I.run(W.test_cfg(), jobs=1)
+    assert [u[0]["selector_index"] for u in units] == [27, 27]
 
 
 def test_a_missing_checkpoint_stops_the_delay_rows(tmp_path):
