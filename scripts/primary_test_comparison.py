@@ -453,10 +453,11 @@ def ceiling_case(vers, cfg) -> list[dict]:
             got = {"primary": (1, count(V.prepare(b_runs(delays, pairs, a))))}
         else:
             got = {"primary": (1, count(V.attack_rho(delays, pairs, a, cfg))),
-                   "activity censoring": (1 if version == "A_before" else 5,
-                                          count(V.attack_rho(delays, pairs, a, cfg, activity=True)))}
+                   "activity censoring": (5, count(V.attack_rho(delays, pairs, a, cfg, activity=True)))}
+        # known: A_before has no activity limit in the ceiling. Any other wrong count fails the run.
         rows += [{"case": case, "version": version, "cell": 0, "quantity": q, "expected": want, "got": n,
-                  "ok": want == n} for q, (want, n) in got.items()]
+                  "ok": want == n, "known": (version, q, n) == ("A_before", "activity censoring", 1)}
+                 for q, (want, n) in got.items()]
     return rows
 
 
@@ -556,6 +557,13 @@ def ceilings_in(rows) -> dict:
     return {name: int(hit.sum()) for name, hit in out.items() if hit.any()}
 
 
+def pair_rows(rhos) -> dict:
+    """version -> its pair rows under common names, indexed for the comparison."""
+    key = ["detector", "selector", "family", "k", "attack_id"]
+    return {name: (t if name == "B" else t.rename(columns=PAIR_NAMES)).set_index(key)[PAIR_COLUMNS].sort_index()
+            for name, t in rhos.items()}
+
+
 def seeds_dataset(vers, cfg, i) -> tuple[dict, dict]:
     """random_world through attack_rho and prepare: (rho per version, its rows indexed for the comparison)."""
     from test_statistics_reference import random_world
@@ -565,10 +573,7 @@ def seeds_dataset(vers, cfg, i) -> tuple[dict, dict]:
         np.random.SeedSequence([SEED, list(SETTINGS).index("seeds"), i])))
     rhos = {name: V.prepare(b_runs(delays, pairs, attacks)) if name == "B"
             else V.attack_rho(delays, pairs, attacks, cfg) for name, V in vers.items()}
-    key = ["detector", "selector", "family", "k", "attack_id"]
-    rows = {name: (t if name == "B" else t.rename(columns=PAIR_NAMES)).set_index(key)[PAIR_COLUMNS].sort_index()
-            for name, t in rhos.items()}
-    return rhos, rows
+    return rhos, pair_rows(rhos)
 
 
 # --- the run -----------------------------------------------------------------------------------
@@ -657,7 +662,10 @@ def chunk(task) -> dict:
 
 
 def bad_inputs(vers, cfg) -> list[tuple]:
-    """(input, {version: "refused" or "accepted"}) for eight faults and the input without a fault."""
+    """(input, {version: "refused" or "accepted"}, {pair: result}) for eight faults and the input without a fault.
+
+    The result of two versions that accept an input is the first difference of each quantity. On the grid that is not
+    30 cells it has no class, because the class conditions need 30."""
     from test_stats import world
 
     delays, pairs, attacks = world(cfg)
@@ -677,44 +685,55 @@ def bad_inputs(vers, cfg) -> list[tuple]:
     fewer = copy.deepcopy(cfg)
     fewer["selection"]["k_grid"] = [39, 30, 24]
 
-    def word(f):
-        try:
-            f()
-        except Exception:       # any stop of the version counts as a refusal; "no fault" shows the call works
-            return "refused"
-        return "accepted"
+    def outcome(fault, make, c=cfg, with_rows=False):
+        rhos = {}
+        for name, V in vers.items():
+            try:
+                rho = make(name, V)
+                V.primary(b_pairs(rho), c) if name == "B" else V.primary(rho, c, n_boot=0)
+            except Exception:   # any stop of the version counts as a refusal; "no fault" shows the call works
+                continue
+            rhos[name] = rho
+        both = [tables({name: vers[name] for name in rhos}, rhos, c, 0)] + ([pair_rows(rhos)] if with_rows else [])
+        results = {}
+        for x, y in PAIRS:
+            if x in rhos and y in rhos:
+                first = {}
+                for d in (d for t in both for d in compare(t[x], t[y], (x, y))):
+                    first.setdefault(d["quantity"], d if c is cfg else d | {"class": ""})
+                results[f"{x}/{y}"] = list(first.values())
+        return fault, {name: "accepted" if name in rhos else "refused" for name in vers}, results
 
-    def on_delays(name, V, d):
-        if name == "B":
-            V.BOOTSTRAPS = 1
-            return lambda: V.primary(V.prepare(b_runs(d, pairs, attacks)), cfg)
-        return lambda: V.primary(V.attack_rho(d, pairs, attacks, cfg), cfg, n_boot=0)
-
-    def on_rho(name, V, rho, c):
-        if name == "B":
-            V.BOOTSTRAPS = 1
-            return lambda: V.primary(b_pairs(rho), c)
-        return lambda: V.primary(rho, c, n_boot=0)
-
-    out = [(fault, {n: word(on_delays(n, V, d)) for n, V in vers.items()}) for fault, d in faults.items()]
+    vers["B"].BOOTSTRAPS = 1
+    out = [outcome(fault, lambda name, V: V.prepare(b_runs(d, pairs, attacks)) if name == "B"
+                   else V.attack_rho(d, pairs, attacks, cfg), with_rows=True) for fault, d in faults.items()]
     rho = vers["A_before"].attack_rho(delays, pairs, attacks, cfg)
     twice = pd.concat([rho, rho[(rho.detector == "conformal_e") & (rho.family == "recon")].iloc[[0]]])
-    out.append(("duplicate attack in a cell", {n: word(on_rho(n, V, twice, cfg)) for n, V in vers.items()}))
-    out.append(("grid that is not 30 cells", {n: word(on_rho(n, V, rho, fewer)) for n, V in vers.items()}))
+    out.append(outcome("duplicate attack in a cell", lambda *_: twice))
+    out.append(outcome("grid that is not 30 cells", lambda *_: rho, fewer))
     return out
 
 
-def failures(total, hand, repeat_ok) -> list[str]:
+def result_words(found) -> str:
+    """The differences of one pair on one bad input. A difference without a class word has no class."""
+    return ", ".join(d["quantity"] + (f", {d['class']}" if d["class"] in CLASSES else "")
+                     + f" ({d['x']} against {d['y']})" for d in found) or "equal"
+
+
+def failures(total, hand, repeat_ok, bad) -> list[str]:
     out = []
     n = sum(v[0] for key, v in total["counts"].items() if key.endswith(f"|{UNEXPLAINED}"))
     if n:
         out.append(f"{n:,} {UNEXPLAINED} differences")
-    wrong = sum(not r["ok"] for r in hand)
+    wrong = sum(not r["ok"] and not r.get("known") for r in hand)
     if wrong:
         out.append(f"{wrong} hand case values are wrong")
     missing = [c for c in REQUIRED if not total["seen"].get(c)]
     if missing:
         out.append(f"required cases that never occurred: {', '.join(missing)}")
+    if any("refused" in words.values() or any(d["class"] == UNEXPLAINED for found in results.values() for d in found)
+           for fault, words, results in bad if fault == "no fault"):
+        out.append("the versions do not agree on the input without a fault")
     if not repeat_ok:
         out.append("the same chunk computed twice gives another output")
     return out
@@ -755,20 +774,46 @@ def report(total, hand, bad, failed, counts_csv, decisions_csv) -> str:
     hands = {}
     for r in hand:
         key = (r["case"], r["version"])
-        hands[key] = hands.get(key, True) and r["ok"]
+        word = "yes" if r["ok"] else "NO, known defect" if r.get("known") else "NO"
+        hands[key] = max(hands.get(key, "yes"), word, key=("yes", "NO, known defect", "NO").index)
     shares = []
     for setting, label, i in (("null", "datasets with a difference in any cell (a false one)", 1),
                               ("margin", "datasets with an equivalence in any cell (a false one)", 2),
                               ("effect", "cells with a confirmed difference", 3)):
         for key, values in total["shares"].items():
             if key.startswith(setting + "|"):
-                shares.append((setting, key.split("|")[1], label, f"{values[i] / values[0]:.4f}"))
+                p = values[i] / values[0]
+                error = "-" if setting == "effect" else f"{math.sqrt(p * (1 - p) / values[0]):.4f}"
+                shares.append((setting, key.split("|")[1], label, f"{p:.4f}", error))
+    alike = {setting: len({row[3] for row in shares if row[0] == setting}) == 1 for setting in CENTRE}
     names = list(bad[0][1])
+    bad_rows = [(fault, *(words[n] for n in names),
+                 "; ".join(f"{pair}: {result_words(found)}" for pair, found in results.items()) or "-")
+                for fault, words, results in bad]
+    known = {r["version"]: r["got"] for r in hand if (r["case"], r["quantity"]) == ("13 ceiling", "activity censoring")}
+    differences = [(*key, f"{n:,}", first) for key, (n, first) in sorted(diffs.items())]
+    if any(r.get("known") for r in hand):
+        differences.append(("A_before/A_after", "attacks with a low ceiling, 8(g)", "known defect of A_before", 1,
+                            f"hand case 13 ceiling: {known['A_before']} against {known.get('A_after', 5)}"))
+    notes = f"""
+The values of null and margin are estimates from {SETTINGS["null"][0]:,} datasets each.
+"""
+    if alike["null"] and alike["margin"]:
+        notes += """
+In null, margin and effect, each cell has 31 pairs without censoring, zeros or ties. So every cell is testable, and the
+two Holm rules cannot differ. The equal error rates hold by construction. They are no evidence for a choice between the
+versions.
+"""
+    if alike["effect"]:
+        notes += """
+Each version confirms the same share of cells in effect. This setting does not separate the versions.
+"""
     text = f"""# Primary test: comparison of the versions on synthetic data
 
 Synthetic data only. `scripts/primary_test_comparison.py` writes this file; do not edit it.
 
-Result: {"; ".join(failed) if failed else "every difference has a class, and every hand case holds"}.
+Result: {"; ".join(failed) if failed else "every difference in the hand cases and random settings has a class. "
+         "Every hand case holds, except the ceiling count of A_before under activity censoring"}.
 
 ## Versions
 
@@ -778,7 +823,9 @@ Python {platform.python_version()}, numpy {np.__version__}, scipy {scipy.__versi
 protocol.yaml SHA-256 `{P.sha256()}`.
 
 Command: `python scripts/primary_test_comparison.py`. Seed: `SeedSequence([{SEED}, setting, dataset])`, indexes from 0.
-The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0] - 1}.
+The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0] - 1}. The script draws one observable
+time per attack, at or near 1.25 times a delay at k = 39. So the ceiling falls on, above and below the limit 1.25.
+The script copies `matched` from the input to B. The equality of `matched` says nothing about B.
 
 ## Data
 
@@ -786,18 +833,22 @@ The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0
 
 The first {INTERVALS} corner datasets and hand case 10 have bootstrap intervals. Elsewhere the script compares no
 interval: A uses `n_boot=0` and B uses one draw. Floats agree to a relative {TOL}. Counts, flags, decisions and words
-agree exactly.
+agree exactly. The versions call the same scipy function, and the script sends equal series to it once.
 
 A writes no claim. The script derives it from the decisions of A with the claim table of A10.
 
+A gives no estimate and no decision for a rerun. For A_after, the script derives them from the attainable p, the Holm
+value and A's own estimate function. A_before gives no attainable p for a rerun. So the script compares the testability,
+decisions and claims of the reruns only between A_after and B.
+
 A pair compares only the columns that both sides have. These columns can be on one side only:
 {", ".join(sorted(ONE_SIDED))}.
-No pair compares B's columns `n_unmatched` and `method`.
+No pair compares `{"`, `".join(NOT_COMPARED["A_after"])}` of A_after, or `{"` and `".join(NOT_COMPARED["B"])}` of B.
+B's reruns also give counts, zeros, ties, quartiles and an interval. No pair compares these rerun columns.
 
 ## Differences
 
-{_table(["Versions", "Quantity", "Class", "Values", "First example"],
-        [(*key, f"{n:,}", first) for key, (n, first) in sorted(diffs.items())]) if diffs else "None."}
+{_table(["Versions", "Quantity", "Class", "Values", "First example"], differences) if differences else "None."}
 
 ## Classes
 
@@ -811,15 +862,18 @@ computes itself. A_before has no attainable p for the reruns, so the rerun flags
 
 The script takes each expected value from arithmetic.
 
-{_table(["Case", "Version", "Holds"], [(*key, "yes" if ok else "NO") for key, ok in hands.items()])}
+{_table(["Case", "Version", "Holds"], [(*key, word) for key, word in hands.items()])}
 """
     ceiling = [(r["version"], r["quantity"], r["expected"], r["got"]) for r in hand if r["case"].startswith("13 ")]
     text += f"""
 Case 13 counts the recon attacks with a ceiling below 1.25. It reads the attack times of `results/stage1/attacks.csv`.
 
 {_table(["Version", "Count", "Expected", "Got"], ceiling)}
+
+A9 section 8(g) also limits the ceiling with the end of the attacker activity. A_before does not apply this limit.
+This is a known defect of A_before. B has no activity censoring.
 """
-    wrong = [r for r in hand if not r["ok"]]
+    wrong = [r for r in hand if not r["ok"] and not r.get("known")]
     if wrong:
         text += "\n" + _table(["Case", "Version", "Cell", "Quantity", "Expected", "Got"],
                               [(r["case"], r["version"], r["cell"], r["quantity"], r["expected"], r["got"])
@@ -827,14 +881,24 @@ Case 13 counts the recon attacks with a ceiling below 1.25. It reads the attack 
     text += f"""
 ## Random settings
 
-{_table(["Setting", "Version", "Share of", "Value"], shares)}
-
+{_table(["Setting", "Version", "Share of", "Value", "Standard error"], shares)}
+{notes}
 Corner datasets reach these cases (cells per shape, matched pairs per censoring type):
-{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in REQUIRED)}.
+{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in REQUIRED if c not in CEILINGS)}.
+
+The setting "seeds" reaches these ceilings (pairs of attack and arm, over all detectors):
+{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in CEILINGS)}. They are at 1.25, below 1.25, and below 1.25 only
+because of the floor to 10 s.
 
 ## Bad input (no verdict)
 
-{_table(["Input", *names], [(fault, *(words[n] for n in names)) for fault, words in bad])}
+Two versions can accept the same input and give different results. The last column shows the first values that differ.
+A class name follows a quantity if the difference has a class.
+
+{_table(["Input", *names, "Results of the versions that accept it"], bad_rows)}
+
+For a delay later than the censoring value, A uses the censoring value and B keeps the delay. This input does not occur
+in real tables. The delay code writes such a delay as blank (`src/iomt/experiments/delay.py`, lines 115 to 117).
 
 ## Files
 
@@ -887,7 +951,7 @@ def pilot(jobs, hand, total, bad) -> list[str]:
     for task, part, _, _ in results:
         merge(total, part)
     again = compute(*tasks[0][1:])
-    failed = failures(total, hand, json.dumps(again) == json.dumps(results[0][1]))
+    failed = failures(total, hand, json.dumps(again) == json.dumps(results[0][1]), bad)
 
     print("\nDifferences (versions, quantity, class: values; first example)")
     for (name, quantity, cls), (n, first) in sorted(summed(total).items()):
@@ -895,14 +959,18 @@ def pilot(jobs, hand, total, bad) -> list[str]:
     print("\nHand cases")
     for r in hand:
         if not r["ok"]:
-            print(f"  WRONG {r['case']} {r['version']} cell {r['cell']} {r['quantity']}: {r['expected']} != {r['got']}")
+            word = "KNOWN DEFECT" if r.get("known") else "WRONG"
+            print(f"  {word} {r['case']} {r['version']} cell {r['cell']} {r['quantity']}: "
+                  f"{r['expected']} != {r['got']}")
     print(f"  {sum(r['ok'] for r in hand)} of {len(hand)} values hold")
     for r in hand:
         if r["case"].startswith("13 "):
             print(f"  13 ceiling, {r['version']}, {r['quantity']}: {r['got']}")
     print("\nBad input")
-    for fault, words in bad:
+    for fault, words, pair_results in bad:
         print(f"  {fault}: " + ", ".join(f"{n} {w}" for n, w in words.items()))
+        for pair, found in pair_results.items():
+            print(f"    {pair}: {result_words(found)}")
     cells = {(d[0], d[1], d[2], d[3], d[4]) for d in total["decisions"]}
     print(f"\n{len(total['decisions']):,} rows with another decision or claim, {len(cells):,} cells over all pairs")
     for cell in sorted(cells):
@@ -913,7 +981,7 @@ def pilot(jobs, hand, total, bad) -> list[str]:
         per = float(np.mean([s for task, _, s, _ in results if task[0] == label]))
         cpu += per * full
         print(f"  {label}: {per:.2f} s per dataset, {full:,} in the full run")
-    print(f"  full run at 20 processes: about {cpu / 20 / 60:.0f} min ({cpu / 3600:.1f} process-hours)")
+    print(f"  full run at 14 processes: at least {cpu / 14 / 60:.0f} min ({cpu / 3600:.1f} process-hours)")
     print(f"  peak memory per process: {max(m for *_, m in results):.0f} MB")
     return failed
 
@@ -960,7 +1028,7 @@ def main(argv=None):
             repeat_ok = json.dumps(again.result()) == json.dumps(parts[0])
         for part in parts:
             merge(total, part)
-        failed = failures(total, hand, repeat_ok)
+        failed = failures(total, hand, repeat_ok, bad)
         counts_csv, decisions_csv = csv_bytes(total)
         md = report(total, hand, bad, failed, counts_csv, decisions_csv).encode()
         OUT.parent.mkdir(parents=True, exist_ok=True)

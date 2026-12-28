@@ -183,6 +183,9 @@ def test_the_shared_settings_centre_on_their_inflation(cfg):
         rho = C.random_rho(np.random.default_rng(1), setting, cfg)
         assert rho.matched.all() and not (rho.censored_k | rho.censored_39).any()
         assert abs(np.log(rho.rho).mean() - centre) < 0.05
+        for shift in (0, C.MARGIN, -C.MARGIN):          # no zero and no tie, so every cell is testable
+            size = np.abs(np.round(np.log(rho.rho) + shift, 12))
+            assert (size > 0).all() and not pd.concat([rho.selector, rho.k, size], axis=1).duplicated().any()
 
 
 @pytest.mark.parametrize("estimate, claim", [
@@ -237,12 +240,18 @@ def test_a_stopped_run_keeps_each_finished_unit(tmp_path):
 def test_each_reason_to_fail():
     ok = {"counts": {"A_after|B|p_diff_holm|" + C.UNTESTED: [3, 0.0, ""]}, "seen": dict.fromkeys(C.REQUIRED, 1)}
     hand = [{"case": "c", "version": "B", "quantity": "n", "ok": True}]
-    assert C.failures(ok, hand, True) == []
+    late = {"quantity": "d_k", "class": C.UNEXPLAINED, "x": 1, "y": 2}
+    holm = late | {"class": C.HOLM}
+    good = [("no fault", {"B": "accepted"}, {"A_after/B": [holm]}), ("late", {}, {"A_after/B": [late]})]
+    assert C.failures(ok, hand, True, good) == []
+    assert "without a fault" in C.failures(ok, hand, True, [("no fault", {}, {"A_after/B": [late]})])[0]
+    assert "without a fault" in C.failures(ok, hand, True, [("no fault", {"B": "refused"}, {})])[0]
+    assert C.failures(ok, [dict(hand[0], ok=False, known=True)], True, good) == []
     bad = dict(ok, counts={"A_after|B|p_diff|unexplained": [1, 0.1, "corner 0"]})
-    assert "unexplained" in C.failures(bad, hand, True)[0]
-    assert "hand case" in C.failures(ok, [dict(hand[0], ok=False)], True)[0]
-    assert "never occurred" in C.failures(dict(ok, seen={}), hand, True)[0]
-    assert "twice" in C.failures(ok, hand, False)[0]
+    assert "unexplained" in C.failures(bad, hand, True, good)[0]
+    assert "hand case" in C.failures(ok, [dict(hand[0], ok=False)], True, good)[0]
+    assert "never occurred" in C.failures(dict(ok, seen={}), hand, True, good)[0]
+    assert "twice" in C.failures(ok, hand, False, good)[0]
 
 
 def test_the_full_run_stops_without_the_holm_commit(monkeypatch):
@@ -280,10 +289,21 @@ def test_the_report_lists_each_difference_and_both_files(monkeypatch):
     assert len(decisions_csv.decode().splitlines()) == 3
     hand = [{"case": "c", "version": "B", "cell": 0, "quantity": "n", "expected": 1, "got": 2, "ok": False},
             {"case": "13 ceiling", "version": "arithmetic", "cell": 0, "quantity": "primary", "expected": 1, "got": 1,
-             "ok": True}]
-    text = C.report(total, hand, [("missing seed", {"B": "refused"})], ["x failed"], counts_csv, decisions_csv)
-    for part in ("Result: x failed.", "hl_rho", "| c | B | NO |", "| c | B | 0 | n | 1 | 2 |", "| arithmetic | primary | 1 | 1 |", "| 0.2500 |",
-                 "| 0.5000 |", "| 0.7500 |", "| missing seed | refused |", C.hashlib.sha256(counts_csv).hexdigest(),
+             "ok": True},
+            {"case": "13 ceiling", "version": "A_before", "cell": 0, "quantity": "activity censoring", "expected": 5,
+             "got": 1, "ok": False, "known": True}]
+    found = [{"quantity": "d_k", "class": C.UNEXPLAINED, "x": 1, "y": 2},
+             {"quantity": "p", "class": C.HOLM, "x": 3, "y": 4}]
+    bad = [("missing seed", {"B": "refused"}, {}), ("late delay", {"B": "accepted"}, {"A_after/B": found})]
+    text = C.report(total, hand, bad, ["x failed"], counts_csv, decisions_csv)
+    for part in ("Result: x failed.", "hl_rho", "| c | B | NO |", "| c | B | 0 | n | 1 | 2 |",
+                 "| arithmetic | primary | 1 | 1 |", "| 0.2500 | 0.2165 |", "| 0.5000 | 0.2500 |", "| 0.7500 | - |",
+                 "| missing seed | refused | - |",
+                 "| late delay | accepted | A_after/B: d_k (1 against 2), p, holm_p1 (3 against 4) |",
+                 "| 13 ceiling | A_before | NO, known defect |", "| hand case 13 ceiling: 1 against 5 |",
+                 "known defect of A_before", "hold by construction", "no evidence for a choice",
+                 "does not separate the versions", "copies `matched` from the input", "min_p_device", "n_unmatched",
+                 "src/iomt/experiments/delay.py", C.hashlib.sha256(counts_csv).hexdigest(),
                  C.hashlib.sha256(decisions_csv).hexdigest()):
         assert part in text, part
 
@@ -461,3 +481,49 @@ def test_the_seeds_setting_reaches_the_floor_and_the_limit_of_the_ceiling(vers, 
     assert exact.any() and by_floor.any() and (low & ~by_floor).any() and not low.all()
     assert seen["seen"] == dict(zip(C.CEILINGS, (exact.sum(), low.sum(), by_floor.sum())))
     assert set(seen["seen"]) <= set(C.REQUIRED)
+
+
+def test_only_the_known_defect_of_a_before_does_not_hold(hand):
+    ceiling = {(r["version"], r["quantity"]): (r["expected"], r["got"], r["ok"], r.get("known", False))
+               for r in hand[0] if r["case"] == "13 ceiling"}
+    assert ceiling["A_before", "activity censoring"] == (5, 1, False, True)
+    assert ceiling["A_after", "activity censoring"] == (5, 5, True, False)
+    assert [r["version"] for r in hand[0] if r.get("known")] == ["A_before"]
+
+
+def test_the_report_does_not_call_equal_rates_a_construction_if_they_differ(monkeypatch):
+    monkeypatch.setattr(C.K, "_git", lambda *a: "blob")
+    total = C.empty()
+    C.merge(total, C.empty() | {"shares": {f"{s}|{v}": [4, n, n, 4.0] for s in ("null", "margin", "effect")
+                                           for v, n in (("A_after", 1), ("B", 2))}})
+    assert "hold by construction" not in C.report(total, [], [("no fault", {"B": "accepted"}, {})], [], b"", b"")
+
+
+@pytest.fixture(scope="module")
+def bad(vers, cfg):
+    return {fault: (words, results) for fault, words, results in C.bad_inputs(vers, cfg)}
+
+
+def test_the_versions_refuse_or_accept_each_fault(bad):
+    accepted = {fault: [v for v, word in words.items() if word == "accepted"] for fault, (words, _) in bad.items()}
+    every, a = ["A_before", "A_after", "B"], ["A_before", "A_after"]
+    assert accepted == {
+        "no fault": every, "missing seed": [], "duplicate row": [], "no k = 39 arm": [],
+        "one arm missing at one k": ["B"], "two censoring values": [], "delay later than the censoring value": every,
+        "duplicate attack in a cell": a, "grid that is not 30 cells": a}
+
+
+def test_an_accepted_fault_shows_the_quantities_that_differ(bad):
+    shown = {fault: {pair: C.result_words(found) for pair, found in results.items()}
+             for fault, (_, results) in bad.items()}
+    plain = shown["no fault"]
+    assert plain["A_before/B"] == plain["A_after/B"] == "equal"
+    assert plain["A_before/A_after"].startswith("p_device_holm, holm_p1 (")
+    assert plain["A_before/A_after"].count("(") == 1
+    late = shown["delay later than the censoring value"]
+    assert late["A_before/A_after"].count("(") == 1
+    for pair in ("A_before/B", "A_after/B"):
+        assert "d_k (696.0 against 736.0)" in late[pair] and "cens_k (True against False)" in late[pair]
+    assert not any(d["class"] for d in bad["grid that is not 30 cells"][1]["A_before/A_after"])
+    assert bad["missing seed"][1] == bad["one arm missing at one k"][1] == {}
+    assert list(bad["duplicate attack in a cell"][1]) == ["A_before/A_after"]
