@@ -314,3 +314,71 @@ def test_equal_series_go_to_scipy_once(vers, monkeypatch):
             got = test(d, alternative)
             assert (got[0] if name == "B" else got) == wilcoxon(d, method="exact", alternative=alternative).pvalue
     assert calls == [6, 6, 6]
+
+
+def test_a_missing_cell_is_in_the_counts_file():
+    total, a = C.empty(), table("new")
+    C.tally(total, "corner", 7, NEW, a, a.iloc[:29])
+    C.tally(total, "corner", 8, NEW, a, a)
+    rows = pd.read_csv(io.BytesIO(C.csv_bytes(total)[0])).set_index("quantity")
+    assert rows.loc["rows", ["n_compared", "n_different", "class"]].tolist() == [60, 1, C.UNEXPLAINED]
+    assert rows.loc["p_diff", "n_compared"] == 30               # dataset 7 stops at its rows
+
+
+def test_the_devices_have_the_recon_attacks_of_attacks_csv():
+    a = pd.read_csv(C.STAGE1 / "attacks.csv")
+    a = a[(a.family == "recon") & a["counts"]]
+    assert sorted(a.groupby("device_id").size(), reverse=True) == list(C.SIZES)
+
+
+@pytest.mark.parametrize("folder", ["src", "scripts", "protocol", "tests"])
+def test_the_full_run_needs_clean_folders(monkeypatch, folder):
+    def git(*args):
+        return f" M {folder}/x" if args[0] == "status" and folder in args else ""
+
+    monkeypatch.setattr(C.K, "_git", git)
+    monkeypatch.setattr(C, "versions", lambda: pytest.fail("the run started"))
+    with pytest.raises(SystemExit, match="commit"):
+        C.main([])
+
+
+def test_the_tag_holds_the_python_version(monkeypatch):
+    tag = C.run_tag()
+    assert C.run_tag() == tag
+    monkeypatch.setattr(C.platform, "python_version", lambda: "9.9.9")
+    assert C.run_tag() != tag
+
+
+@pytest.fixture(scope="module")
+def hand(vers, cfg):
+    """The hand cases on the committed versions: (rows, counts)."""
+    part = C.empty()
+    return C.run_hand(vers, cfg, part), part
+
+
+def test_the_examples_name_the_hand_case(hand):
+    assert hand[1]["counts"][f"A_before/B|hand|reject_diff|{C.HOLM}"][2].startswith(
+        "hand case 11 Holm, diff, weak cell of 10, cell benign_variance/18")
+    assert {d[2] for d in hand[1]["decisions"]} >= {"11 Holm, diff, weak cell of 10"}
+
+
+def test_the_versions_give_the_answers_of_the_hand_cases(hand):
+    assert {r["version"] for r in hand[0]} == {"A_before", "A_after", "B", "arithmetic"}
+    assert [r for r in hand[0] if not r["ok"] and not r.get("known")] == []
+    assert not [key for key in hand[1]["counts"] if key.endswith(C.UNEXPLAINED)]
+
+
+def test_a_wrong_hand_case_value_is_reported(vers, cfg, monkeypatch):
+    first = C.hand_cases()[:1]
+    first[0][3]["all"][0]["p_diff"] = 0.5
+    monkeypatch.setattr(C, "hand_cases", lambda: first)
+    wrong = [(r["version"], r["quantity"]) for r in C.run_hand(vers, cfg, C.empty()) if not r["ok"] and not r.get("known")]
+    assert wrong == [(v, "p_diff") for v in ("A_before", "A_after", "B")]
+
+
+def test_check_sources_stops_on_another_changed_file(monkeypatch):
+    monkeypatch.setattr(C.K, "_git", lambda *a: C.A_PATH)
+    C.check_sources()
+    monkeypatch.setattr(C.K, "_git", lambda *a: f"{C.A_PATH}\nsrc/iomt/protocol.py")
+    with pytest.raises(SystemExit, match="src/iomt/protocol.py"):
+        C.check_sources()

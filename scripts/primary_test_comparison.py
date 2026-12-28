@@ -50,7 +50,7 @@ SEED = 20260101
 TOL = 1e-9                          # relative, floats only
 MARGIN = np.log(1.25)
 THRESHOLD = 0.05 / 30               # A9 section 7
-SIZES = (8, 6, 5, 4, 3, 2, 2, 1)    # attacks per synthetic device, 31 in total as in recon
+SIZES = (5, 5, 4, 4, 4, 3, 3, 3)    # recon attacks per device in attacks.csv, 31 in total
 SETTINGS = {"corner": (4000, 50), "null": (2000, 50), "margin": (2000, 50), "effect": (1000, 50),
             "seeds": (400, 20)}     # (datasets, datasets per checkpoint), fixed before the run
 INTERVALS = 200                     # corner datasets with bootstrap intervals
@@ -372,7 +372,7 @@ def run_hand(vers, cfg, part) -> list[dict]:
         rows.append({"case": case, "version": version, "cell": cell, "quantity": quantity, "expected": expected,
                      "got": _plain(got), "ok": bool(same(expected, got))})
 
-    for number, (name, cells, n_boot, expected) in enumerate(hand_cases()):
+    for name, cells, n_boot, expected in hand_cases():
         out = tables(vers, cells_to_rho(cells, cfg), cfg, n_boot)
         for version, t in out.items():
             for group in GROUPS[version]:
@@ -381,7 +381,7 @@ def run_hand(vers, cfg, part) -> list[dict]:
                         check(name, version, cell, quantity, value, t[quantity].iloc[cell])
         for x, y in PAIRS:
             if x in out and y in out:
-                tally(part, "hand", number, (x, y), out[x], out[y])
+                tally(part, "hand", name, (x, y), out[x], out[y])
     return rows + ceiling_case(vers, cfg)
 
 
@@ -466,7 +466,7 @@ def random_rho(rng, setting, cfg) -> pd.DataFrame:
                 low, high = (1, 5) if shape == "n1_4" else (5, 14)
                 matched = np.isin(np.arange(n), rng.choice(n, rng.integers(low, high), replace=False))
             elif shape == "one_device":
-                matched = code == rng.integers(3)       # the three devices with at least 5 attacks
+                matched = code == rng.integers(2)       # the two devices with 5 attacks
             kind = rng.choice(["none", "k", "39", "both", "mixed"])
             share = rng.choice([0.1, 0.3, 0.7])
             hit = rng.random(n) < share
@@ -545,13 +545,15 @@ def merge(total, part) -> None:
 def tally(total, setting, dataset, pair, x, y) -> None:
     name = "/".join(pair)
     part = empty()
-    part["compared"] = {f"{name}|{setting}|{c}": len(x) for c in x.columns if c in y.columns}
+    same_rows = not len(x.index.symmetric_difference(y.index))      # else compare() stops at the rows
+    part["compared"] = {f"{name}|{setting}|rows": len(x.index.union(y.index))} | {
+        f"{name}|{setting}|{c}": len(x) for c in x.columns if c in y.columns and same_rows}
     for d in compare(x, y, pair):
         cell, a, b = [_plain(v) for v in d["cell"]], d["x"], d["y"]
         gap = None
         if not isinstance(a, str) and math.isfinite(a) and math.isfinite(b):
             gap = float(abs(a - b))
-        example = f"{setting} dataset {dataset}, cell {'/'.join(map(str, cell))}: {a!r} against {b!r}"
+        example = f"{setting} {'case' if setting == 'hand' else 'dataset'} {dataset}, cell {'/'.join(map(str, cell))}: {a!r} against {b!r}"
         merge(part, empty() | {"counts": {f"{name}|{setting}|{d['quantity']}|{d['class']}": [1, gap, example]}})
         if d["quantity"] in ("reject_diff", "reject_equiv", "claim"):
             part["decisions"].append([name, setting, dataset, *cell, d["quantity"], a, b, d["class"]])
@@ -863,6 +865,16 @@ def pilot(jobs, hand, total, bad) -> list[str]:
     return failed
 
 
+def run_tag() -> str:
+    """The hash of everything that decides a stored chunk. main() stops on uncommitted code."""
+    inputs = [Path(__file__), *(ROOT / "tests" / "unit" / f"{n}.py" for n in
+                                ("test_stats", "test_statistics_reference", "statistics_reference")),
+              STAGE1 / "attacks.csv"]
+    return hashlib.sha256(b"".join(p.read_bytes() for p in inputs) + " ".join(
+        [A_BEFORE, A_AFTER, B_SHA, P.sha256(), platform.python_version(), np.__version__, scipy.__version__,
+         pd.__version__]).encode()).hexdigest()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--jobs", type=int, default=20)
@@ -872,8 +884,9 @@ def main(argv=None):
         raise SystemExit("A_AFTER is not set. Set it to the full SHA of the Holm commit on a/statistics.")
     print(sys.executable)
     check_sources()
-    if not args.pilot and K._git("status", "--porcelain", "--untracked-files=all", "--", "src", "scripts"):
-        raise SystemExit("commit src and scripts first: the report names the commits")
+    folders = ("src", "scripts", "protocol", "tests")
+    if not args.pilot and K._git("status", "--porcelain", "--untracked-files=all", "--", *folders):
+        raise SystemExit(f"commit {', '.join(folders)} first: the report names the commits")
     cfg, vers = P.load(), versions()
     print(f"versions: {', '.join(vers)}" + ("" if A_AFTER else " (A_AFTER is not set)"))
     total = empty()
@@ -882,12 +895,7 @@ def main(argv=None):
     if args.pilot:
         failed = pilot(args.jobs, hand, total, bad)
     else:
-        inputs = [Path(__file__), *(ROOT / "tests" / "unit" / f"{n}.py" for n in
-                                    ("test_stats", "test_statistics_reference", "statistics_reference")),
-                  STAGE1 / "attacks.csv"]
-        tag = hashlib.sha256(b"".join(p.read_bytes() for p in inputs) + " ".join(
-            [A_BEFORE, A_AFTER, B_SHA, P.sha256(), np.__version__, scipy.__version__, pd.__version__]).encode()
-        ).hexdigest()
+        tag = run_tag()
         RAW.mkdir(parents=True, exist_ok=True)
         tasks = [(s, i, min(i + size, n), tag) for s, (n, size) in SETTINGS.items() for i in range(0, n, size)]
         with ProcessPoolExecutor(args.jobs) as pool:
