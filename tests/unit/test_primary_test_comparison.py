@@ -1,0 +1,236 @@
+"""Known answers for scripts/primary_test_comparison.py: the classes, the claim table, the random cells, the resume.
+
+Hand-made tables only; no version is loaded and git is not called."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+import primary_test_comparison as C  # noqa: E402
+
+OLD, NEW = ("A_before", "B"), ("A_after", "B")
+INDEX = pd.MultiIndex.from_tuples([("mi", k) for k in range(30)], names=["selector", "k"])
+
+
+def table(rule):
+    """19 strong cells, one weak (not testable), one at the edge, 9 untested. Holm values worked by hand.
+
+    rule "old": the real p enters Holm; "new": p = 1 for a cell that is not testable; "B": new, and 1 if untested."""
+    nan = np.full(9, np.nan)
+    p = np.r_[np.full(19, 2 / 2 ** 31), 2 / 2 ** 10, 20 / 4096, nan]
+    min_p = np.r_[np.full(19, 2 / 2 ** 31), 2 / 2 ** 10, 2 / 2 ** 12, nan]
+    weak, edge = (11 * 2 / 2 ** 10, 10 * 20 / 4096) if rule == "old" else (1.0, 11 * 20 / 4096)
+    holm = np.r_[np.full(19, 30 * 2 / 2 ** 31), weak, edge, np.ones(9) if rule == "B" else nan]
+    testable = min_p <= 0.05 / 30
+    out = pd.DataFrame({"n": [31] * 19 + [10, 12] + [4] * 9, "hl_rho": 1.5, "ci_low": np.nan, "ci_high": np.nan,
+                        "p_diff": p, "min_p_diff": min_p, "testable_diff": testable, "p_diff_holm": holm,
+                        "testable_equiv": False, "reject_equiv": False}, index=INDEX)
+    out["reject_diff"] = testable & (out.p_diff_holm <= 0.05)
+    out["claim"] = [C.a_claim(row) for row in out.itertuples()]
+    if rule != "B":
+        out["n_devices"] = 8
+    return out
+
+
+def classes(x, y, pair):
+    """{(quantity, k): class} of the differences."""
+    return {(d["quantity"], d["cell"][1]): d["class"] for d in C.compare(x, y, pair)}
+
+
+def change(t, column, k, value):
+    t = t.copy()
+    t.loc[("mi", k), column] = value
+    return t
+
+
+def test_equal_tables_give_no_row_and_a_changed_raw_p_is_unexplained():
+    a, b = table("new"), table("new")
+    assert C.compare(a, b, NEW) == []
+    assert classes(a, change(b, "p_diff", 0, 0.5), NEW) == {("p_diff", 0): "unexplained"}
+
+
+def test_floats_have_a_relative_tolerance_and_counts_are_exact():
+    a = table("new")
+    assert C.compare(a, change(a, "hl_rho", 0, 1.5 * (1 + 1e-12)), NEW) == []
+    assert classes(a, change(a, "hl_rho", 0, 1.5 * (1 + 1e-6)), NEW) == {("hl_rho", 0): "unexplained"}
+    assert classes(a, change(a, "n", 0, 30), NEW) == {("n", 0): "unexplained"}
+    assert classes(a, change(a, "hl_rho", 0, np.nan), NEW) == {("hl_rho", 0): "unexplained"}
+
+
+def test_the_holm_and_untested_classes():
+    got = classes(table("old"), table("B"), OLD)
+    want = {("p_diff_holm", 19): C.HOLM, ("p_diff_holm", 20): C.HOLM, ("reject_diff", 20): C.HOLM,
+            ("claim", 20): C.HOLM}
+    assert got == want | {("p_diff_holm", k): C.UNTESTED for k in range(21, 30)}
+    assert classes(table("new"), table("B"), NEW) == {("p_diff_holm", k): C.UNTESTED for k in range(21, 30)}
+
+
+def test_the_new_versions_of_a_never_get_the_holm_class():
+    got = classes(table("old"), table("B"), NEW)
+    assert {got[q, 20] for q in ("p_diff_holm", "reject_diff", "claim")} == {C.UNEXPLAINED}
+
+
+def test_a_holm_difference_where_every_tested_cell_is_testable_is_unexplained():
+    x, y = table("old"), table("B")
+    x.loc[("mi", 19), ["min_p_diff", "testable_diff"]] = y.loc[("mi", 19), ["min_p_diff", "testable_diff"]] = 2e-4, True
+    got = classes(x, y, OLD)
+    assert {got[q, 20] for q in ("p_diff_holm", "reject_diff", "claim")} == {C.UNEXPLAINED}
+
+
+def test_the_holm_class_needs_the_two_adjusted_values_that_holm_gives():
+    for side, value in ((0, 0.04), (1, 0.06)):
+        x, y = table("old"), table("B")
+        x, y = (change(x, "p_diff_holm", 20, value), y) if side == 0 else (x, change(y, "p_diff_holm", 20, value))
+        got = classes(x, y, OLD)
+        assert {got["p_diff_holm", 20], got["claim", 20]} == {C.UNEXPLAINED}
+
+
+def test_the_holm_class_needs_equal_attainable_p_and_flags():
+    x = change(table("old"), "min_p_diff", 20, 2 / 2 ** 11)
+    got = classes(x, table("B"), OLD)
+    assert got["p_diff_holm", 20] == C.UNEXPLAINED
+
+
+def test_a_wrong_claim_of_b_is_not_covered_by_the_holm_class():
+    y = change(table("B"), "claim", 20, "inside the margin")
+    got = classes(table("old"), y, OLD)
+    assert got["reject_diff", 20] == C.HOLM and got["claim", 20] == C.UNEXPLAINED
+
+
+def test_a_blank_against_a_number_other_than_1_is_unexplained():
+    assert classes(table("new"), change(table("B"), "p_diff_holm", 25, 0.5), NEW)["p_diff_holm", 25] == C.UNEXPLAINED
+    a = table("new")                       # a tested cell with a blank Holm value is not an untested cell
+    assert classes(change(a, "p_diff_holm", 0, np.nan), change(table("B"), "p_diff_holm", 0, 1.0),
+                   NEW)["p_diff_holm", 0] == C.UNEXPLAINED
+
+
+def test_the_interval_classes():
+    a, b = table("new"), table("new")
+    short = change(change(b, "ci_low", 25, 0.9), "ci_high", 25, 1.1)
+    assert classes(a, short, NEW) == {("ci_low", 25): C.SHORT, ("ci_high", 25): C.SHORT}
+    long = change(change(b, "ci_low", 0, 0.9), "ci_high", 0, 1.1)
+    assert set(classes(a, long, NEW).values()) == {C.UNEXPLAINED}
+    zero = change(change(change(a, "ci_low", 0, 1.5), "ci_high", 0, 1.5), "n_devices", 0, 1)
+    b = b.drop(columns="n_devices")                 # B has no such column
+    assert classes(zero, b, NEW) == {("ci_low", 0): C.ONE_DEVICE, ("ci_high", 0): C.ONE_DEVICE}
+    assert set(classes(change(zero, "n_devices", 0, 2), b, NEW).values()) == {C.UNEXPLAINED}
+    assert classes(change(zero, "ci_high", 0, 1.6), b, NEW)[("ci_high", 0)] == C.UNEXPLAINED
+    assert set(classes(zero, b, ("A_before", "A_after")).values()) == {C.UNEXPLAINED}
+
+
+def test_a_column_on_one_side_only_must_be_known():
+    a = table("new")
+    assert C.compare(a.assign(p_device=0.5), a, NEW) == []
+    with pytest.raises(ValueError, match="extra"):
+        C.compare(a.assign(extra=1), a, NEW)
+
+
+def test_tables_with_other_rows_are_unexplained():
+    a = table("new")
+    assert classes(a, a.iloc[:29], NEW) == {("rows", 29): C.UNEXPLAINED}
+
+
+def test_corner_datasets_reach_every_shape_and_censoring_type(cfg):
+    seen = set()
+    for i in range(200):
+        rho = C.random_rho(np.random.default_rng(np.random.SeedSequence([C.SEED, 0, i])), "corner", cfg)
+        assert len(rho) == 30 * 31 and not rho.duplicated(["selector", "k", "attack_id"]).any()
+        seen |= set(C.seen_in(rho))
+    assert seen >= set(C.REQUIRED) and len(C.REQUIRED) == len(C.SHAPES) + 3
+
+
+def test_the_corner_shapes_are_what_they_say(cfg):
+    rho = pd.concat(C.random_rho(np.random.default_rng(i), "corner", cfg).assign(dataset=i) for i in range(40))
+    for (shape, *_), cell in rho.groupby(["shape", "dataset", "selector", "k"]):
+        used = cell[cell.matched]
+        if shape == "n1_4":
+            assert 1 <= len(used) <= 4
+        if shape == "n5_13":
+            assert 5 <= len(used) <= 13
+        if shape == "one_device":
+            assert used.device_id.nunique() == 1 and len(used) >= 5
+        if shape == "matched":
+            assert len(used) == 31
+        if shape == "rho1":
+            assert (cell.rho == 1).all()
+        if shape == "three_rho":
+            assert set(cell.rho) <= {0.8, 1.0, 1.25}
+        if shape == "grid10":
+            assert len(set(np.round(cell.rho, 12))) < 25
+
+
+def test_the_shared_settings_centre_on_their_inflation(cfg):
+    for setting, centre in (("null", 0.0), ("margin", np.log(1.25)), ("effect", np.log(1.5))):
+        rho = C.random_rho(np.random.default_rng(1), setting, cfg)
+        assert rho.matched.all() and not (rho.censored_k | rho.censored_39).any()
+        assert abs(np.log(rho.rho).mean() - centre) < 0.05
+
+
+@pytest.mark.parametrize("estimate, claim", [
+    (1.25, "small difference, not attributed to the features"),
+    (0.8, "small difference, not attributed to the features"),
+    (1.2500001, "later"), (0.7999999, "earlier")])
+def test_the_claim_at_the_edge_of_the_margin(estimate, claim):
+    row = pd.Series(dict(testable_diff=True, testable_equiv=True, reject_diff=True, reject_equiv=False,
+                         hl_rho=estimate))
+    assert C.a_claim(row) == claim
+
+
+def test_the_other_claims():
+    claim = lambda td, te, rd, re: C.a_claim(pd.Series(dict(testable_diff=td, testable_equiv=te, reject_diff=rd,
+                                                            reject_equiv=re, hl_rho=1.0)))
+    assert claim(False, False, False, False) == "descriptive only: not testable at this n"
+    assert claim(False, True, False, True) == "inside the margin"
+    assert claim(True, False, False, False) == "not shown"
+    assert claim(True, True, True, True) == "small difference, not attributed to the features; inside the margin"
+
+
+def test_b_gets_its_own_column_names():
+    rho = pd.DataFrame({"device_id": ["d", "e"], "censored_k": [True, True], "censored_39": [True, False]})
+    out = C.b_pairs(rho)
+    assert list(out.device) == ["d", "e"] and list(out.cens_k) == [True, True]
+    assert list(out.both_censored) == [True, False]
+
+
+def test_a_stopped_run_keeps_each_finished_unit(tmp_path):
+    done = []
+
+    def unit(i, stop=None):
+        def compute():
+            if i == stop:
+                raise KeyboardInterrupt
+            done.append(i)
+            return {"i": i}
+        return compute
+
+    with pytest.raises(KeyboardInterrupt):
+        for i in range(3):
+            C.saved(tmp_path / f"{i}.json", "t1", unit(i, stop=1))
+    assert done == [0] and [p.name for p in tmp_path.iterdir()] == ["0.json"]
+    assert [C.saved(tmp_path / f"{i}.json", "t1", unit(i)) for i in range(3)] == [{"i": i} for i in range(3)]
+    assert done == [0, 1, 2]                                    # unit 0 was not computed again
+    C.saved(tmp_path / "0.json", "t2", unit(0))                 # another tag
+    (tmp_path / "1.json").write_text("half a fi", encoding="utf-8")
+    C.saved(tmp_path / "1.json", "t1", unit(1))
+    assert done == [0, 1, 2, 0, 1]
+
+
+def test_each_reason_to_fail():
+    ok = {"counts": {"A_after|B|p_diff_holm|" + C.UNTESTED: [3, 0.0, ""]}, "seen": dict.fromkeys(C.REQUIRED, 1)}
+    hand = [{"case": "c", "version": "B", "quantity": "n", "ok": True}]
+    assert C.failures(ok, hand, True) == []
+    bad = dict(ok, counts={"A_after|B|p_diff|unexplained": [1, 0.1, "corner 0"]})
+    assert "unexplained" in C.failures(bad, hand, True)[0]
+    assert "hand case" in C.failures(ok, [dict(hand[0], ok=False)], True)[0]
+    assert "never occurred" in C.failures(dict(ok, seen={}), hand, True)[0]
+    assert "twice" in C.failures(ok, hand, False)[0]
+
+
+def test_the_full_run_stops_without_the_holm_commit(monkeypatch):
+    monkeypatch.setattr(C, "A_AFTER", None)
+    with pytest.raises(SystemExit, match="A_AFTER is not set"):
+        C.main([])
