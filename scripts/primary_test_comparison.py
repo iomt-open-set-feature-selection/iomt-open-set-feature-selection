@@ -19,7 +19,7 @@ import sys
 import time
 import types
 from concurrent.futures import ProcessPoolExecutor
-from functools import cache
+from functools import cache, lru_cache
 from itertools import product
 from pathlib import Path
 
@@ -30,6 +30,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests" / "unit")]
 import numpy as np
 import pandas as pd
 import scipy
+from scipy.stats import wilcoxon
 
 from iomt import protocol as P
 from iomt.paths import REPO_ROOT, RESULTS, STAGE1
@@ -87,13 +88,21 @@ RERUNS = {"without_k_only": "rr_num", "without_39_only": "rr_den"}
 
 # --- the versions ------------------------------------------------------------------------------
 
+@lru_cache(maxsize=4096)
+def _wilcoxon(series: bytes, **kwargs):
+    return wilcoxon(np.frombuffer(series), **kwargs)
+
+
 def load(sha, path, name) -> types.ModuleType:
-    """The committed bytes of one module, run in a new module object. Nothing is written into src."""
+    """The committed bytes of one module, run in a new module object. Nothing is written into src.
+
+    Every version calls the same scipy function. An input with the same bytes goes to scipy once."""
     source = K._head(sha, path)
     if source is None:
         raise SystemExit(f"{path} is not at {sha}")
     module = types.ModuleType(name)
     exec(compile(source, f"{sha[:7]}:{path}", "exec"), module.__dict__)
+    module.wilcoxon = lambda d, **kwargs: _wilcoxon(np.asarray(d, float).tobytes(), **kwargs)
     return module
 
 

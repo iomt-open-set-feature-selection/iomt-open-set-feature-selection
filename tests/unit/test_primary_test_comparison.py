@@ -1,6 +1,6 @@
 """Known answers for scripts/primary_test_comparison.py: the classes, the claim table, the random cells, the resume.
 
-Hand-made tables only; no version is loaded and git is not called."""
+Most tests use hand-made tables. The tests with the fixture `vers` load the committed versions from git."""
 import io
 import sys
 from pathlib import Path
@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import wilcoxon
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -15,6 +16,14 @@ import primary_test_comparison as C  # noqa: E402
 
 OLD, NEW = ("A_before", "B"), ("A_after", "B")
 INDEX = pd.MultiIndex.from_tuples([("mi", k) for k in range(30)], names=["selector", "k"])
+
+
+@pytest.fixture(scope="module")
+def vers():
+    for sha, path in ((C.A_BEFORE, C.A_PATH), (C.A_AFTER, C.A_PATH), (C.B_SHA, C.B_PATH)):
+        if C.K._head(sha, path) is None:
+            pytest.skip(f"commit {sha[:7]} is not in this clone")
+    return C.versions()
 
 
 def table(rule):
@@ -292,3 +301,16 @@ def test_corner_cells_have_each_censoring_type_alone(cfg):
     share = kinds.value_counts(normalize=True)
     for kind in ((True, False, False), (False, True, False), (True, True, True), (False, False, True)):
         assert share.get(kind, 0) > 0.12, kind              # one of five draws each
+
+
+def test_equal_series_go_to_scipy_once(vers, monkeypatch):
+    C._wilcoxon.cache_clear()
+    calls = []
+    monkeypatch.setattr(C, "wilcoxon", lambda d, **kw: calls.append(len(d)) or wilcoxon(d, **kw))
+    d = np.array([0.1, -0.2, 0.3, 0.4, 0.5, 0.6])
+    for name, V in vers.items():
+        test = V._signed_rank if name == "B" else V.signed_rank
+        for alternative in ("two-sided", "greater", "less"):
+            got = test(d, alternative)
+            assert (got[0] if name == "B" else got) == wilcoxon(d, method="exact", alternative=alternative).pvalue
+    assert calls == [6, 6, 6]
