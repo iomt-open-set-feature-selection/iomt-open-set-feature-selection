@@ -6,8 +6,9 @@ cell comes from the committed stats_rq1.csv. The check is descriptive: there is 
     python -m iomt.experiments.iat_check run [--jobs N]    # -> results/aggregated/iat_check.csv, iat_check_rho.csv
 
 The command checks these points before it reads a stream. The delay command can run. The "IAT check code," row of
-this file has both signatures. delay.csv and stats_rq1.csv are committed and current. iat_check.csv does not exist,
-and iat_check_rho.csv is not committed.
+this file has both signatures. delay.csv and stats_rq1.csv are committed and current: delay.csv was made from the per-k
+tables at HEAD, and stats_rq1.csv from the inputs at HEAD. iat_check.csv does not exist, and iat_check_rho.csv is not
+committed.
 If one point fails, the command stops.
 
 Passes and delay checkpoints go to results/raw/iat_check, so a stopped run resumes at the same commit.
@@ -89,8 +90,9 @@ def guard() -> dict:
     made = rq1.git_sha.iloc[0]
     if made not in K._git("rev-list", rev).split():
         raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")
-    if K._head(made, DELAY_CSV) != K._head(rev, DELAY_CSV):
-        raise SystemExit(f"{RQ1_CSV} was not made from delay.csv at HEAD: run the statistics again")
+    other = [path.split("/")[-1] for path in S.INPUTS if K._head(made, path) != K._head(rev, path)]
+    if other:
+        raise SystemExit(f"{RQ1_CSV} was not made from {' and '.join(other)} at HEAD: run the statistics again")
     _primary_row(rq1)
     # the rho table on disk alone is a run that stopped between its two tables: it may resume
     if (K.REPO_ROOT / OUT).exists() or any(K._head(rev, path) is not None for path in (OUT, RHO_OUT)):

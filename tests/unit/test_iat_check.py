@@ -242,6 +242,8 @@ GUARDS = {
                                      "delay.csv was not made from run_length_k.csv at HEAD: run the delays again"),
     "statistics of an older delay.csv": (column("results/aggregated/delay.csv", "delay_s", "1.5", slice(1)),
                                          "stats_rq1.csv was not made from delay.csv at HEAD"),
+    "statistics of an older attacks.csv": (column(D.ATTACKS_CSV, "capture_id", "other", slice(1)),
+                                           "stats_rq1.csv was not made from attacks.csv at HEAD"),
     "statistics of an unknown commit": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40),
                                         "stats_rq1.csv: git_sha h{40} is not a commit in the history of HEAD"),
     "statistics of a commit without its SHA": (column("results/aggregated/stats_rq1.csv", "git_sha", "HEAD"),
