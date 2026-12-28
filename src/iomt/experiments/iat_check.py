@@ -77,15 +77,15 @@ def guard() -> dict:
     K._signed_sha(rev, code, "IAT check code")
     for path in (DELAY_CSV, RQ1_CSV):
         K.require_committed(rev, K.REPO_ROOT / path)
-    audit, rq1 = D.committed_csv(rev, D.AUDIT_CSV), D.committed_csv(rev, RQ1_CSV)
-    for path, table in ((D.AUDIT_CSV, audit[audit.k == K.K_FULL]), (DELAY_CSV, D.committed_csv(rev, DELAY_CSV)),
-                        (RQ1_CSV, rq1)):
+    audit, delays, rq1 = (D.committed_csv(rev, path) for path in (D.AUDIT_CSV, DELAY_CSV, RQ1_CSV))
+    for path, table in ((D.AUDIT_CSV, audit[audit.k == K.K_FULL]), (DELAY_CSV, delays), (RQ1_CSV, rq1)):
         for column in ("protocol_sha256", "plan_sha256", "a10_sha256"):
             if column not in table or set(table[column]) != {tags[column]}:
                 raise SystemExit(f"{path}: {column} is not the current one")
         # nunique leaves out a blank
         if "git_sha" not in table or table.git_sha.isna().any() or table.git_sha.nunique() != 1:
             raise SystemExit(f"{path}: not exactly one git_sha")
+    S.check_delays(rev, delays.git_sha.iloc[0])
     made = rq1.git_sha.iloc[0]
     if made not in K._git("rev-list", rev).split():
         raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")

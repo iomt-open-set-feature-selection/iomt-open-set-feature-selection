@@ -238,6 +238,8 @@ GUARDS = {
                                    "delay.csv: not exactly one git_sha"),
     "k = 39 rows with a blank commit": (column(D.AUDIT_CSV, "git_sha", None, slice(1, 2), FULL),
                                         "run_length_k.csv: not exactly one git_sha"),
+    "delays of older per-k tables": (column(D.AUDIT_CSV, "alarms", "7", slice(1), lambda t: t.index[t.k == "6"]),
+                                     "delay.csv was not made from run_length_k.csv at HEAD: run the delays again"),
     "statistics of an older delay.csv": (column("results/aggregated/delay.csv", "delay_s", "1.5", slice(1)),
                                          "stats_rq1.csv was not made from delay.csv at HEAD"),
     "statistics of an unknown commit": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40),
@@ -422,6 +424,9 @@ def test_a_false_in_the_committed_k39_rows_stays_false(world):
     column(D.AUDIT_CSV, "calibration_reached", "False", where=lambda t: t.index[
         (t.k == "39") & (t.seed == "0") & (t.device_id == "a") & (t.detector == "conformal_e")
         & (t.threshold_mode == "calibrated")])(world)
+    D.run(W.test_cfg(), jobs=1)                                         # the delays and the statistics follow the passes
+    commit(world)
+    column(I.RQ1_CSV, "git_sha", W.git(world, "rev-parse", "HEAD"))(world)
     I.run(W.test_cfg(), jobs=1)
     rho = output(world, I.RHO_OUT).set_index("attack_id")
     assert rho.status["recon__c__a"] == "unmatched_calibration"
