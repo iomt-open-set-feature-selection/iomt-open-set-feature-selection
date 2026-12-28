@@ -11,7 +11,8 @@ results/aggregated/harm_streams.csv and harm_families.csv; it stops before any r
 results/stage1 and results/handoff are committed and clean, protocol.yaml is the frozen one, and A10 and the rules are each
 signed in their own changelog row. It stops before any sign if a capture file is truncated, or unless every onset equals the
 delay_origin_t of the feature tables index. The extraction runs once (rules section 7): it stops before any read of a
-capture if one of the two tables exists, on disk or at HEAD.
+capture if one of the two tables is at HEAD or harm_families.csv is on disk. That table is written last: harm_streams.csv
+alone on disk is a run that stopped between the two. The run then computes again and stops unless the bytes are equal.
 
     python -m iomt.experiments.harm_points [--jobs N] [--force]
 """
@@ -600,7 +601,7 @@ COUNTED = {"recon": 31, "arp_spoofing": 7, "malformed_mqtt": 2}    # rules secti
 RULES = "protocol/harm_rules.md"
 STAGE1_FILES = ("attack_inventory.json", "device_inventory.json")
 ONSETS = "results/handoff/feature_tables_index.csv"
-TABLES = ("harm_streams.csv", "harm_families.csv")     # in results/aggregated
+TABLES = ("harm_streams.csv", "harm_families.csv")     # in results/aggregated, in the order of writing
 
 
 def onset_end(ev, ips, mac, att_macs, t_first):
@@ -853,8 +854,8 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
     rev, rules_sha = guard()                       # before anything below reads a capture, a cache or an inventory
     from iomt.validity import run_length_k as K
     outdir = Path(outdir)
-    for name in TABLES:                            # existence only; a run that stopped before the tables can resume
-        if (outdir / name).exists() or K._head(rev, f"results/aggregated/{name}") is not None:
+    for name in TABLES:                            # existence only; a run that stopped before the last table can resume
+        if name == TABLES[-1] and (outdir / name).exists() or K._head(rev, f"results/aggregated/{name}") is not None:
             raise SystemExit(f"{name} exists: the extraction runs once (harm_rules section 7); a repeat needs a new dated amendment")
     protocol = K.REPO_ROOT / "protocol" / "protocol.yaml"          # the committed files, whatever IOMT_PROTOCOL says
     stage1 = K.REPO_ROOT / "results" / "stage1"
@@ -948,7 +949,10 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
     tags = {"protocol_sha256": psha, "harm_rules_sha256": rules_sha, "git_sha": rev}
     ensure(outdir)
     for name, table in zip(TABLES, (df, summarise(df))):
-        K._replace(outdir / name, lambda tmp: table.assign(**tags).to_csv(tmp, index=False, lineterminator="\n"))
+        path, data = outdir / name, table.assign(**tags).to_csv(index=False, lineterminator="\n").encode("utf-8")
+        if path.exists() and path.read_bytes() != data:
+            raise SystemExit(f"{name} on disk differs from this run: the extraction runs once (harm_rules section 7)")
+        K._replace(path, lambda tmp: tmp.write_bytes(data))
 
 
 def main(argv=None):

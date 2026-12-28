@@ -1271,8 +1271,8 @@ def test_run_end_to_end(world, repo):
     assert not list(tmp.rglob("*.tmp"))
 
 
-@pytest.mark.parametrize("name", ["harm_streams.csv", "harm_families.csv"])
-@pytest.mark.parametrize("where", ["disk", "head"])
+@pytest.mark.parametrize("where,name", [("disk", "harm_families.csv"), ("head", "harm_streams.csv"),
+                                        ("head", "harm_families.csv")])
 def test_run_refuses_a_repeat_before_any_read(repo, tmp_path, monkeypatch, where, name):
     path = tmp_path / "o" / name if where == "disk" else repo / "results" / "aggregated" / name
     path.parent.mkdir(parents=True)
@@ -1305,6 +1305,40 @@ def test_a_run_that_stopped_before_the_tables_resumes_from_the_cache(world, monk
     assert {status for status, _ in seen[0].values()} == {"skipped"}
     with pytest.raises(SystemExit, match="a repeat needs a new dated amendment"):
         go()
+
+
+def stop_between_the_tables(go, monkeypatch):
+    real = K._replace
+
+    def stop(path, write):
+        if path.name == "harm_families.csv":
+            raise RuntimeError("stopped")
+        real(path, write)
+
+    with monkeypatch.context() as m:
+        m.setattr(K, "_replace", stop)
+        with pytest.raises(RuntimeError, match="stopped"):
+            go()
+
+
+def test_a_run_that_stopped_between_the_two_tables_resumes(world, monkeypatch):
+    go, _, tmp = world
+    stop_between_the_tables(go, monkeypatch)
+    assert [p.name for p in (tmp / "out").iterdir()] == ["harm_streams.csv"]
+    assert go() == go("whole")                             # the same bytes as a run without a stop
+    with pytest.raises(SystemExit, match="harm_families.csv exists.*a repeat needs a new dated amendment"):
+        go()
+
+
+def test_a_resume_stops_if_the_streams_table_on_disk_has_other_bytes(world, monkeypatch):
+    go, _, tmp = world
+    stop_between_the_tables(go, monkeypatch)
+    path = tmp / "out" / "harm_streams.csv"
+    other = path.read_bytes().replace(b"no_harm", b"harm", 1) + b"\n"
+    path.write_bytes(other)
+    with pytest.raises(SystemExit, match="harm_streams.csv on disk differs from this run"):
+        go()
+    assert path.read_bytes() == other and not (tmp / "out" / "harm_families.csv").exists()
 
 
 def test_signs_apply_lists_a_sign_that_has_no_harm_time(world, monkeypatch):
