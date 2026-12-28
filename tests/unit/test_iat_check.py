@@ -1,4 +1,8 @@
 """The IAT check of A10 part o. Synthetic data only; tests 1 and 2 read the committed rankings."""
+import json
+import os
+from unittest import mock
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,6 +12,8 @@ from iomt import protocol as P
 from iomt.contracts import features_for
 from iomt.experiments import delay as D
 from iomt.experiments import iat_check as I
+from iomt.streams import load
+from iomt.validity import run_length as RL
 from iomt.validity import run_length_k as K
 
 SIX = {"ARP", "Rate", "ack_count", "IPv", "Number", "Tot sum"}
@@ -79,3 +85,164 @@ def test_the_selector_index_shares_no_draws():
     assert I.SELECTOR_INDEX == 26                                               # A10 part o
     assert I.SELECTOR_INDEX not in range(len(P.require(P.load(), "selection.selectors")))
     assert I.SELECTOR_INDEX not in D.REFERENCE_INDEX.values()
+
+
+# --- the synthetic repository -------------------------------------------------------------------
+
+ROW = "| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A10 part o). SHA-256 {}. | y | {} | none |\n"
+HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
+RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10, "git_sha": "t" * 40}
+
+
+def put(root, path, text):
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8")
+
+
+def commit(root):
+    W.git(root, "add", "-A", "protocol", "src", "results/handoff", "results/stage1", "results/aggregated")
+    W.git(root, "commit", "-q", "--allow-empty", "-m", "x")
+
+
+def edit_csv(root, path, change, committed=True):
+    change(pd.read_csv(root / path, dtype=str)).to_csv(root / path, index=False)
+    if committed:
+        commit(root)
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """delay_world with its delays, then what this command also needs: capture ids, the statistics row, the code row."""
+    root = W.build(tmp_path_factory.mktemp("built"))
+    with pytest.MonkeyPatch.context() as mp:
+        W.patch(mp, root)
+        D.run(W.test_cfg(), jobs=1)
+    edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(capture_id="cap_" + t.attack_id), committed=False)
+    cell = {"detector": "conformal_e", "selector": "mi", "family": "recon", "k": 6, "analysis": "primary",
+            "n_admitted": 9, "n_censored_both": 1, "n_censored_num_only": 2, "n_censored_den_only": 3, "n": 8,
+            "ratio_median": 1.2345678901234567, "hl_ratio": 1.25, "n_devices": 7, "devices": "a;b"} | RQ1_TAGS
+    pd.DataFrame([cell, cell | {"analysis": "secondary", "n": 99}]).to_csv(root / I.RQ1_CSV, index=False)
+    code = I.__loader__.get_data(I.__file__).decode("utf-8")
+    put(root, I.MODULE, code)
+    put(root, "protocol/CHANGELOG.md", HEAD + ROW.format(P.sha256(root / I.MODULE), "A, B"))
+    commit(root)
+    return root
+
+
+def benign(root):
+    """load.benign_segments() of the world: the reserve is cut from each Benign_train."""
+    out = {}
+    for dev in ("a", "b"):
+        p, train = (pd.read_parquet(root / "data" / "processed" / "streams" / f"benign__{dev}__{n}.parquet")
+                    for n in ("p", "train"))
+        out[dev] = [p, train.iloc[:6000]]
+    return out
+
+
+@pytest.fixture
+def world(built, tmp_path, monkeypatch):
+    root = W.copy_world(built, tmp_path)
+    W.patch(monkeypatch, root)
+    ranking = json.loads((root / "results" / "rankings" / "mi__holdout-recon.json").read_text())["ranking"]
+    for module, name, value in (
+            (K, "CHANGELOG", root / "protocol" / "CHANGELOG.md"), (I, "SOURCE", "mi"), (I, "DROPPED", ranking[0]),
+            (I, "RAW", root / "results" / "raw" / "iat_check"), (load, "benign_segments", lambda: benign(root)),
+            (RL, "chosen_calibration", lambda cfg: W.CALIB), (K, "device_roles", lambda: {})):
+        monkeypatch.setattr(module, name, value)
+    with mock.patch.dict(os.environ):       # a pooled run leaves its thread variables set
+        yield root
+
+
+# --- 5: the guards ------------------------------------------------------------------------------
+
+def changelog(root, row=None, approved="A, B"):
+    text = ROW.format(P.sha256(root / I.MODULE), approved) if row is None else row
+    put(root, "protocol/CHANGELOG.md", HEAD + text)
+    commit(root)
+
+
+def module_changed(root):
+    with open(root / I.MODULE, "a", encoding="utf-8") as f:
+        f.write("# later edit\n")
+    commit(root)
+
+
+def module_not_committed(root):
+    W.git(root, "rm", "-q", "--cached", I.MODULE)
+    W.git(root, "commit", "-q", "-m", "y")
+
+
+def uncommitted(path):
+    def change(root):
+        with open(root / path, "a", encoding="utf-8") as f:
+            f.write("\n")
+    return change
+
+
+def column(path, name, value, rows=slice(None), where=lambda t: t.index):
+    def change(root):
+        def edit(t):
+            t.loc[where(t)[rows], name] = value
+            return t
+        edit_csv(root, path, edit)
+    return change
+
+
+def out_on_disk(root):
+    put(root, I.OUT, "x\n")
+
+
+def out_only_at_head(root):
+    out_on_disk(root)
+    commit(root)
+    (root / I.OUT).unlink()
+
+
+FULL = lambda t: t.index[t.k == "39"]
+GUARDS = {
+    "no code row": (lambda r: changelog(r, row=""), "exactly one IAT check code row"),
+    "unsigned code row": (lambda r: changelog(r, approved="A"), "not approved by A and B"),
+    "module changed after the row": (module_changed, "exactly one hash"),
+    "module not committed": (module_not_committed, "iat_check.py is not committed"),
+    "no statistics row committed": (uncommitted(I.RQ1_CSV), "stats_rq1.csv is not committed"),
+    "delays not committed": (uncommitted(I.DELAY_CSV), "delay.csv is not committed"),
+    "statistics of an older A10": (column("results/aggregated/stats_rq1.csv", "a10_sha256", "0" * 64),
+                                   "stats_rq1.csv: a10_sha256 is not the current"),
+    "delays of an older A10": (column("results/aggregated/delay.csv", "a10_sha256", "0" * 64),
+                               "delay.csv: a10_sha256 is not the current"),
+    "statistics of two commits": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40, slice(1)),
+                                  "stats_rq1.csv: not exactly one git_sha"),
+    "delays of two commits": (column("results/aggregated/delay.csv", "git_sha", "h" * 40, slice(1)),
+                              "delay.csv: not exactly one git_sha"),
+    "k = 39 rows of two commits": (column(D.AUDIT_CSV, "git_sha", "h" * 40, slice(1), FULL),
+                                   "run_length_k.csv: not exactly one git_sha"),
+    "output on disk": (out_on_disk, "needs a new dated amendment"),
+    "output at HEAD": (out_only_at_head, "needs a new dated amendment"),
+    "the guard of the delays": (uncommitted(D.RQ6), "rq6_self_audit.csv is not committed"),
+}
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """Which of these ran."""
+    calls = set()
+    for module, name in ((pd, "read_parquet"), (load, "benign_segments"), (D, "stream_index"), (K, "audit_pass"),
+                         (D, "run_unit")):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *a, _real=real, _name=name, **kw: calls.add(_name) or _real(*a, **kw))
+    return calls
+
+
+@pytest.mark.parametrize("case", GUARDS)
+def test_a_guard_stops_before_any_stream_is_read(world, reads, case):
+    change, message = GUARDS[case]
+    change(world)
+    before = sorted(p for p in (world / "results").rglob("*iat_check*"))
+    with pytest.raises(SystemExit, match=message):
+        I.run(W.test_cfg(), jobs=1)
+    assert reads == set()
+    assert sorted(p for p in (world / "results").rglob("*iat_check*")) == before
+
+
+def test_the_untouched_world_passes_the_guard(world):
+    assert I.guard() == D.guard()
