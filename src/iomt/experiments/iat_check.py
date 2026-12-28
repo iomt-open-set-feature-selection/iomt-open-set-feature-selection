@@ -83,7 +83,8 @@ def guard() -> dict:
         for column in ("protocol_sha256", "plan_sha256", "a10_sha256"):
             if column not in table or set(table[column]) != {tags[column]}:
                 raise SystemExit(f"{path}: {column} is not the current one")
-        if "git_sha" not in table or table.git_sha.nunique() != 1:
+        # nunique leaves out a blank
+        if "git_sha" not in table or table.git_sha.isna().any() or table.git_sha.nunique() != 1:
             raise SystemExit(f"{path}: not exactly one git_sha")
     made = rq1.git_sha.iloc[0]
     if made not in K._git("rev-list", rev).split():
