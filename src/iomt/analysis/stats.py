@@ -620,7 +620,7 @@ def check_delays(rev: str, made: str) -> None:
     other = [path.split("/")[-1] for path in PER_K
              if K._head(rev, path) is None or K._head(rev, path) != K._head(made, path)]
     if other:
-        raise SystemExit(f"delay.csv was not made from {' and '.join(other)} at HEAD: run the delays again")
+        raise SystemExit(f"delay.csv was not made from {' and '.join(other)} at HEAD: do not repeat a run, see RUNBOOK.md")
 
 
 def run(n_boot=N_BOOT, jobs=4) -> None:
