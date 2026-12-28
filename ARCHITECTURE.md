@@ -73,8 +73,8 @@ flowchart LR
     end
 
     subgraph B1[Person B: audit + selection]
-        CSV[released CSVs] --> LEAK[audit/leakage]
-        CSV --> RANK[selection/rank]
+        CSV[released CSVs] --> LEAK[results/audit/leakage.md]
+        ST --> RANK[selection/rank]
         CSV --> CLS[closedset/baselines]
         RAMP[ramps/ramp] --> SPL
         ST --> SC[audit/splice_classifier]
@@ -127,7 +127,7 @@ Handoff artefacts go through a PR like code. If B's block size changes, A sees i
 | `contracts.py`, `protocol.py`, `stubs.py` | Both | Shared interfaces | all |
 | `streams/` | A | Stream construction from pcaps | infra |
 | `ramps/` | B | Slow ramps of SYN and MQTT publish floods | infra |
-| `audit/leakage.py` | B | Leakage audit of released CSVs | benchmark |
+| `results/audit/leakage.md` | B | Leakage audit: where the code uses the released CSVs (A10 §k) | benchmark |
 | `audit/splice_classifier.py` | B | Splice-point classifier with power check | benchmark |
 | `audit/autocorr.py` | B | Autocorrelation and block size | validity |
 | `detectors/` | A | Conformal e-detector, CUSUM, fixed threshold, benign-only score | RQ1 |
