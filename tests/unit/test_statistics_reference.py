@@ -226,6 +226,11 @@ def test_stats_primary_agrees_with_the_reference(monkeypatch):
         assert len(m) == 30
         all_zero = (m.n >= S.MIN_N) & (m.zeros == m.n)                    # the reference gives NaN there, stats 1
         m.loc[all_zero, ["p_diff_ref", "p_diff_holm_ref"]] = 1.0
+        # the reference has no A10 testability: take the flags of stats, then its own Holm
+        for name in ("diff", "tost"):
+            p = m[f"p_{name}_ref"]
+            p = p.where(m[f"testable_{name}"].astype(bool) | p.isna(), 1.0)
+            m[f"p_{name}_holm_ref"] = np.where(p.isna(), np.nan, ref.holm(p))
         has = m.hodges_lehmann.notna()
         assert (m.n[~has] < S.MIN_N).all()                                # stats gives an estimate below MIN_N too
         for a, b, rows in (("n", "n_ref", m.index), ("zeros", "n_zeros", m.index),

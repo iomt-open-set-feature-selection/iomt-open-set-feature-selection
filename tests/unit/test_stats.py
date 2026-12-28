@@ -211,6 +211,47 @@ def test_fewer_than_five_attacks_and_min_nonzero():
     assert (same["tested_diff"], same["tested_tost"]) == (False, True) and np.isnan(same["p_diff"])
 
 
+@pytest.mark.parametrize("test", ["diff", "tost"])
+def test_a_cell_that_is_not_testable_uses_no_holm_step(cfg, test):
+    step = 0.01 * np.arange(1, 13)
+    if test == "diff":
+        weak, edge = np.exp(step[:10]), np.exp(np.where(np.arange(12) == 4, -step, step))        # p = 20/4096
+    else:
+        weak = np.exp(step[:9])
+        edge = 1.25 * np.exp(np.where(np.arange(11) == 4, step[:11], -step[:11]))                 # p = 10/2048
+    cells = [np.exp(0.001 * np.arange(1, 32))] * 19 + [weak, edge] + [[2, 3, 4, 5]] * 9
+    out = S.correct([S.cell(table(r), 0.05 / 30, n_boot=0) for r in cells], 30, cfg)
+    one, at_edge = out.iloc[19], out.iloc[20]
+    assert not one[f"testable_{test}"] and at_edge[f"testable_{test}"] and at_edge[f"p_{test}"] == 20 / 4096
+    assert one[f"p_{test}_holm"] == 1 and one[f"{test}_result"] == "not testable at this n"
+    assert at_edge[f"p_{test}_holm"] == pytest.approx(11 * 20 / 4096)          # 10 p would pass, 11 p does not
+    assert at_edge[f"{test}_result"] == {"diff": "H0 not rejected", "tost": "equivalence not shown"}[test]
+    assert out[f"p_{test}_holm"].iloc[21:].isna().all() and (out[f"{test}_result"].iloc[21:] == "descriptive").all()
+
+
+def test_each_holm_column_uses_the_testability_of_its_own_pairs(cfg):
+    rows = [S.cell(table(1.01 + 0.01 * np.arange(14), num={0, 1, 2, 3}), 0.05 / 30, n_boot=0),
+            S.cell(table(1.01 + 0.01 * np.arange(10)), 0.05 / 30, n_boot=0),
+            S.cell(table(1.01 + 0.01 * np.arange(9)), 0.05 / 30, n_boot=0)]
+    out = S.correct(rows, 30, cfg)
+    one, ten, nine = out.iloc[0], out.iloc[1], out.iloc[2]
+    assert ten.p_diff_worst_holm == 1 == nine.p_tost_worst_holm                # the worst case has the flag of its cell
+    assert one.p_diff_holm == pytest.approx(30 * one.p_diff)
+    assert one.min_p_diff_no_num_censored == 2 / 2 ** 10 and one.p_diff_no_num_censored_holm == 1
+    assert one.min_p_device == 2 / 2 ** 8 and one.p_device_holm == 1 > 30 * one.p_device
+    assert one.min_p_tost_no_num_censored == 1 / 2 ** 10 and one.p_tost_no_num_censored_holm < 0.05
+    assert (one.min_p_diff_no_den_censored, one.min_p_tost_no_den_censored) == (2 / 2 ** 14, 1 / 2 ** 14)
+
+
+def test_holm_over_all_cells_has_its_own_threshold(cfg, planted):
+    rho = planted[3]
+    few = rho[rho.capture_id.isin([f"attacks/train/recon_{c}" for c in (0, 3, 6)])]        # 8 + 3 + 1 attacks
+    out = S.rq1(few, cfg, n_boot=0).iloc[:30]
+    assert out.testable_diff.all() and (out.n == 12).all()
+    assert np.allclose(out.p_diff_holm, 30 * out.p_diff)
+    assert (out.p_diff_holm_all == 1).all()                  # p is under 0.05/30 and above 0.05/270
+
+
 # --- rho and the tables ------------------------------------------------------------------------
 
 def test_rho_seed_average_and_censoring(cfg):
@@ -260,9 +301,11 @@ def test_rq1_holm_families(cfg, planted):
     out = S.rq1(planted[3], cfg, n_boot=0)
     assert out.analysis.value_counts().to_dict() == {"secondary": 240, "primary": 30}
     assert out.analysis.iloc[:30].eq("primary").all()
-    first, later = out.iloc[0], out[(out.analysis == "secondary") & (out.family == "arp_spoofing")].iloc[0]
+    first, later = out.iloc[0], out[(out.analysis == "secondary") & (out.family == "recon")].iloc[0]
     assert first.p_diff_holm == pytest.approx(30 * first.p_diff)
-    assert later.p_diff_holm == pytest.approx(6 * later.p_diff)                 # 5 attacks: p = 1/16
+    assert later.p_diff_holm == pytest.approx(6 * later.p_diff)
+    arp = out[(out.analysis == "secondary") & (out.family == "arp_spoofing")].iloc[0]
+    assert arp.p_diff_holm == 1                                  # 5 attacks: 2/2^5 is above 0.05/6
     assert first.p_diff_holm_all == pytest.approx(270 * first.p_diff)
     assert (out[out.family == "malformed_mqtt"].diff_result == "descriptive").all()
     # the device-level row cannot reach 0.05/30 on 8 devices, but is reported

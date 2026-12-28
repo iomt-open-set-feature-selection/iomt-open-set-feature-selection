@@ -50,6 +50,8 @@ PINNED = ("statsmodels", "patsy", "numpy", "pandas", "scipy")
 PAIR_KEY = ["device_id", "detector", "selector", "held_out_family", "k"]
 P_COLUMNS = ["p_diff", "p_tost", "p_diff_worst", "p_tost_worst", "p_diff_no_num_censored", "p_tost_no_num_censored",
              "p_diff_no_den_censored", "p_tost_no_den_censored", "p_device"]
+# the attainable p that decides how a column enters Holm; the worst case has the pairs of its cell
+MIN_P = {c: f"min_{c}" for c in P_COLUMNS} | {"p_diff_worst": "min_p_diff", "p_tost_worst": "min_p_tost"}
 
 
 def _grid(cfg):
@@ -237,7 +239,7 @@ def cell(t, threshold, test=True, n_boot=N_BOOT, min_nonzero=0, extras=True) -> 
            "hl_ratio": float(np.exp(estimate)), "hl_ci_low": np.nan, "hl_ci_high": np.nan,
            "min_p_diff": np.nan, "min_p_tost": np.nan, "testable_diff": False, "testable_tost": False,
            "tost_zeros_low": zeros_low, "tost_ties_low": ties_low, "tost_zeros_high": zeros_high,
-           "tost_ties_high": ties_high, **dict.fromkeys(P_COLUMNS, np.nan)}
+           "tost_ties_high": ties_high, **dict.fromkeys([*P_COLUMNS, *MIN_P.values()], np.nan)}
     if not (tested_diff or tested_tost):
         return row
     if n_boot:
@@ -263,13 +265,17 @@ def cell(t, threshold, test=True, n_boot=N_BOOT, min_nonzero=0, extras=True) -> 
         row["p_diff_worst"] = min(1.0, 2 * signed_rank(moved, "greater" if side > 0 else "less")) if side else 1.0
         for name, keep in kept:
             row[f"p_diff_no_{name}_censored"] = signed_rank(d[keep])
+            row[f"min_p_diff_no_{name}_censored"] = attainable_p(d[keep])
         per_device = pd.Series(raw).groupby(u.device_id.to_numpy()).median()
         if len(per_device) >= MIN_N:    # Open: the device-level row needs as many devices as a test needs attacks
-            row["p_device"] = signed_rank(_r(per_device.to_numpy()))
+            medians = _r(per_device.to_numpy())
+            row["p_device"], row["min_p_device"] = signed_rank(medians), attainable_p(medians)
     if tested_tost:
         row["p_tost_worst"] = tost(extreme(raw, num, den, "low"), extreme(raw, num, den, "high"))
         for name, keep in kept:
             row[f"p_tost_no_{name}_censored"] = tost(raw[keep], raw[keep])
+            row[f"min_p_tost_no_{name}_censored"] = max(attainable_p(low[keep], "greater"),
+                                                        attainable_p(high[keep], "less"))
     return row
 
 
@@ -284,13 +290,20 @@ def holm(p, m) -> np.ndarray:
     return out
 
 
+def holm_testable(p, min_p, m, cfg) -> np.ndarray:
+    """Holm over m tests. A test that cannot reach alpha / m enters with p = 1; a NaN (not run) stays NaN."""
+    p = np.asarray(p, float)
+    return holm(np.where(np.isnan(p) | (np.asarray(min_p, float) <= _threshold(cfg, m)), p, 1.0), m)
+
+
 def correct(rows: list, m: int, cfg) -> pd.DataFrame:
     """One Holm family of m cells, each p column separately, and the two results of every cell."""
     alpha = float(P.require(cfg, "statistics.alpha"))
     out = pd.DataFrame(rows)
     for c in P_COLUMNS:
-        out[f"{c}_holm"] = holm(out[c], m)
-    # Open: a cell that cannot reach alpha / m is never decided, even where a later Holm step would pass it
+        out[f"{c}_holm"] = holm_testable(out[c], out[MIN_P[c]], m, cfg)
+    # Open: a cell that cannot reach alpha / m is never decided, even where a later Holm step would pass it;
+    # such a cell also uses no Holm step
     for test, yes, no in (("diff", "H0 rejected", "H0 not rejected"), ("tost", "equivalent", "equivalence not shown")):
         out[f"{test}_result"] = np.select(
             [~out[f"tested_{test}"].astype(bool), ~out[f"testable_{test}"].astype(bool), out[f"p_{test}_holm"] <= alpha],
@@ -336,7 +349,7 @@ def rq1(rho, cfg, n_boot=N_BOOT) -> pd.DataFrame:
     out = pd.concat(frames, ignore_index=True)
     for c in ("p_diff", "p_tost"):
         # Open: "all tests" is read as all RQ1 cells, untested ones included (the larger family); RQ3 is not in it
-        out[f"{c}_holm_all"] = holm(out[c], len(out))
+        out[f"{c}_holm_all"] = holm_testable(out[c], out[MIN_P[c]], len(out), cfg)
     return out
 
 
