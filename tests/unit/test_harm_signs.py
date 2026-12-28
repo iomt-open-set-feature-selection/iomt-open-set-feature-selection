@@ -583,6 +583,15 @@ def test_h1_a_syn_that_comes_again_after_data_counts_as_missing_data(tmp_path, f
     assert h1_of(tmp_path, frames) == want
 
 
+def test_h1_data_after_a_new_syn_is_no_repeat_of_the_data_before_it(tmp_path):
+    """The SYN at 4 starts a new connection. Its first data has the number and the length of the PINGREQ at 3 and is no
+    message. The PUBLISH at 10 is on another port."""
+    frames = [syn(1), mq(2, MSG, seq=1000), mq(3, PING), syn(4, 1006), syn(5, sport=40001),
+              mq(10, MSG, seq=1000, sport=40001)]
+    assert h1_of(tmp_path, frames) == (True, 13.0)
+    assert h1_of(tmp_path, [*frames, mq(11, b"zz")]) == (False, None)
+
+
 def test_h1_is_not_assessable_if_the_earliest_gap_fails_even_if_a_later_one_passes(tmp_path):
     frames = [mq(1, seq=999, flags=SYN), mq(10, MSG, seq=1000), mq(20, MSG, seq=1009), mq(21, MSG, seq=1016),
               mq(40, MSG, seq=1023)]                                   # harm times 13, 24
@@ -703,6 +712,7 @@ def test_h3_harm_stands_if_every_puback_has_its_publish(tmp_path, extra):
     (mq(11, b"zz", seq=1009),),                                   # unframed data between PUBLISH and PUBACK
     (mq(11.5, PING, seq=1018),),                                  # a lost PUBLISH may have used identifier 1 again
     (puback_frame(11, 9, seq=4996),),                             # a PUBACK without a framed PUBLISH
+    (puback_frame(5, 9, seq=4996),),                              # the same exactly at the onset
     (puback_frame(12, 9, seq=5004),),                             # the same at the time of the matched one
     (puback_frame(12, 1, seq=5004),),                             # a second PUBACK for one PUBLISH
 ])

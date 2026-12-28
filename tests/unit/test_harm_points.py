@@ -165,6 +165,17 @@ def test_cache_skips_only_on_matching_clean_tags(tmp_path):
     assert not list(out.rglob("*.tmp.npz"))
 
 
+def test_a_cache_with_pickled_arrays_is_not_loaded(tmp_path):
+    H.parse_all(one(tmp_path), tmp_path, jobs=1, tags=TAGS)
+    path = H.cache_path(tmp_path, "cap/a")
+    with np.load(path) as z:
+        ev, gaps, meta = z["ev"], z["gaps"], str(z["meta"])
+    np.savez(path, ev=ev, gaps=gaps.astype(object), meta=np.array(meta, dtype=object))
+    for load in (H.load_events, H.load_gaps):
+        with pytest.raises(ValueError, match="allow_pickle=False"):
+            load(tmp_path, "cap/a")
+
+
 def test_cache_rejects_other_devices(tmp_path):
     out, pc = tmp_path / "harm", one(tmp_path)
     H.parse_all(pc, out, jobs=1, tags=TAGS)
