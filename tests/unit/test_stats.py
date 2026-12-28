@@ -307,6 +307,21 @@ def test_activity_censoring(cfg):
     assert (out.n_censored_both == 31).all() and (out.diff_result == "descriptive").all()
 
 
+def test_activity_censoring_lowers_the_ceiling(cfg):
+    delays, pairs, attacks = world(cfg)
+    delays["delay_s"] = 10.0
+    short, unseen = attacks.attack_id[0], attacks.attack_id[1]
+    delays.loc[delays.attack_id == short, "attacker_active_s"] = 5.0     # activity limit 15 s: ceiling 1
+    delays.loc[delays.attack_id == unseen, "observable_s"] = 15.0        # capture limit: ceiling 1, with both rules
+    rho = S.attack_rho(delays, pairs, attacks, cfg)
+    assert set(rho.attack_id[rho.low_ceiling]) == {unseen}
+    active = S.attack_rho(delays, pairs, attacks, cfg, activity=True)
+    assert set(active.attack_id[active.low_ceiling]) == {short, unseen}
+    out = S.sensitivities(delays, pairs, attacks, rho, cfg, n_boot=0).set_index("analysis")
+    assert (out.loc["activity_censoring", "n_low_ceiling"] == 2).all()
+    assert (out.loc["band_two_thirds", "n_low_ceiling"] == 1).all()
+
+
 def test_second_analysis(cfg, planted):
     rho = planted[3]
     first = S.primary(rho, cfg, n_boot=0)

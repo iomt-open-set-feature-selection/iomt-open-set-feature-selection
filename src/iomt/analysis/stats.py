@@ -113,7 +113,10 @@ def attack_rho(delays, pairs, attacks, cfg, activity=False) -> pd.DataFrame:
     rows["rho"] = rows.delay_k_s / rows.delay_39_s
     rows["censored_k"] = rows.n_seeds_missed_k > 0
     rows["censored_39"] = rows.n_seeds_missed_39 > 0
-    rows["ceiling"] = BLOCK_S * np.floor(rows.observable_s / BLOCK_S) / rows.delay_39_s
+    limit = rows.observable_s
+    if activity:        # 8 (g): the activity end plus one block, from the first attacker packet as observable_s
+        limit = np.minimum(limit, rows.attacker_active_s + BLOCK_S)
+    rows["ceiling"] = BLOCK_S * np.floor(limit / BLOCK_S) / rows.delay_39_s
     rows["low_ceiling"] = rows.ceiling < 1.25
 
     if pairs.duplicated(PAIR_KEY).any():
