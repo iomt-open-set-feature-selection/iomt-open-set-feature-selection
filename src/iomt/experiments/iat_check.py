@@ -59,6 +59,14 @@ def features(cfg) -> list[str]:
     return K.subset([f for f in ranking if f != DROPPED] + [DROPPED], K_CELL, cfg)
 
 
+def _primary_row(rq1: pd.DataFrame) -> pd.Series:
+    old = rq1[(rq1.analysis == "primary") & (rq1.detector == DETECTOR) & (rq1.selector == SOURCE)
+              & (rq1.family == FAMILY) & (rq1.k == K_CELL)]
+    if len(old) != 1:
+        raise SystemExit(f"{RQ1_CSV}: not exactly one primary row for {SOURCE}, {FAMILY}, k = {K_CELL}")
+    return old.iloc[0]
+
+
 def guard() -> dict:
     """Stop unless a real run is allowed; return the tags of this run."""
     tags = D.guard()
@@ -82,6 +90,7 @@ def guard() -> dict:
         raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")
     if K._head(made, DELAY_CSV) != K._head(rev, DELAY_CSV):
         raise SystemExit(f"{RQ1_CSV} was not made from delay.csv at HEAD: run the statistics again")
+    _primary_row(rq1)
     # the rho table on disk alone is a run that stopped between its two tables: it may resume
     if (K.REPO_ROOT / OUT).exists() or any(K._head(rev, path) is not None for path in (OUT, RHO_OUT)):
         raise SystemExit("iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment")
@@ -97,12 +106,8 @@ def result(cfg, delays: pd.DataFrame, pairs: pd.DataFrame, attacks: pd.DataFrame
     small["attack_set"]["non_flood"] = [f for f in small["attack_set"]["non_flood"] if f["id"] == FAMILY]
     rho = S.attack_rho(delays, pairs, attacks, small)
     new = S.cell(S.rq1_cell(rho, DETECTOR, SELECTOR, FAMILY, K_CELL), 0.0, test=False)
-    old = rq1[(rq1.analysis == "primary") & (rq1.detector == DETECTOR) & (rq1.selector == SOURCE)
-              & (rq1.family == FAMILY) & (rq1.k == K_CELL)]
-    if len(old) != 1:
-        raise SystemExit(f"{RQ1_CSV}: not exactly one primary row for {SOURCE}, {FAMILY}, k = {K_CELL}")
     rows = [{"selector": selector, "k": K_CELL} | {c: source[c] for c in CELL_COLUMNS}
-            for selector, source in ((SOURCE, old.iloc[0]), (SELECTOR, new))]
+            for selector, source in ((SOURCE, _primary_row(rq1)), (SELECTOR, new))]
     return rho, pd.DataFrame(rows)
 
 
