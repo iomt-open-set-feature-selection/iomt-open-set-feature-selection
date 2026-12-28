@@ -289,6 +289,26 @@ def output(root, name):
     return pd.read_csv(root / name)
 
 
+def seed_mean(rows, attack_ids):
+    """Mean over the seeds for each attack; a miss counts as its censoring value."""
+    t = pd.DataFrame(rows)
+    mean = t.assign(v=t.delay_s.astype(float).fillna(t.censoring_value_s)).groupby("attack_id").v.mean()
+    return mean.loc[attack_ids].tolist()
+
+
+def checkpoint_delays(attack_ids):
+    """From the checkpoints that the command wrote for its new passes."""
+    rows = [r for path in sorted(I.RAW.glob("*.json")) for r in json.loads(path.read_bytes().split(b"\n", 1)[1])["rows"]
+            if r["detector"] == I.DETECTOR]
+    assert len(rows) == 2 * len(attack_ids)                             # two seeds
+    return seed_mean(rows, attack_ids)
+
+
+def committed_k6_delays(root, attack_ids):
+    t = output(root, I.DELAY_CSV)
+    return seed_mean(t[(t.k == 6) & (t.family == "recon") & (t.detector == I.DETECTOR)], attack_ids)
+
+
 def replaced_set(root):
     """The six features of the world by hand: the recon ranking without its first feature, in protocol order."""
     ranking = json.loads((root / "results" / "rankings" / "mi__holdout-recon.json").read_text())["ranking"]
@@ -347,6 +367,8 @@ def test_the_k39_arm_is_the_committed_one_and_no_table_changes(world, monkeypatc
     full = full[(full.k == 39) & (full.detector == "conformal_e") & (full.family == "recon")]
     mean = full.assign(v=full.delay_s.fillna(full.censoring_value_s)).groupby("attack_id").v.mean()
     assert rho.delay_39_s.tolist() == mean.loc[rho.attack_id].tolist()
+    new, committed_6 = checkpoint_delays(rho.attack_id), committed_k6_delays(world, rho.attack_id)
+    assert rho.delay_k_s.tolist() == new != committed_6                 # the new arm has the new delays
 
     table = output(world, I.OUT)
     assert table.selector.tolist() == ["mi", I.SELECTOR]
