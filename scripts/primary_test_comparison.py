@@ -19,7 +19,7 @@ import sys
 import time
 import types
 from concurrent.futures import ProcessPoolExecutor
-from functools import cache
+from functools import cache, lru_cache
 from itertools import product
 from pathlib import Path
 
@@ -30,6 +30,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests" / "unit")]
 import numpy as np
 import pandas as pd
 import scipy
+from scipy.stats import wilcoxon
 
 from iomt import protocol as P
 from iomt.paths import REPO_ROOT, RESULTS, STAGE1
@@ -49,13 +50,14 @@ SEED = 20260101
 TOL = 1e-9                          # relative, floats only
 MARGIN = np.log(1.25)
 THRESHOLD = 0.05 / 30               # A9 section 7
-SIZES = (8, 6, 5, 4, 3, 2, 2, 1)    # attacks per synthetic device, 31 in total as in recon
+SIZES = (5, 5, 4, 4, 4, 3, 3, 3)    # recon attacks per device in attacks.csv, 31 in total
 SETTINGS = {"corner": (4000, 50), "null": (2000, 50), "margin": (2000, 50), "effect": (1000, 50),
             "seeds": (400, 20)}     # (datasets, datasets per checkpoint), fixed before the run
 INTERVALS = 200                     # corner datasets with bootstrap intervals
 CENTRE = {"null": 0.0, "margin": MARGIN, "effect": np.log(1.5)}
 SHAPES = ("matched", "unmatched", "n1_4", "n5_13", "one_device", "rho1", "three_rho", "grid10", "continuous")
-REQUIRED = SHAPES + ("censored_k_only", "censored_39_only", "censored_both")
+CEILINGS = ("ceiling_exact", "ceiling_low", "ceiling_low_by_floor")
+REQUIRED = SHAPES + ("censored_k_only", "censored_39_only", "censored_both") + CEILINGS
 
 HOLM, UNTESTED, SHORT, ONE_DEVICE = "holm_p1", "untested_blank_or_1", "interval_below_5", "one_device_interval"
 UNEXPLAINED = "unexplained"
@@ -65,19 +67,27 @@ CLASSES = {
     UNTESTED: ('A9 section 7: "with fewer it is reported descriptively (median, IQR, n) with no test."',
                "A leaves the Holm value blank and B writes 1."),
     SHORT: ('A9 section 8(f): "The Hodges-Lehmann estimate with its device-cluster bootstrap CI, for every test."',
-            "With n below 5, B gives an interval and A does not."),
+            "With n below 5, B gives an interval and A does not. A's interval function gives the values of B."),
     ONE_DEVICE: ("A9 section 7 asks for a 90% device-cluster bootstrap interval. It does not settle one device.",
                  "A gives a zero-width interval and B a blank. The authors decide this together."),
 }
-# columns that only one side of a pair has: A's worst case and device row, and testability of the reruns
-ONE_SIDED = {"n_devices", "p_diff_worst", "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device",
-             "p_device_holm", "min_p_device"} | {f"rr_{arm}_{c}" for arm in ("num", "den") for c in
-                                                 ("min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv")}
+# Columns that only one side of a pair can have. B has no worst case and no device row. A_before gives no attainable p
+# for a rerun. The short_ci columns hold the interval that A's function gives below 5 pairs.
+ONE_SIDED = {"n_devices", "n_admitted", "n_low_ceiling", "n_not_confirmed", "devices", "attacks", "tested_diff",
+             "tested_equiv", "p_diff_worst", "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device",
+             "p_device_holm", "min_p_device", "short_ci_low", "short_ci_high"} | {
+    f"rr_{arm}_{c}" for arm in ("num", "den") for c in
+    ("min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "reject_diff", "reject_equiv", "hl_rho", "claim")}
+# columns of the 30 cells that no pair compares
+NOT_COMPARED = {"A_after": ["min_p_device"], "B": ["method", "n_unmatched"]}
 A_NAMES = {"n": "n", "zeros": "n_zero", "ties": "n_tied", "share_rho_1": "share_rho1",
            "n_censored_both": "n_both_censored", "n_censored_num_only": "n_cens_k_only",
            "n_censored_den_only": "n_cens_39_only", "ratio_q25": "q25_rho", "ratio_median": "median_rho",
            "ratio_q75": "q75_rho", "hl_ratio": "hl_rho", "hl_ci_low": "ci_low", "hl_ci_high": "ci_high",
-           "n_devices": "n_devices", "testable_diff": "testable_diff", "testable_tost": "testable_equiv"}
+           "n_devices": "n_devices", "n_admitted": "n_admitted", "n_low_ceiling": "n_low_ceiling",
+           "n_not_confirmed": "n_not_confirmed", "devices": "devices", "attacks": "attacks",
+           "tested_diff": "tested_diff", "tested_tost": "tested_equiv", "testable_diff": "testable_diff",
+           "testable_tost": "testable_equiv"}
 B_NAMES = ["n", "n_zero", "n_tied", "share_rho1", "n_zero_equiv", "n_tied_equiv", "n_both_censored", "n_cens_k_only",
            "n_cens_39_only", "q25_rho", "median_rho", "q75_rho", "hl_rho", "ci_low", "ci_high", "p_diff", "p_equiv",
            "min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "p_diff_holm", "p_equiv_holm",
@@ -87,13 +97,21 @@ RERUNS = {"without_k_only": "rr_num", "without_39_only": "rr_den"}
 
 # --- the versions ------------------------------------------------------------------------------
 
+@lru_cache(maxsize=4096)
+def _wilcoxon(series: bytes, **kwargs):
+    return wilcoxon(np.frombuffer(series), **kwargs)
+
+
 def load(sha, path, name) -> types.ModuleType:
-    """The committed bytes of one module, run in a new module object. Nothing is written into src."""
+    """The committed bytes of one module, run in a new module object. Nothing is written into src.
+
+    Every version calls the same scipy function. An input with the same bytes goes to scipy once."""
     source = K._head(sha, path)
     if source is None:
         raise SystemExit(f"{path} is not at {sha}")
     module = types.ModuleType(name)
     exec(compile(source, f"{sha[:7]}:{path}", "exec"), module.__dict__)
+    module.wilcoxon = lambda d, **kwargs: _wilcoxon(np.asarray(d, float).tobytes(), **kwargs)
     return module
 
 
@@ -146,6 +164,30 @@ def a_table(S, rho, cfg, n_boot=0) -> pd.DataFrame:
     out["reject_diff"] = t.diff_result == "H0 rejected"
     out["reject_equiv"] = t.tost_result == "equivalent"
     out["claim"] = [a_claim(row) for row in out.itertuples()]
+
+    # what A does not write itself, from A's own functions on the same pairs
+    used = rho[(rho.detector == S.PRIMARY_DETECTOR) & (rho.family == S.PRIMARY_FAMILY) & rho.matched
+               & ~(rho.censored_k & rho.censored_39)]
+    reruns = "rr_num_min_p_diff" in out         # A_before gives no attainable p for a rerun
+    intervals, estimates = {}, {"num": {}, "den": {}}
+    for key, c in used.groupby(["selector", "k"]):
+        d = S._r(np.log(c.rho.to_numpy(float)))
+        if n_boot and len(d) < S.MIN_N:
+            intervals[key] = np.exp(S.hl_interval(d, c.device_id, n_boot))
+        if reruns:
+            for arm, one, other in (("num", c.censored_k, c.censored_39), ("den", c.censored_39, c.censored_k)):
+                kept = d[~(one & ~other).to_numpy(bool)]
+                if len(kept):
+                    estimates[arm][key] = float(np.exp(S.hodges_lehmann(kept)))
+    if n_boot:
+        out[["short_ci_low", "short_ci_high"]] = [intervals.get(key, (math.nan, math.nan)) for key in out.index]
+    for arm in estimates if reruns else ():
+        rerun = pd.DataFrame({"hl_rho": [estimates[arm].get(key, math.nan) for key in out.index]}, index=out.index)
+        for test in ("diff", "equiv"):
+            rerun[f"testable_{test}"] = out[f"rr_{arm}_min_p_{test}"] <= THRESHOLD
+            rerun[f"reject_{test}"] = rerun[f"testable_{test}"] & (out[f"rr_{arm}_p_{test}_holm"] <= 0.05)
+        rerun["claim"] = [a_claim(row) for row in rerun.itertuples()]
+        out = out.join(rerun.add_prefix(f"rr_{arm}_"))
     return out
 
 
@@ -169,9 +211,9 @@ def b_table(B, rho, cfg) -> pd.DataFrame:
     B.BOOTSTRAPS = 1            # no interval of a rerun is compared
     for name, t in B.censoring_reruns(pairs, cfg).items():
         t = t.set_index(["selector", "k"])
-        for test in ("diff", "equiv"):
-            for column in (f"p_{test}", f"p_{test}_holm", f"min_p_{test}", f"testable_{test}"):
-                out[f"{RERUNS[name]}_{column}"] = t[column]
+        for column in ("hl_rho", "claim", *(c.format(test) for test in ("diff", "equiv") for c in (
+                "p_{}", "p_{}_holm", "min_p_{}", "testable_{}", "reject_{}"))):
+            out[f"{RERUNS[name]}_{column}"] = t[column]
     return out
 
 
@@ -269,7 +311,7 @@ def compare(x: pd.DataFrame, y: pd.DataFrame, pair) -> list[dict]:
                 a, b = x.iloc[i], y.iloc[i]
                 if a.n != b.n:
                     continue
-                if a.n < 5 and math.isnan(a[column]) and not math.isnan(b[column]):
+                if a.n < 5 and math.isnan(a[column]) and same(a.get(f"short_{column}", math.nan), b[column]):
                     cls[column, i] = SHORT
                 elif (a.n >= 5 and a.n_devices == 1 and math.isnan(b[column])
                       and same(a.ci_low, a.hl_rho) and same(a.ci_high, a.hl_rho)):
@@ -363,7 +405,7 @@ def run_hand(vers, cfg, part) -> list[dict]:
         rows.append({"case": case, "version": version, "cell": cell, "quantity": quantity, "expected": expected,
                      "got": _plain(got), "ok": bool(same(expected, got))})
 
-    for number, (name, cells, n_boot, expected) in enumerate(hand_cases()):
+    for name, cells, n_boot, expected in hand_cases():
         out = tables(vers, cells_to_rho(cells, cfg), cfg, n_boot)
         for version, t in out.items():
             for group in GROUPS[version]:
@@ -372,7 +414,7 @@ def run_hand(vers, cfg, part) -> list[dict]:
                         check(name, version, cell, quantity, value, t[quantity].iloc[cell])
         for x, y in PAIRS:
             if x in out and y in out:
-                tally(part, "hand", number, (x, y), out[x], out[y])
+                tally(part, "hand", name, (x, y), out[x], out[y])
     return rows + ceiling_case(vers, cfg)
 
 
@@ -411,10 +453,11 @@ def ceiling_case(vers, cfg) -> list[dict]:
             got = {"primary": (1, count(V.prepare(b_runs(delays, pairs, a))))}
         else:
             got = {"primary": (1, count(V.attack_rho(delays, pairs, a, cfg))),
-                   "activity censoring": (1 if version == "A_before" else 5,
-                                          count(V.attack_rho(delays, pairs, a, cfg, activity=True)))}
+                   "activity censoring": (5, count(V.attack_rho(delays, pairs, a, cfg, activity=True)))}
+        # known: A_before has no activity limit in the ceiling. Any other wrong count fails the run.
         rows += [{"case": case, "version": version, "cell": 0, "quantity": q, "expected": want, "got": n,
-                  "ok": want == n} for q, (want, n) in got.items()]
+                  "ok": want == n, "known": (version, q, n) == ("A_before", "activity censoring", 1)}
+                 for q, (want, n) in got.items()]
     return rows
 
 
@@ -457,7 +500,7 @@ def random_rho(rng, setting, cfg) -> pd.DataFrame:
                 low, high = (1, 5) if shape == "n1_4" else (5, 14)
                 matched = np.isin(np.arange(n), rng.choice(n, rng.integers(low, high), replace=False))
             elif shape == "one_device":
-                matched = code == rng.integers(3)       # the three devices with at least 5 attacks
+                matched = code == rng.integers(2)       # the two devices with 5 attacks
             kind = rng.choice(["none", "k", "39", "both", "mixed"])
             share = rng.choice([0.1, 0.3, 0.7])
             hit = rng.random(n) < share
@@ -498,17 +541,39 @@ PAIR_COLUMNS = ["d_k", "d_39", "n_missed_k", "n_missed_39", "cens_k", "cens_39",
                 "low_ceiling"]
 
 
+def vary_observable(delays, rng) -> pd.DataFrame:
+    """One observable_s per attack, at or near 1.25 x the k = 39 delay of one detector. random_world has only 2000."""
+    full = delays[delays.k == K.K_FULL]
+    d_39 = full.delay_s.fillna(full.censoring_value_s).groupby([full.attack_id, full.detector]).mean().unstack()
+    near = 1.25 * d_39.to_numpy()[np.arange(len(d_39)), rng.integers(d_39.shape[1], size=len(d_39))]
+    values = np.maximum(near + rng.choice([-10.0, 0.0, 3.7, 10.0], len(d_39)), 1.0)
+    return delays.assign(observable_s=delays.attack_id.map(dict(zip(d_39.index, values))))
+
+
+def ceilings_in(rows) -> dict:
+    """Pairs of attack and arm at the limit 1.25, below it, and below it only because of the floor to 10 s."""
+    low = rows.ceiling < 1.25
+    out = dict(zip(CEILINGS, (rows.ceiling == 1.25, low, low & (rows.observable_s / rows.d_39 >= 1.25))))
+    return {name: int(hit.sum()) for name, hit in out.items() if hit.any()}
+
+
+def pair_rows(rhos) -> dict:
+    """version -> its pair rows under common names, indexed for the comparison."""
+    key = ["detector", "selector", "family", "k", "attack_id"]
+    return {name: (t if name == "B" else t.rename(columns=PAIR_NAMES)).set_index(key)[PAIR_COLUMNS].sort_index()
+            for name, t in rhos.items()}
+
+
 def seeds_dataset(vers, cfg, i) -> tuple[dict, dict]:
     """random_world through attack_rho and prepare: (rho per version, its rows indexed for the comparison)."""
     from test_statistics_reference import random_world
 
     delays, pairs, attacks = random_world(cfg, _base(), i)
+    delays = vary_observable(delays, np.random.default_rng(
+        np.random.SeedSequence([SEED, list(SETTINGS).index("seeds"), i])))
     rhos = {name: V.prepare(b_runs(delays, pairs, attacks)) if name == "B"
             else V.attack_rho(delays, pairs, attacks, cfg) for name, V in vers.items()}
-    key = ["detector", "selector", "family", "k", "attack_id"]
-    rows = {name: (t if name == "B" else t.rename(columns=PAIR_NAMES)).set_index(key)[PAIR_COLUMNS].sort_index()
-            for name, t in rhos.items()}
-    return rhos, rows
+    return rhos, pair_rows(rhos)
 
 
 # --- the run -----------------------------------------------------------------------------------
@@ -536,15 +601,18 @@ def merge(total, part) -> None:
 def tally(total, setting, dataset, pair, x, y) -> None:
     name = "/".join(pair)
     part = empty()
-    part["compared"] = {f"{name}|{setting}|{c}": len(x) for c in x.columns if c in y.columns}
+    same_rows = not len(x.index.symmetric_difference(y.index))      # else compare() stops at the rows
+    part["compared"] = {f"{name}|{setting}|rows": len(x.index.union(y.index))} | {
+        f"{name}|{setting}|{c}": len(x) for c in x.columns if c in y.columns and same_rows}
     for d in compare(x, y, pair):
         cell, a, b = [_plain(v) for v in d["cell"]], d["x"], d["y"]
         gap = None
         if not isinstance(a, str) and math.isfinite(a) and math.isfinite(b):
             gap = float(abs(a - b))
-        example = f"{setting} dataset {dataset}, cell {'/'.join(map(str, cell))}: {a!r} against {b!r}"
+        where = "case" if setting == "hand" else "dataset"
+        example = f"{setting} {where} {dataset}, cell {'/'.join(map(str, cell))}: {a!r} against {b!r}"
         merge(part, empty() | {"counts": {f"{name}|{setting}|{d['quantity']}|{d['class']}": [1, gap, example]}})
-        if d["quantity"] in ("reject_diff", "reject_equiv", "claim"):
+        if d["quantity"].endswith(("reject_diff", "reject_equiv", "claim")):
             part["decisions"].append([name, setting, dataset, *cell, d["quantity"], a, b, d["class"]])
     merge(total, part)
 
@@ -555,6 +623,7 @@ def compute(setting, start, stop) -> dict:
         rows = None
         if setting == "seeds":
             rhos, rows = seeds_dataset(vers, cfg, i)
+            merge(total, empty() | {"seen": ceilings_in(rhos["B"])})
             out = tables(vers, rhos, cfg, 0)
         else:
             rng = np.random.default_rng(np.random.SeedSequence([SEED, list(SETTINGS).index(setting), i]))
@@ -593,7 +662,10 @@ def chunk(task) -> dict:
 
 
 def bad_inputs(vers, cfg) -> list[tuple]:
-    """(input, {version: "refused" or "accepted"}) for eight faults and the input without a fault."""
+    """(input, {version: "refused" or "accepted"}, {pair: result}) for eight faults and the input without a fault.
+
+    The result of two versions that accept an input is the first difference of each quantity. On the grid that is not
+    30 cells it has no class, because the class conditions need 30."""
     from test_stats import world
 
     delays, pairs, attacks = world(cfg)
@@ -613,44 +685,55 @@ def bad_inputs(vers, cfg) -> list[tuple]:
     fewer = copy.deepcopy(cfg)
     fewer["selection"]["k_grid"] = [39, 30, 24]
 
-    def word(f):
-        try:
-            f()
-        except Exception:       # any stop of the version counts as a refusal; "no fault" shows the call works
-            return "refused"
-        return "accepted"
+    def outcome(fault, make, c=cfg, with_rows=False):
+        rhos = {}
+        for name, V in vers.items():
+            try:
+                rho = make(name, V)
+                V.primary(b_pairs(rho), c) if name == "B" else V.primary(rho, c, n_boot=0)
+            except Exception:   # any stop of the version counts as a refusal; "no fault" shows the call works
+                continue
+            rhos[name] = rho
+        both = [tables({name: vers[name] for name in rhos}, rhos, c, 0)] + ([pair_rows(rhos)] if with_rows else [])
+        results = {}
+        for x, y in PAIRS:
+            if x in rhos and y in rhos:
+                first = {}
+                for d in (d for t in both for d in compare(t[x], t[y], (x, y))):
+                    first.setdefault(d["quantity"], d if c is cfg else d | {"class": ""})
+                results[f"{x}/{y}"] = list(first.values())
+        return fault, {name: "accepted" if name in rhos else "refused" for name in vers}, results
 
-    def on_delays(name, V, d):
-        if name == "B":
-            V.BOOTSTRAPS = 1
-            return lambda: V.primary(V.prepare(b_runs(d, pairs, attacks)), cfg)
-        return lambda: V.primary(V.attack_rho(d, pairs, attacks, cfg), cfg, n_boot=0)
-
-    def on_rho(name, V, rho, c):
-        if name == "B":
-            V.BOOTSTRAPS = 1
-            return lambda: V.primary(b_pairs(rho), c)
-        return lambda: V.primary(rho, c, n_boot=0)
-
-    out = [(fault, {n: word(on_delays(n, V, d)) for n, V in vers.items()}) for fault, d in faults.items()]
+    vers["B"].BOOTSTRAPS = 1
+    out = [outcome(fault, lambda name, V: V.prepare(b_runs(d, pairs, attacks)) if name == "B"
+                   else V.attack_rho(d, pairs, attacks, cfg), with_rows=True) for fault, d in faults.items()]
     rho = vers["A_before"].attack_rho(delays, pairs, attacks, cfg)
     twice = pd.concat([rho, rho[(rho.detector == "conformal_e") & (rho.family == "recon")].iloc[[0]]])
-    out.append(("duplicate attack in a cell", {n: word(on_rho(n, V, twice, cfg)) for n, V in vers.items()}))
-    out.append(("grid that is not 30 cells", {n: word(on_rho(n, V, rho, fewer)) for n, V in vers.items()}))
+    out.append(outcome("duplicate attack in a cell", lambda *_: twice))
+    out.append(outcome("grid that is not 30 cells", lambda *_: rho, fewer))
     return out
 
 
-def failures(total, hand, repeat_ok) -> list[str]:
+def result_words(found) -> str:
+    """The differences of one pair on one bad input. A difference without a class word has no class."""
+    return ", ".join(d["quantity"] + (f", {d['class']}" if d["class"] in CLASSES else "")
+                     + f" ({d['x']} against {d['y']})" for d in found) or "equal"
+
+
+def failures(total, hand, repeat_ok, bad) -> list[str]:
     out = []
     n = sum(v[0] for key, v in total["counts"].items() if key.endswith(f"|{UNEXPLAINED}"))
     if n:
         out.append(f"{n:,} {UNEXPLAINED} differences")
-    wrong = sum(not r["ok"] for r in hand)
+    wrong = sum(not r["ok"] and not r.get("known") for r in hand)
     if wrong:
         out.append(f"{wrong} hand case values are wrong")
     missing = [c for c in REQUIRED if not total["seen"].get(c)]
     if missing:
         out.append(f"required cases that never occurred: {', '.join(missing)}")
+    if any("refused" in words.values() or any(d["class"] == UNEXPLAINED for found in results.values() for d in found)
+           for fault, words, results in bad if fault == "no fault"):
+        out.append("the versions do not agree on the input without a fault")
     if not repeat_ok:
         out.append("the same chunk computed twice gives another output")
     return out
@@ -691,20 +774,52 @@ def report(total, hand, bad, failed, counts_csv, decisions_csv) -> str:
     hands = {}
     for r in hand:
         key = (r["case"], r["version"])
-        hands[key] = hands.get(key, True) and r["ok"]
+        word = "yes" if r["ok"] else "NO, known defect" if r.get("known") else "NO"
+        hands[key] = max(hands.get(key, "yes"), word, key=("yes", "NO, known defect", "NO").index)
     shares = []
     for setting, label, i in (("null", "datasets with a difference in any cell (a false one)", 1),
                               ("margin", "datasets with an equivalence in any cell (a false one)", 2),
                               ("effect", "cells with a confirmed difference", 3)):
         for key, values in total["shares"].items():
             if key.startswith(setting + "|"):
-                shares.append((setting, key.split("|")[1], label, f"{values[i] / values[0]:.4f}"))
+                p = values[i] / values[0]
+                error = "-" if setting == "effect" else f"{math.sqrt(p * (1 - p) / values[0]):.4f}"
+                shares.append((setting, key.split("|")[1], label, f"{p:.4f}", error))
+    alike = {setting: len({row[3] for row in shares if row[0] == setting}) == 1 for setting in CENTRE}
     names = list(bad[0][1])
+    bad_rows = [(fault, *(words[n] for n in names),
+                 "; ".join(f"{pair}: {result_words(found)}" for pair, found in results.items()) or "-")
+                for fault, words, results in bad]
+    known = {r["version"]: r["got"] for r in hand if (r["case"], r["quantity"]) == ("13 ceiling", "activity censoring")}
+    differences = [(*key, f"{n:,}", first) for key, (n, first) in sorted(diffs.items())]
+    if any(r.get("known") for r in hand):
+        differences.append(("A_before/A_after", "attacks with a low ceiling, 8(g)", "known defect of A_before", 1,
+                            f"hand case 13 ceiling: {known['A_before']} against {known.get('A_after', 5)}"))
+    notes = f"""
+The values of null and margin are estimates from {SETTINGS["null"][0]:,} datasets each.
+"""
+    there = {(key.split("|")[2], key.split("|")[3]) for key in total["counts"] if key.split("|")[1] in CENTRE}
+    if (alike["null"] and alike["margin"]
+            and not {q for q, _ in there} & {"p_diff_holm", "p_equiv_holm", "reject_diff", "reject_equiv", "claim"}):
+        notes += """
+In null, margin and effect, each cell has 31 pairs without censoring, zeros or ties. So each cell is testable in both
+tests, and the two Holm rules give the same adjusted values. The equal error rates hold by construction.
+They are no evidence for a choice between the versions.
+"""
+    if any(cls == HOLM for _, cls in there):
+        notes += f"""
+The Holm rules differ there only in these quantities: {", ".join(sorted(q for q, cls in there if cls == HOLM))}.
+"""
+    if alike["effect"]:
+        notes += """
+Each version confirms the same share of cells in effect. This setting does not separate the versions.
+"""
     text = f"""# Primary test: comparison of the versions on synthetic data
 
 Synthetic data only. `scripts/primary_test_comparison.py` writes this file; do not edit it.
 
-Result: {"; ".join(failed) if failed else "every difference has a class, and every hand case holds"}.
+Result: {"; ".join(failed) if failed else "every difference in the hand cases and random settings has a class. "
+         "Every hand case holds, except the ceiling count of A_before under activity censoring"}.
 
 ## Versions
 
@@ -714,7 +829,9 @@ Python {platform.python_version()}, numpy {np.__version__}, scipy {scipy.__versi
 protocol.yaml SHA-256 `{P.sha256()}`.
 
 Command: `python scripts/primary_test_comparison.py`. Seed: `SeedSequence([{SEED}, setting, dataset])`, indexes from 0.
-The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0] - 1}.
+The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0] - 1}. The script draws one observable
+time per attack, at or near 1.25 times a delay at k = 39. So the ceiling falls on, above and below the limit 1.25.
+The script copies `matched` from the input to B. The equality of `matched` says nothing about B.
 
 ## Data
 
@@ -722,18 +839,26 @@ The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0
 
 The first {INTERVALS} corner datasets and hand case 10 have bootstrap intervals. Elsewhere the script compares no
 interval: A uses `n_boot=0` and B uses one draw. Floats agree to a relative {TOL}. Counts, flags, decisions and words
-agree exactly.
+agree exactly. The versions call the same scipy function, and the script sends equal series to it once.
 
 A writes no claim. The script derives it from the decisions of A with the claim table of A10.
 
-A pair compares only the columns that both sides have. These columns can be on one side only:
-{", ".join(sorted(ONE_SIDED))}.
-No pair compares B's columns `n_unmatched` and `method`.
+A gives no estimate and no decision for a rerun. For A_after, the script derives them from the attainable p, the Holm
+value and A's own estimate function. A_before gives no attainable p for a rerun. So the script compares the testability,
+decisions and claims of the reruns only between A_after and B.
+
+A pair compares only the columns that both sides have. B does not have these columns, so only the pair
+A_before/A_after compares them: {", ".join(sorted(c for c in ONE_SIDED if not c.startswith(("rr_", "short_"))
+                                                  and c not in NOT_COMPARED["A_after"]))}.
+Only the pair A_after/B compares these columns: {", ".join(sorted(c for c in ONE_SIDED if c.startswith("rr_")))}.
+The class {SHORT} needs the interval that A's own function gives for the same pairs.
+In the tables of 30 cells, no pair compares these columns:
+`{"`, `".join(NOT_COMPARED["A_after"])}` of A_after, `{"` and `".join(NOT_COMPARED["B"])}` of B.
+B's reruns also give counts, zeros, ties, quartiles and an interval. No pair compares these rerun columns.
 
 ## Differences
 
-{_table(["Versions", "Quantity", "Class", "Values", "First example"],
-        [(*key, f"{n:,}", first) for key, (n, first) in sorted(diffs.items())]) if diffs else "None."}
+{_table(["Versions", "Quantity", "Class", "Values", "First example"], differences) if differences else "None."}
 
 ## Classes
 
@@ -747,15 +872,18 @@ computes itself. A_before has no attainable p for the reruns, so the rerun flags
 
 The script takes each expected value from arithmetic.
 
-{_table(["Case", "Version", "Holds"], [(*key, "yes" if ok else "NO") for key, ok in hands.items()])}
+{_table(["Case", "Version", "Holds"], [(*key, word) for key, word in hands.items()])}
 """
     ceiling = [(r["version"], r["quantity"], r["expected"], r["got"]) for r in hand if r["case"].startswith("13 ")]
     text += f"""
 Case 13 counts the recon attacks with a ceiling below 1.25. It reads the attack times of `results/stage1/attacks.csv`.
 
 {_table(["Version", "Count", "Expected", "Got"], ceiling)}
+
+A9 section 8(g) also limits the ceiling with the end of the attacker activity. A_before does not apply this limit.
+This is a known defect of A_before. B has no activity censoring.
 """
-    wrong = [r for r in hand if not r["ok"]]
+    wrong = [r for r in hand if not r["ok"] and not r.get("known")]
     if wrong:
         text += "\n" + _table(["Case", "Version", "Cell", "Quantity", "Expected", "Got"],
                               [(r["case"], r["version"], r["cell"], r["quantity"], r["expected"], r["got"])
@@ -763,14 +891,24 @@ Case 13 counts the recon attacks with a ceiling below 1.25. It reads the attack 
     text += f"""
 ## Random settings
 
-{_table(["Setting", "Version", "Share of", "Value"], shares)}
-
+{_table(["Setting", "Version", "Share of", "Value", "Standard error"], shares)}
+{notes}
 Corner datasets reach these cases (cells per shape, matched pairs per censoring type):
-{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in REQUIRED)}.
+{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in REQUIRED if c not in CEILINGS)}.
+
+The setting "seeds" reaches these ceilings (pairs of attack and arm, over all detectors):
+{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in CEILINGS)}. They are at 1.25, below 1.25, and below 1.25 only
+because of the floor to 10 s.
 
 ## Bad input (no verdict)
 
-{_table(["Input", *names], [(fault, *(words[n] for n in names)) for fault, words in bad])}
+Two versions can accept the same input and give different results. The last column shows the first values that differ.
+A class name follows a quantity if the difference has a class.
+
+{_table(["Input", *names, "Results of the versions that accept it"], bad_rows)}
+
+For a delay later than the censoring value, A uses the censoring value and B keeps the delay. This input does not occur
+in real tables. The delay code writes such a delay as blank (`src/iomt/experiments/delay.py`, lines 115 to 117).
 
 ## Files
 
@@ -823,7 +961,7 @@ def pilot(jobs, hand, total, bad) -> list[str]:
     for task, part, _, _ in results:
         merge(total, part)
     again = compute(*tasks[0][1:])
-    failed = failures(total, hand, json.dumps(again) == json.dumps(results[0][1]))
+    failed = failures(total, hand, json.dumps(again) == json.dumps(results[0][1]), bad)
 
     print("\nDifferences (versions, quantity, class: values; first example)")
     for (name, quantity, cls), (n, first) in sorted(summed(total).items()):
@@ -831,14 +969,18 @@ def pilot(jobs, hand, total, bad) -> list[str]:
     print("\nHand cases")
     for r in hand:
         if not r["ok"]:
-            print(f"  WRONG {r['case']} {r['version']} cell {r['cell']} {r['quantity']}: {r['expected']} != {r['got']}")
+            word = "KNOWN DEFECT" if r.get("known") else "WRONG"
+            print(f"  {word} {r['case']} {r['version']} cell {r['cell']} {r['quantity']}: "
+                  f"{r['expected']} != {r['got']}")
     print(f"  {sum(r['ok'] for r in hand)} of {len(hand)} values hold")
     for r in hand:
         if r["case"].startswith("13 "):
             print(f"  13 ceiling, {r['version']}, {r['quantity']}: {r['got']}")
     print("\nBad input")
-    for fault, words in bad:
+    for fault, words, pair_results in bad:
         print(f"  {fault}: " + ", ".join(f"{n} {w}" for n, w in words.items()))
+        for pair, found in pair_results.items():
+            print(f"    {pair}: {result_words(found)}")
     cells = {(d[0], d[1], d[2], d[3], d[4]) for d in total["decisions"]}
     print(f"\n{len(total['decisions']):,} rows with another decision or claim, {len(cells):,} cells over all pairs")
     for cell in sorted(cells):
@@ -849,9 +991,19 @@ def pilot(jobs, hand, total, bad) -> list[str]:
         per = float(np.mean([s for task, _, s, _ in results if task[0] == label]))
         cpu += per * full
         print(f"  {label}: {per:.2f} s per dataset, {full:,} in the full run")
-    print(f"  full run at 20 processes: about {cpu / 20 / 60:.0f} min ({cpu / 3600:.1f} process-hours)")
+    print(f"  full run at 14 processes: at least {cpu / 14 / 60:.0f} min ({cpu / 3600:.1f} process-hours)")
     print(f"  peak memory per process: {max(m for *_, m in results):.0f} MB")
     return failed
+
+
+def run_tag() -> str:
+    """The hash of everything that decides a stored chunk. main() stops on uncommitted code."""
+    inputs = [Path(__file__), *(ROOT / "tests" / "unit" / f"{n}.py" for n in
+                                ("test_stats", "test_statistics_reference", "statistics_reference")),
+              STAGE1 / "attacks.csv"]
+    return hashlib.sha256(b"".join(p.read_bytes() for p in inputs) + " ".join(
+        [A_BEFORE, A_AFTER, B_SHA, P.sha256(), platform.python_version(), np.__version__, scipy.__version__,
+         pd.__version__]).encode()).hexdigest()
 
 
 def main(argv=None):
@@ -863,8 +1015,9 @@ def main(argv=None):
         raise SystemExit("A_AFTER is not set. Set it to the full SHA of the Holm commit on a/statistics.")
     print(sys.executable)
     check_sources()
-    if not args.pilot and K._git("status", "--porcelain", "--untracked-files=all", "--", "src", "scripts"):
-        raise SystemExit("commit src and scripts first: the report names the commits")
+    folders = ("src", "scripts", "protocol", "tests")
+    if not args.pilot and K._git("status", "--porcelain", "--untracked-files=all", "--", *folders):
+        raise SystemExit(f"commit {', '.join(folders)} first: the report names the commits")
     cfg, vers = P.load(), versions()
     print(f"versions: {', '.join(vers)}" + ("" if A_AFTER else " (A_AFTER is not set)"))
     total = empty()
@@ -873,12 +1026,7 @@ def main(argv=None):
     if args.pilot:
         failed = pilot(args.jobs, hand, total, bad)
     else:
-        inputs = [Path(__file__), *(ROOT / "tests" / "unit" / f"{n}.py" for n in
-                                    ("test_stats", "test_statistics_reference", "statistics_reference")),
-                  STAGE1 / "attacks.csv"]
-        tag = hashlib.sha256(b"".join(p.read_bytes() for p in inputs) + " ".join(
-            [A_BEFORE, A_AFTER, B_SHA, P.sha256(), np.__version__, scipy.__version__, pd.__version__]).encode()
-        ).hexdigest()
+        tag = run_tag()
         RAW.mkdir(parents=True, exist_ok=True)
         tasks = [(s, i, min(i + size, n), tag) for s, (n, size) in SETTINGS.items() for i in range(0, n, size)]
         with ProcessPoolExecutor(args.jobs) as pool:
@@ -890,7 +1038,7 @@ def main(argv=None):
             repeat_ok = json.dumps(again.result()) == json.dumps(parts[0])
         for part in parts:
             merge(total, part)
-        failed = failures(total, hand, repeat_ok)
+        failed = failures(total, hand, repeat_ok, bad)
         counts_csv, decisions_csv = csv_bytes(total)
         md = report(total, hand, bad, failed, counts_csv, decisions_csv).encode()
         OUT.parent.mkdir(parents=True, exist_ok=True)
