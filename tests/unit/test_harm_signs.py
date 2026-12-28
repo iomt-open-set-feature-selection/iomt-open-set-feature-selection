@@ -538,6 +538,28 @@ def test_h1_is_not_assessable_if_a_publish_can_be_hidden_before_the_harm_time(tm
     assert h1_gap(tmp_path, *extra) == (False, None)
 
 
+FAR_ISN = 1 << 30                                                  # a SYN number of another connection on the same port
+
+
+def syn(t, seq=999, **kw):
+    return mq(t, seq=seq, flags=SYN, **kw)
+
+
+@pytest.mark.parametrize("frames,want", [
+    ([syn(1), mq(10, MSG, seq=1007), syn(11)], (False, None)),
+    ([mq(10, MSG, seq=1000), syn(11)], (False, None)),             # data from ISN + 1, the first SYN not captured
+    ([mq(10, MSG, seq=1007), syn(11), syn(12)], (False, None)),    # no SYN before the data, two after it
+    ([syn(1), mq(10, MSG, seq=1007), syn(10.5, FAR_ISN), syn(11)], (False, None)),    # another connection between
+    ([syn(1), mq(10, MSG, seq=1007), syn(11, FAR_ISN)], (True, 13.0)),                # a new number
+    ([syn(1), mq(10, MSG, seq=1000), syn(11, sport=40001), syn(11.5, sport=40001)], (True, 13.0)),    # no data yet
+    ([syn(1), mq(10, MSG, seq=1000), syn(11, FAR_ISN), syn(11.5, FAR_ISN)], (True, 13.0)),    # nor after a reused port
+    ([syn(1), mq(10, MSG, seq=1007), syn(14)], (True, 13.0)),                         # after the harm time
+], ids=["again-after-data", "first-syn-not-captured", "both-syns-after-data", "other-connection-between",
+        "new-number", "again-before-data", "reused-port-again-before-data", "again-after-the-harm-time"])
+def test_h1_a_syn_that_comes_again_after_data_counts_as_missing_data(tmp_path, frames, want):
+    assert h1_of(tmp_path, frames) == want
+
+
 def test_h1_is_not_assessable_if_the_earliest_gap_fails_even_if_a_later_one_passes(tmp_path):
     frames = [mq(1, seq=999, flags=SYN), mq(10, MSG, seq=1000), mq(20, MSG, seq=1009), mq(21, MSG, seq=1016),
               mq(40, MSG, seq=1023)]                                   # harm times 13, 24
