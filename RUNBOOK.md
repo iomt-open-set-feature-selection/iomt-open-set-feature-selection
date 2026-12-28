@@ -336,10 +336,10 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
 
 1. A and B agree to the reset.
 2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again. After a result is visible, this row alone is not sufficient: repeat the run only if the code or the data had a defect, write a new dated amendment that gives the reason, and report both results in the paper (A10, "New run").
-3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table, the delay tables and the IAT check tables from the commit and from disk:
+3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table, the delay tables, the statistics tables and the IAT check tables from the commit and from disk:
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/iat_check*.csv" "results/aggregated/score_quantiles.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/stats_*.csv" "results/aggregated/iat_check*.csv" "results/aggregated/score_quantiles.csv"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.

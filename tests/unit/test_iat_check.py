@@ -94,7 +94,7 @@ def test_the_selector_index_shares_no_draws():
 ROW = ("| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A10 part o). SHA-256 {}. "
        "| y | {} | none |\n")
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
-RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10, "git_sha": "t" * 40}
+RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10}
 
 
 def put(root, path, text):
@@ -124,9 +124,11 @@ def built(tmp_path_factory):
         W.patch(mp, root)
         D.run(W.test_cfg(), jobs=1)
     edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(capture_id="cap_" + t.attack_id), committed=False)
+    W.commit(root)
     cell = {"detector": "conformal_e", "selector": "mi", "family": "recon", "k": 6, "analysis": "primary",
             "n_admitted": 9, "n_censored_both": 1, "n_censored_num_only": 2, "n_censored_den_only": 3, "n": 8,
-            "ratio_median": 1.2345678901234567, "hl_ratio": 1.25, "n_devices": 7, "devices": "a;b"} | RQ1_TAGS
+            "ratio_median": 1.2345678901234567, "hl_ratio": 1.25, "n_devices": 7, "devices": "a;b",
+            "git_sha": W.git(root, "rev-parse", "HEAD")} | RQ1_TAGS
     pd.DataFrame([cell, cell | {"analysis": "secondary", "n": 99}]).to_csv(root / I.RQ1_CSV, index=False)
     code = I.__loader__.get_data(I.__file__).decode("utf-8")
     put(root, I.MODULE, code)
@@ -223,6 +225,12 @@ GUARDS = {
                                   "stats_rq1.csv: not exactly one git_sha"),
     "delays of two commits": (column("results/aggregated/delay.csv", "git_sha", "h" * 40, slice(1)),
                               "delay.csv: not exactly one git_sha"),
+    "statistics of an older delay.csv": (column("results/aggregated/delay.csv", "delay_s", "1.5", slice(1)),
+                                         "stats_rq1.csv was not made from delay.csv at HEAD"),
+    "statistics of an unknown commit": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40),
+                                        "stats_rq1.csv: git_sha h{40} is not a commit in the history of HEAD"),
+    "statistics of a commit without its SHA": (column("results/aggregated/stats_rq1.csv", "git_sha", "HEAD"),
+                                               "stats_rq1.csv: git_sha HEAD is not a commit"),
     "k = 39 rows of two commits": (column(D.AUDIT_CSV, "git_sha", "h" * 40, slice(1), FULL),
                                    "run_length_k.csv: not exactly one git_sha"),
     "output on disk": (out_on_disk, "needs a new dated amendment"),

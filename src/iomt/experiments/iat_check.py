@@ -68,14 +68,19 @@ def guard() -> dict:
     K._signed_sha(rev, code, "IAT check code")
     for path in (DELAY_CSV, RQ1_CSV):
         K.require_committed(rev, K.REPO_ROOT / path)
-    audit = D.committed_csv(rev, D.AUDIT_CSV)
+    audit, rq1 = D.committed_csv(rev, D.AUDIT_CSV), D.committed_csv(rev, RQ1_CSV)
     for path, table in ((D.AUDIT_CSV, audit[audit.k == K.K_FULL]), (DELAY_CSV, D.committed_csv(rev, DELAY_CSV)),
-                        (RQ1_CSV, D.committed_csv(rev, RQ1_CSV))):
+                        (RQ1_CSV, rq1)):
         for column in ("protocol_sha256", "plan_sha256", "a10_sha256"):
             if column not in table or set(table[column]) != {tags[column]}:
                 raise SystemExit(f"{path}: {column} is not the current one")
         if "git_sha" not in table or table.git_sha.nunique() != 1:
             raise SystemExit(f"{path}: not exactly one git_sha")
+    made = rq1.git_sha.iloc[0]
+    if made not in K._git("rev-list", rev).split():
+        raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")
+    if K._head(made, DELAY_CSV) != K._head(rev, DELAY_CSV):
+        raise SystemExit(f"{RQ1_CSV} was not made from delay.csv at HEAD: run the statistics again")
     if (K.REPO_ROOT / OUT).exists() or K._head(rev, OUT) is not None:
         raise SystemExit("iat_check.csv exists: a repeat needs a new dated amendment")
     return tags
