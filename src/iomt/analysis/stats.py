@@ -456,6 +456,16 @@ def _fit_mixed(data, formula=FORMULA, reml=True):
     return res
 
 
+def reference_levels(fit) -> dict:
+    """The level of each factor that has no term of its own in the fit."""
+    infos = {f.name(): i for f, i in fit.model.data.design_info.factor_infos.items()}
+    out = {}
+    for factor in FACTORS:
+        name = f"C({factor})"
+        (out[factor],) = [v for v in infos[name].categories if f"{name}[T.{v}]" not in fit.fe_params.index]
+    return out
+
+
 def term_draw(params: pd.Series, terms, references: dict, present: dict) -> np.ndarray:
     """A refit's fixed effects in the order of terms, NaN where a lost level leaves a term without its meaning.
 
@@ -503,7 +513,7 @@ def mixed_model(rho, n_boot=N_BOOT, jobs=1) -> pd.DataFrame:
             raise SystemExit(f"mixed model ({name}): no optimiser gave a fit")
         terms = list(full.fe_params.index)
         by = {d: g for d, g in data.groupby("device_id")}
-        references = {f: sorted(data[f].unique())[0] for f in FACTORS}      # the levels the formula leaves out
+        references = reference_levels(full)
         rng = np.random.default_rng(SEED)
         picks = [rng.choice(sorted(by), len(by)) for _ in range(n_boot)]        # all drawn here, so jobs cannot matter
         refit = partial(_refit, by, terms, references)
@@ -529,7 +539,8 @@ def mixed_model(rho, n_boot=N_BOOT, jobs=1) -> pd.DataFrame:
                          "converged": a.converged and b.converged})
         tables.append(pd.DataFrame(rows).assign(
             model=name, n_rows=len(data), n_attacks=data.attack_id.nunique(), n_devices=len(by), n_boot=n_boot,
-            n_refit_failed=failed, n_refit_lost_level=lost, full_converged=full.converged))
+            n_refit_failed=failed, n_refit_lost_level=lost, full_converged=full.converged,
+            **{f"reference_{f}": v for f, v in references.items()}))
     return pd.concat(tables, ignore_index=True)
 
 

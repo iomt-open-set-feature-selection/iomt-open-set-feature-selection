@@ -644,7 +644,7 @@ PLANTED = {"C(k)[T.9]": -0.30, "C(k)[T.12]": -0.40, "C(k)[T.30]": -0.60, "C(sele
 
 
 def mixed_world(cfg, families):
-    """A rho table with the PLANTED effects (reference levels: k 6, selector binary_mi, detector conformal_e)."""
+    """A rho table with the PLANTED effects (reference levels: k 6, selector benign_variance, detector conformal_e)."""
     rng = np.random.default_rng(3)
     detectors, selectors, ks = S._grid(cfg)
     devices = dict(zip(DEVICES, rng.normal(0, 0.1, len(DEVICES))))
@@ -675,8 +675,20 @@ def test_mixed_model_recovers_the_planted_effects(cfg):
         assert every.ci_low[term] - 0.02 < value < every.ci_high[term] + 0.02, term
     assert every.p["lr_k_by_selector"] < 1e-6
     assert 0 < every.estimate["variance_device"] < 0.05 and every.estimate["variance_residual"] < 0.015
+    for column, level in (("reference_k", 6), ("reference_selector", "benign_variance"),
+                          ("reference_detector", "conformal_e"), ("reference_family", "arp_spoofing")):
+        assert (out[column] == level).all(), column              # both models, every row
     pooled = S.mixed_model(rho, n_boot=40, jobs=2)
     pd.testing.assert_frame_equal(out, pooled, check_exact=False, rtol=1e-4, atol=1e-6)
+
+
+def test_reference_levels_come_from_the_fit(cfg):
+    pytest.importorskip("statsmodels")
+    rho = mixed_world(cfg, ["recon", "arp_spoofing"])
+    data = rho[(rho.k != 6) & (rho.selector != "benign_variance")]
+    data = data.assign(log_rho=np.log(data.rho), fa_per_hour=data.false_alarms_per_hour)
+    levels = S.reference_levels(S._fit_mixed(data))
+    assert levels == {"k": 9, "selector": "binary_mi", "detector": "conformal_e", "family": "arp_spoofing"}
 
 
 TERMS = ["Intercept", "C(family)[T.malformed_mqtt]", "C(family)[T.recon]", "C(k)[T.9]", "fa_per_hour"]
