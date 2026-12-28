@@ -1,6 +1,7 @@
 """The IAT check of A10 part o. Synthetic data only; tests 1 and 2 read the committed rankings."""
 import json
 import os
+import shutil
 from unittest import mock
 
 import numpy as np
@@ -8,6 +9,7 @@ import pandas as pd
 import pytest
 
 import delay_world as W
+from delay_reference import reference_delay
 from iomt import protocol as P
 from iomt.contracts import features_for
 from iomt.experiments import delay as D
@@ -246,3 +248,167 @@ def test_a_guard_stops_before_any_stream_is_read(world, reads, case):
 
 def test_the_untouched_world_passes_the_guard(world):
     assert I.guard() == D.guard()
+
+
+# --- 6 and 7: end to end ------------------------------------------------------------------------
+
+def spy(monkeypatch, module, name):
+    calls, real = [], getattr(module, name)
+    monkeypatch.setattr(module, name, lambda *a, **kw: calls.append(a) or real(*a, **kw))
+    return calls
+
+
+def output(root, name):
+    return pd.read_csv(root / name)
+
+
+def replaced_set(root):
+    """The six features of the world by hand: the recon ranking without its first feature, in protocol order."""
+    ranking = json.loads((root / "results" / "rankings" / "mi__holdout-recon.json").read_text())["ranking"]
+    return [f for f in features_for(P.load()) if f in ranking[1:7]]
+
+
+def test_the_delays_are_those_of_the_reference_with_selector_index_26(world, monkeypatch):
+    keys = spy(monkeypatch, D, "delay_rng")
+    I.run(W.test_cfg(), jobs=1)
+    ids = sorted(W.ORIGINS)                                             # all four counted attacks
+    recon = [a for a in ids if a.startswith("recon")]
+    assert sorted(set(keys)) == sorted((s, ids.index(a), 26, 2, 6) for s in (0, 1) for a in recon)
+
+    cfg, feats, checked = W.test_cfg(), replaced_set(world), 0
+    for seed in (0, 1):
+        run_pass = K.read_pass(I.SELECTOR, "recon", 6, seed, I.RAW)
+        assert run_pass["features"] == feats
+        body = (I.RAW / f"{I.SELECTOR}__recon__k6__s{seed}.json").read_bytes().split(b"\n", 1)[1]
+        got = {r["attack_id"]: r for r in json.loads(body)["rows"] if r["detector"] == "conformal_e"}
+        assert sorted(got) == recon
+        for attack in recon:
+            dev = attack[-1]
+            streams = world / "data" / "processed" / "streams"
+            fitted = D.fit_score(benign(world)[dev], run_pass, dev, cfg)
+            capture = pd.read_parquet(streams / f"attack__{attack}.parquet")
+            blocks = D.join_blocks(fitted, pd.read_parquet(streams / f"benign__{dev}__train.parquet"), capture, cfg)
+            rng = np.random.default_rng(np.random.SeedSequence([20260101, 3, seed, ids.index(attack), 26, 2, 6]))
+            saved = run_pass["devices"][dev]
+            want = reference_delay("conformal_e", P.require(cfg, "detectors"), list(np.concatenate(saved["ref"])),
+                                   saved["detectors"]["conformal_e"]["h"], list(blocks[:359]), list(blocks[359:]),
+                                   W.ORIGINS[attack], W.N_CAPTURE, list(rng.random(len(blocks))))
+            row = got[attack]
+            assert (None if row["censored"] else row["delay_s"], row["censoring_value_s"]) == (
+                want["delay_s"], want["censoring_value_s"]), (attack, seed)
+            checked += 1
+    assert checked == 4
+
+
+def test_the_k39_arm_is_the_committed_one_and_no_table_changes(world):
+    before = (world / I.DELAY_CSV).read_bytes()
+    committed = D.committed_csv(W.git(world, "rev-parse", "HEAD"), D.PAIRS_CSV)
+    head = D.guard()["git_sha"]
+    I.run(W.test_cfg(), jobs=1)
+    assert (world / I.DELAY_CSV).read_bytes() == before
+    assert not list((world / "results").rglob("delay_reference*"))
+
+    rho = output(world, I.RHO_OUT)
+    assert rho.attack_id.tolist() == ["recon__c__a", "recon__c__b"] and set(rho.selector) == {I.SELECTOR}
+    want = committed[(committed.detector == "conformal_e") & (committed.held_out_family == "recon")]
+    assert rho.alarms_39.tolist() == want.set_index("device_id").alarms_39.loc[rho.device_id].tolist()
+    full = output(world, I.DELAY_CSV)
+    full = full[(full.k == 39) & (full.detector == "conformal_e") & (full.family == "recon")]
+    mean = full.assign(v=full.delay_s.fillna(full.censoring_value_s)).groupby("attack_id").v.mean()
+    assert rho.delay_39_s.tolist() == mean.loc[rho.attack_id].tolist()
+
+    table = output(world, I.OUT)
+    assert table.selector.tolist() == ["mi", I.SELECTOR]
+    ranking = json.loads((world / "results" / "rankings" / "mi__holdout-recon.json").read_text())["ranking"]
+    primary_set = [f for f in features_for(P.load()) if f in ranking[:6]]
+    assert table.features.tolist() == [";".join(primary_set), ";".join(replaced_set(world))]
+    stats = output(world, I.RQ1_CSV).iloc[0]
+    assert {c: table.iloc[0][c] for c in I.CELL_COLUMNS} == {c: stats[c] for c in I.CELL_COLUMNS}
+    assert not [c for c in table.columns if c.startswith("p_")]
+    for t in (rho, table):
+        assert set(t.git_sha) == {head} and set(t.protocol_sha256) == {P.sha256()}
+        assert set(t.plan_sha256) == {W.PLAN} and set(t.a10_sha256) == {W.A10}
+    assert set(table.passes_39_git_sha) == {W.PASS_REV}
+    assert set(table.delay_git_sha) == set(output(world, I.DELAY_CSV).git_sha) != {head}
+
+
+# --- 8: a k = 39 seed that did not reach its calibration ----------------------------------------
+
+def test_a_false_in_the_committed_k39_rows_stays_false(world):
+    stem = K.RAW / "none__none__k39__s0.npz"
+    with np.load(stem) as z:
+        arrays = dict(z)
+    meta = json.loads(arrays["meta"].item())
+    meta["devices"]["a"]["detectors"]["conformal_e"]["reached"] = False
+    arrays["meta"] = np.array(json.dumps(meta))
+    with open(stem, "wb") as f:
+        np.savez(f, **arrays)
+    column(D.AUDIT_CSV, "calibration_reached", "False", where=lambda t: t.index[
+        (t.k == "39") & (t.seed == "0") & (t.device_id == "a") & (t.detector == "conformal_e")
+        & (t.threshold_mode == "calibrated")])(world)
+    I.run(W.test_cfg(), jobs=1)
+    rho = output(world, I.RHO_OUT).set_index("attack_id")
+    assert rho.status["recon__c__a"] == "unmatched_calibration"
+    assert rho.status["recon__c__b"] != "unmatched_calibration"
+    assert output(world, I.OUT).n_admitted.iloc[1] == rho.matched.sum()
+
+
+# --- 9: stop and resume -------------------------------------------------------------------------
+
+def test_a_stopped_run_resumes_to_the_same_bytes(world, monkeypatch):
+    def tables():
+        return [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)]
+
+    def dies_at_the_second(module, name):
+        calls, real = [], getattr(module, name)
+
+        def stop(*a, **kw):
+            calls.append(a)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(*a, **kw)
+
+        monkeypatch.setattr(module, name, stop)
+        with pytest.raises(KeyboardInterrupt):
+            I.run(W.test_cfg(), jobs=1)
+        monkeypatch.setattr(module, name, real)
+        assert not (world / I.OUT).exists()
+
+    I.run(W.test_cfg(), jobs=1)
+    unbroken = tables()
+    for path in (I.RHO_OUT, I.OUT):
+        (world / path).unlink()
+    shutil.rmtree(I.RAW)
+
+    dies_at_the_second(K, "audit_pass")
+    assert len(list(I.RAW.glob("*.npz"))) == 1 and not list(I.RAW.glob("*.json"))
+    dies_at_the_second(D, "run_unit")
+    assert len(list(I.RAW.glob("*.npz"))) == 2 and len(list(I.RAW.glob("*.json"))) == 1
+    passes, units = spy(monkeypatch, K, "audit_pass"), spy(monkeypatch, D, "run_unit")
+    I.run(W.test_cfg(), jobs=1)
+    assert not passes and len(units) == 1 and tables() == unbroken
+
+
+def test_a_missing_checkpoint_stops_the_delay_rows(tmp_path):
+    spec = {"key": (I.SELECTOR, "recon", 6, 0), "tags": {}, "checkpoint": str(tmp_path / "none.json")}
+    with pytest.raises(SystemExit, match="missing or damaged"):
+        I.delay_rows([spec], [])
+
+
+def test_three_jobs_give_the_same_tables_as_one(world):
+    I.run(W.test_cfg(), jobs=1)
+    one = [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)]
+    for path in (I.RHO_OUT, I.OUT):
+        (world / path).unlink()
+    for path in I.RAW.glob("*.json"):
+        path.unlink()
+    I.run(W.test_cfg(), jobs=2)
+    assert [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)] == one
+
+
+def test_the_command_runs_with_four_jobs_by_default(monkeypatch):
+    seen = []
+    monkeypatch.setattr(I, "run", lambda cfg, jobs: seen.append(jobs))
+    I.main(["run"])
+    I.main(["run", "--jobs", "2"])
+    assert seen == [4, 2]
