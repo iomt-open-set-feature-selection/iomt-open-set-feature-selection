@@ -1054,6 +1054,31 @@ def test_guard_passes_and_returns_head_and_the_rules_hash(repo):
     assert H.guard() == (head, P.sha256(repo / "protocol" / "harm_rules.md"))
 
 
+SIGNED_RULES_SHA = "d5f4e3bbf24e48778714bae16b9d916c90f5e826b6513143a02c617888e720d0"
+
+
+@pytest.mark.parametrize("change,msg", [
+    (lambda row: row, None),
+    (lambda row: "", "exactly one A10 harm rules row"),
+    (lambda row: row.replace("| A, B (A: PR #8; B: PR #8) |", "| A |"), "the A10 harm rules row is not approved"),
+], ids=["as-signed", "row-removed", "approved-by-A-only"])
+def test_guard_on_the_committed_changelog_text(repo, change, msg):
+    """The real CHANGELOG, harm rules and A10 amendment of this repository, not the made-up ones of the fixture."""
+    for name in ("CHANGELOG.md", "harm_rules.md", "analysis_plan_amendment_a10.md"):
+        (repo / "protocol" / name).write_bytes((P.REPO_ROOT / "protocol" / name).read_bytes())
+    log = repo / "protocol" / "CHANGELOG.md"
+    text = log.read_bytes().decode("utf-8")
+    [row] = [line for line in text.splitlines() if "| A10 harm rules," in line]
+    assert (change(row) != row) == (msg is not None)
+    log.write_bytes(text.replace(row, change(row)).encode("utf-8"))
+    commit(repo)
+    if msg is None:
+        assert H.guard()[1] == SIGNED_RULES_SHA
+    else:
+        with pytest.raises(SystemExit, match=msg):
+            H.guard()
+
+
 # ---- run, end to end on synthetic pcaps ----
 
 N_DEV = 40
