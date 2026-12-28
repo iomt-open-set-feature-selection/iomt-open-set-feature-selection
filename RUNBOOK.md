@@ -55,12 +55,12 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 
 ### Rules
 
-- Do not commit while step 4, 8, 9 or 10 runs.
+- Do not commit while step 4, 8, 8c, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
 - After step 4 starts, each change to analysis code needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after. New code that A10 or a signed row plans needs a row with its commit, but no defect. The statistics code has its own row (step 8b).
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
 - Do not open a file that step 8 writes before A and B sign the row of the statistics code (step 8b). This includes the files in `results/raw/delay/`. `git show`, `git diff` and a pull request page also show the delays. After you commit the delay tables, push nothing from the run branch until this row is signed.
-- Use the same machine and the same Python environment for steps 4, 8, 9 and 10.
+- Use the same machine and the same Python environment for steps 4, 8, 8c, 9 and 10.
 - The steps here have their own numbers. Steps 9 to 11 here are step 11 of A10.
 
 ### Run day
@@ -266,7 +266,21 @@ python -m iomt.analysis.stats
 
 Commit: `stats_*.csv` in `results/aggregated/`.
 
-The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
+The IAT run (A10 part o) also comes after step 8. See step 8c.
+
+### Step 8c. IAT check
+
+Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`.
+
+```
+python -m iomt.experiments.iat_check run
+```
+
+Commit: `iat_check.csv` and `iat_check_rho.csv` in `results/aggregated/`.
+
+Stops and recovery:
+
+- A stopped run: run the command again at the same commit.
 
 ### Step 9. Reference subsets
 
@@ -322,13 +336,13 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
 
 1. A and B agree to the reset.
 2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again. After a result is visible, this row alone is not sufficient: repeat the run only if the code or the data had a defect, write a new dated amendment that gives the reason, and report both results in the paper (A10, "New run").
-3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table and the delay tables from the commit and from disk:
+3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table, the delay tables and the IAT check tables from the commit and from disk:
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/iat_check*.csv" "results/aggregated/score_quantiles.csv"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.
-5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints) and `results/raw/reference_subsets/` (the reference passes).
+5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints), `results/raw/iat_check/` and `results/raw/reference_subsets/` (the reference passes).
 6. Commit the removals, the CHANGELOG and A10.
 7. Start again at step 2. Do not restore an old copy of the passes.
