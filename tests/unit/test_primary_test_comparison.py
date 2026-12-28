@@ -1,6 +1,7 @@
 """Known answers for scripts/primary_test_comparison.py: the classes, the claim table, the random cells, the resume.
 
 Hand-made tables only; no version is loaded and git is not called."""
+import io
 import sys
 from pathlib import Path
 
@@ -258,7 +259,7 @@ def test_the_report_lists_each_difference_and_both_files(monkeypatch):
     total = two_datasets()
     C.merge(total, C.empty() | {"shares": {f"{s}|B": [4, 1, 2, 3.0] for s in ("null", "margin", "effect")}})
     counts_csv, decisions_csv = C.csv_bytes(total)
-    rows = pd.read_csv(__import__("io").BytesIO(counts_csv))
+    rows = pd.read_csv(io.BytesIO(counts_csv))
     hl = rows[(rows.quantity == "hl_rho")].iloc[0]
     assert (hl.n_compared, hl.n_different, hl["class"]) == (60, 2, C.UNEXPLAINED)
     assert rows[rows.quantity == "p_diff"].n_different.tolist() == [0]

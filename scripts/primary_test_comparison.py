@@ -720,12 +720,15 @@ The setting "seeds" uses `random_world` with the seeds 0 to {SETTINGS["seeds"][0
 
 {_table(["Setting", "Datasets"], [(s, f"{n:,}") for s, (n, _) in SETTINGS.items()])}
 
-Only the first {INTERVALS} corner datasets have bootstrap intervals. Elsewhere A uses `n_boot=0`, B uses one draw, and
-the script compares no interval. Floats agree to a relative {TOL}; counts, flags, decisions and words agree exactly.
+The first {INTERVALS} corner datasets and hand case 10 have bootstrap intervals. Elsewhere the script compares no
+interval: A uses `n_boot=0` and B uses one draw. Floats agree to a relative {TOL}. Counts, flags, decisions and words
+agree exactly.
 
-The script does not compare these values, because one side only has them: {", ".join(sorted(ONE_SIDED))}.
-It also does not compare B's columns `n_unmatched` and `method`. A_before against A_after compares each A column that
-both have.
+A writes no claim. The script derives it from the decisions of A with the claim table of A10.
+
+A pair compares only the columns that both sides have. These columns can be on one side only:
+{", ".join(sorted(ONE_SIDED))}.
+No pair compares B's columns `n_unmatched` and `method`.
 
 ## Differences
 
@@ -756,7 +759,8 @@ The script takes each expected value from arithmetic.
 
 {_table(["Setting", "Version", "Share of", "Value"], shares)}
 
-Corner datasets reach these cases: {", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in REQUIRED)}.
+Corner datasets reach these cases (cells per shape, matched pairs per censoring type):
+{", ".join(f"{c} {total['seen'].get(c, 0):,}" for c in REQUIRED)}.
 
 ## Bad input (no verdict)
 
@@ -866,13 +870,14 @@ def main(argv=None):
         RAW.mkdir(parents=True, exist_ok=True)
         tasks = [(s, i, min(i + size, n), tag) for s, (n, size) in SETTINGS.items() for i in range(0, n, size)]
         with ProcessPoolExecutor(args.jobs) as pool:
+            again = pool.submit(compute, *tasks[0][:3])        # the same chunk a second time, not stored
             parts = []
             for task, part in zip(tasks, pool.map(chunk, tasks)):
                 parts.append(part)
                 print(f"{task[0]} {task[2]:,}", flush=True)
+            repeat_ok = json.dumps(again.result()) == json.dumps(parts[0])
         for part in parts:
             merge(total, part)
-        repeat_ok = json.dumps(compute(*tasks[0][:3])) == json.dumps(parts[0])
         failed = failures(total, hand, repeat_ok)
         counts_csv, decisions_csv = csv_bytes(total)
         md = report(total, hand, bad, failed, counts_csv, decisions_csv).encode()
