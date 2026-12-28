@@ -56,7 +56,8 @@ SETTINGS = {"corner": (4000, 50), "null": (2000, 50), "margin": (2000, 50), "eff
 INTERVALS = 200                     # corner datasets with bootstrap intervals
 CENTRE = {"null": 0.0, "margin": MARGIN, "effect": np.log(1.5)}
 SHAPES = ("matched", "unmatched", "n1_4", "n5_13", "one_device", "rho1", "three_rho", "grid10", "continuous")
-REQUIRED = SHAPES + ("censored_k_only", "censored_39_only", "censored_both")
+CEILINGS = ("ceiling_exact", "ceiling_low", "ceiling_low_by_floor")
+REQUIRED = SHAPES + ("censored_k_only", "censored_39_only", "censored_both") + CEILINGS
 
 HOLM, UNTESTED, SHORT, ONE_DEVICE = "holm_p1", "untested_blank_or_1", "interval_below_5", "one_device_interval"
 UNEXPLAINED = "unexplained"
@@ -539,11 +540,29 @@ PAIR_COLUMNS = ["d_k", "d_39", "n_missed_k", "n_missed_39", "cens_k", "cens_39",
                 "low_ceiling"]
 
 
+def vary_observable(delays, rng) -> pd.DataFrame:
+    """One observable_s per attack, at or near 1.25 x the k = 39 delay of one detector. random_world has only 2000."""
+    full = delays[delays.k == K.K_FULL]
+    d_39 = full.delay_s.fillna(full.censoring_value_s).groupby([full.attack_id, full.detector]).mean().unstack()
+    near = 1.25 * d_39.to_numpy()[np.arange(len(d_39)), rng.integers(d_39.shape[1], size=len(d_39))]
+    values = np.maximum(near + rng.choice([-10.0, 0.0, 3.7, 10.0], len(d_39)), 1.0)
+    return delays.assign(observable_s=delays.attack_id.map(dict(zip(d_39.index, values))))
+
+
+def ceilings_in(rows) -> dict:
+    """Pairs of attack and arm at the limit 1.25, below it, and below it only because of the floor to 10 s."""
+    low = rows.ceiling < 1.25
+    out = dict(zip(CEILINGS, (rows.ceiling == 1.25, low, low & (rows.observable_s / rows.d_39 >= 1.25))))
+    return {name: int(hit.sum()) for name, hit in out.items() if hit.any()}
+
+
 def seeds_dataset(vers, cfg, i) -> tuple[dict, dict]:
     """random_world through attack_rho and prepare: (rho per version, its rows indexed for the comparison)."""
     from test_statistics_reference import random_world
 
     delays, pairs, attacks = random_world(cfg, _base(), i)
+    delays = vary_observable(delays, np.random.default_rng(
+        np.random.SeedSequence([SEED, list(SETTINGS).index("seeds"), i])))
     rhos = {name: V.prepare(b_runs(delays, pairs, attacks)) if name == "B"
             else V.attack_rho(delays, pairs, attacks, cfg) for name, V in vers.items()}
     key = ["detector", "selector", "family", "k", "attack_id"]
@@ -599,6 +618,7 @@ def compute(setting, start, stop) -> dict:
         rows = None
         if setting == "seeds":
             rhos, rows = seeds_dataset(vers, cfg, i)
+            merge(total, empty() | {"seen": ceilings_in(rhos["B"])})
             out = tables(vers, rhos, cfg, 0)
         else:
             rng = np.random.default_rng(np.random.SeedSequence([SEED, list(SETTINGS).index(setting), i]))

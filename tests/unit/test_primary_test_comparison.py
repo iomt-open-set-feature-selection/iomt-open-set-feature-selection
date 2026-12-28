@@ -155,7 +155,7 @@ def test_corner_datasets_reach_every_shape_and_censoring_type(cfg):
         rho = C.random_rho(np.random.default_rng(np.random.SeedSequence([C.SEED, 0, i])), "corner", cfg)
         assert len(rho) == 30 * 31 and not rho.duplicated(["selector", "k", "attack_id"]).any()
         seen |= set(C.seen_in(rho))
-    assert seen >= set(C.REQUIRED) and len(C.REQUIRED) == len(C.SHAPES) + 3
+    assert seen >= set(C.REQUIRED) - set(C.CEILINGS) and len(C.REQUIRED) == len(C.SHAPES) + 6
 
 
 def test_the_corner_shapes_are_what_they_say(cfg):
@@ -445,3 +445,19 @@ def test_the_columns_that_no_pair_compares(vers, cfg, corner):
     a = {C.A_NAMES.get(c, C.a_name(c)) for c in set(vers["A_after"].primary(rho, cfg, 0)) - read}
     b = set(vers["B"].primary(C.b_pairs(rho), cfg)) - read - {"ci_low", "ci_high"}
     assert (a - compared, b - compared) == (set(C.NOT_COMPARED["A_after"]), set(C.NOT_COMPARED["B"]))
+
+
+def test_the_seeds_setting_reaches_the_floor_and_the_limit_of_the_ceiling(vers, cfg):
+    rows, seen = [], C.empty()
+    for i in range(3):
+        rho, tables = C.seeds_dataset(vers, cfg, i)
+        rows.append(rho["B"])
+        assert C.compare(tables["A_after"], tables["B"], NEW) == []
+        C.merge(seen, C.empty() | {"seen": C.ceilings_in(rho["B"])})
+    t = pd.concat(rows)
+    exact, low = t.ceiling == 1.25, t.ceiling < 1.25
+    by_floor = low & (t.observable_s / t.d_39 >= 1.25)
+    assert not t.low_ceiling[exact].any() and t.low_ceiling[low].all()
+    assert exact.any() and by_floor.any() and (low & ~by_floor).any() and not low.all()
+    assert seen["seen"] == dict(zip(C.CEILINGS, (exact.sum(), low.sum(), by_floor.sum())))
+    assert set(seen["seen"]) <= set(C.REQUIRED)
