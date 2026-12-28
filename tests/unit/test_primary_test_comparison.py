@@ -234,3 +234,58 @@ def test_the_full_run_stops_without_the_holm_commit(monkeypatch):
     monkeypatch.setattr(C, "A_AFTER", None)
     with pytest.raises(SystemExit, match="A_AFTER is not set"):
         C.main([])
+
+
+def two_datasets():
+    total = C.empty()
+    a = table("new")
+    for dataset, value in ((3, 1.6), (4, 1.9)):
+        C.tally(total, "corner", dataset, NEW, a, change(change(a, "hl_rho", 0, value), "claim", 1, "not shown"))
+    return total
+
+
+def test_the_counts_keep_the_first_example_and_the_largest_difference():
+    total = two_datasets()
+    n, largest, first = total["counts"]["A_after/B|corner|hl_rho|unexplained"]
+    assert (n, largest) == (2, pytest.approx(0.4)) and first.startswith("corner dataset 3, cell mi/0")
+    assert total["compared"]["A_after/B|corner|hl_rho"] == 60
+    assert [(d[2], d[3], d[4], d[5]) for d in total["decisions"]] == [(3, "mi", 1, "claim"), (4, "mi", 1, "claim")]
+
+
+def test_the_report_lists_each_difference_and_both_files(monkeypatch):
+    monkeypatch.setattr(C, "A_AFTER", "f" * 40)
+    monkeypatch.setattr(C.K, "_git", lambda *a: "blob")
+    total = two_datasets()
+    C.merge(total, C.empty() | {"shares": {f"{s}|B": [4, 1, 2, 3.0] for s in ("null", "margin", "effect")}})
+    counts_csv, decisions_csv = C.csv_bytes(total)
+    rows = pd.read_csv(__import__("io").BytesIO(counts_csv))
+    hl = rows[(rows.quantity == "hl_rho")].iloc[0]
+    assert (hl.n_compared, hl.n_different, hl["class"]) == (60, 2, C.UNEXPLAINED)
+    assert rows[rows.quantity == "p_diff"].n_different.tolist() == [0]
+    assert len(decisions_csv.decode().splitlines()) == 3
+    hand = [{"case": "c", "version": "B", "cell": 0, "quantity": "n", "expected": 1, "got": 2, "ok": False}]
+    text = C.report(total, hand, [("missing seed", {"B": "refused"})], ["x failed"], counts_csv, decisions_csv)
+    for part in ("Result: x failed.", "hl_rho", "| c | B | NO |", "| c | B | 0 | n | 1 | 2 |", "| 0.2500 |",
+                 "| 0.5000 |", "| 0.7500 |", "| missing seed | refused |", C.hashlib.sha256(counts_csv).hexdigest(),
+                 C.hashlib.sha256(decisions_csv).hexdigest()):
+        assert part in text, part
+
+
+def test_the_holm_class_needs_a_tested_cell_that_is_not_testable():
+    """Both values pass the tolerance of the exact Holm value, and yet differ from each other."""
+    x, y = table("new"), table("new")
+    for t in (x, y):
+        t.loc[("mi", 19), ["min_p_diff", "testable_diff"]] = 2e-4, True
+        t["p_diff_holm"] = C.holm_ref(t.p_diff.tolist())
+    v = x.p_diff_holm.iloc[20]
+    got = classes(change(x, "p_diff_holm", 20, v * (1 - 8e-10)), change(y, "p_diff_holm", 20, v * (1 + 8e-10)), OLD)
+    assert got == {("p_diff_holm", 20): C.UNEXPLAINED}
+
+
+def test_corner_cells_have_each_censoring_type_alone(cfg):
+    rho = pd.concat(C.random_rho(np.random.default_rng(i), "corner", cfg).assign(dataset=i) for i in range(10))
+    cells = rho.groupby(["dataset", "selector", "k"])[["censored_k", "censored_39"]].agg(list)
+    kinds = pd.Series([(any(k), any(f), k == f) for k, f in zip(cells.censored_k, cells.censored_39)])
+    share = kinds.value_counts(normalize=True)
+    for kind in ((True, False, False), (False, True, False), (True, True, True), (False, False, True)):
+        assert share.get(kind, 0) > 0.12, kind              # one of five draws each
