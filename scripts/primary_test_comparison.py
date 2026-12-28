@@ -36,7 +36,7 @@ from iomt.paths import REPO_ROOT, RESULTS, STAGE1
 from iomt.validity import run_length_k as K
 
 A_BEFORE = "ecd34c6b7430c18e87944447ccac8a1b2ac9a327"
-A_AFTER = None          # the full SHA of the Holm commit on a/statistics
+A_AFTER = "3fa6d5ffcb1aeff3e29add4e86752b50ef481a1c"      # the Holm commit on a/statistics
 B_SHA = "70875e373236a7dee7a2c806bffd1d36e4a0607e"
 A_PATH, B_PATH = "src/iomt/analysis/stats.py", "src/iomt/analysis/primary_test.py"
 PAIRS = (("A_before", "B"), ("A_after", "B"), ("A_before", "A_after"))
