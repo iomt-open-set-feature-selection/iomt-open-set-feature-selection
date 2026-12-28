@@ -527,3 +527,18 @@ def test_an_accepted_fault_shows_the_quantities_that_differ(bad):
     assert not any(d["class"] for d in bad["grid that is not 30 cells"][1]["A_before/A_after"])
     assert bad["missing seed"][1] == bad["one arm missing at one k"][1] == {}
     assert list(bad["duplicate attack in a cell"][1]) == ["A_before/A_after"]
+
+
+def test_the_report_names_the_holm_differences_of_the_shared_settings(monkeypatch):
+    monkeypatch.setattr(C.K, "_git", lambda *a: "blob")
+    total = C.empty()
+    C.merge(total, C.empty() | {
+        "counts": {f"A_before/A_after|{s}|p_device_holm|{C.HOLM}": [3, 0.7, "x"] for s in ("null", "effect")}
+        | {f"A_before/B|corner|p_diff_holm|{C.HOLM}": [1, 0.1, "x"]},
+        "shares": {f"{s}|{v}": [4, 1, 1, 4.0] for s in ("null", "margin", "effect") for v in ("A_after", "B")}})
+    text = " ".join(C.report(total, [], [("no fault", {"B": "accepted"}, {})], [], b"", b"").split())
+    assert "Holm rules cannot differ" not in text
+    assert "The Holm rules differ there only in these quantities: p_device_holm." in text
+    assert "hold by construction" in text
+    total["counts"][f"A_before/B|null|p_diff_holm|{C.HOLM}"] = [1, 0.1, "x"]        # the tests themselves differ
+    assert "hold by construction" not in C.report(total, [], [("no fault", {"B": "accepted"}, {})], [], b"", b"")

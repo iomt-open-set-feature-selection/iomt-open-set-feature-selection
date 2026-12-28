@@ -71,8 +71,8 @@ CLASSES = {
     ONE_DEVICE: ("A9 section 7 asks for a 90% device-cluster bootstrap interval. It does not settle one device.",
                  "A gives a zero-width interval and B a blank. The authors decide this together."),
 }
-# columns that only one side of a pair has: A's counts, worst case and device row, A's own interval below 5 pairs, and
-# the rerun columns that need the attainable p, which A_before does not give for a rerun
+# Columns that only one side of a pair can have. B has no worst case and no device row. A_before gives no attainable p
+# for a rerun. The short_ci columns hold the interval that A's function gives below 5 pairs.
 ONE_SIDED = {"n_devices", "n_admitted", "n_low_ceiling", "n_not_confirmed", "devices", "attacks", "tested_diff",
              "tested_equiv", "p_diff_worst", "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device",
              "p_device_holm", "min_p_device", "short_ci_low", "short_ci_high"} | {
@@ -798,11 +798,17 @@ def report(total, hand, bad, failed, counts_csv, decisions_csv) -> str:
     notes = f"""
 The values of null and margin are estimates from {SETTINGS["null"][0]:,} datasets each.
 """
-    if alike["null"] and alike["margin"]:
+    there = {(key.split("|")[2], key.split("|")[3]) for key in total["counts"] if key.split("|")[1] in CENTRE}
+    if (alike["null"] and alike["margin"]
+            and not {q for q, _ in there} & {"p_diff_holm", "p_equiv_holm", "reject_diff", "reject_equiv", "claim"}):
         notes += """
-In null, margin and effect, each cell has 31 pairs without censoring, zeros or ties. So every cell is testable, and the
-two Holm rules cannot differ. The equal error rates hold by construction. They are no evidence for a choice between the
-versions.
+In null, margin and effect, each cell has 31 pairs without censoring, zeros or ties. So each cell is testable in both
+tests, and the two Holm rules give the same adjusted values. The equal error rates hold by construction.
+They are no evidence for a choice between the versions.
+"""
+    if any(cls == HOLM for _, cls in there):
+        notes += f"""
+The Holm rules differ there only in these quantities: {", ".join(sorted(q for q, cls in there if cls == HOLM))}.
 """
     if alike["effect"]:
         notes += """
@@ -841,9 +847,13 @@ A gives no estimate and no decision for a rerun. For A_after, the script derives
 value and A's own estimate function. A_before gives no attainable p for a rerun. So the script compares the testability,
 decisions and claims of the reruns only between A_after and B.
 
-A pair compares only the columns that both sides have. These columns can be on one side only:
-{", ".join(sorted(ONE_SIDED))}.
-No pair compares `{"`, `".join(NOT_COMPARED["A_after"])}` of A_after, or `{"` and `".join(NOT_COMPARED["B"])}` of B.
+A pair compares only the columns that both sides have. B does not have these columns, so only the pair
+A_before/A_after compares them: {", ".join(sorted(c for c in ONE_SIDED if not c.startswith(("rr_", "short_"))
+                                                  and c not in NOT_COMPARED["A_after"]))}.
+Only the pair A_after/B compares these columns: {", ".join(sorted(c for c in ONE_SIDED if c.startswith("rr_")))}.
+The class {SHORT} needs the interval that A's own function gives for the same pairs.
+In the tables of 30 cells, no pair compares these columns:
+`{"`, `".join(NOT_COMPARED["A_after"])}` of A_after, `{"` and `".join(NOT_COMPARED["B"])}` of B.
 B's reruns also give counts, zeros, ties, quartiles and an interval. No pair compares these rerun columns.
 
 ## Differences
