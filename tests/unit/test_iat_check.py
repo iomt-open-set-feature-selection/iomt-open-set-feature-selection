@@ -239,7 +239,7 @@ GUARDS = {
     "k = 39 rows with a blank commit": (column(D.AUDIT_CSV, "git_sha", None, slice(1, 2), FULL),
                                         "run_length_k.csv: not exactly one git_sha"),
     "delays of older per-k tables": (column(D.AUDIT_CSV, "alarms", "7", slice(1), lambda t: t.index[t.k == "6"]),
-                                     "delay.csv was not made from run_length_k.csv at HEAD: run the delays again"),
+                                     "delay.csv was not made from run_length_k.csv at HEAD: do not repeat a run, see RUNBOOK.md"),
     "statistics of an older delay.csv": (column("results/aggregated/delay.csv", "delay_s", "1.5", slice(1)),
                                          "stats_rq1.csv was not made from delay.csv at HEAD"),
     "statistics of an older attacks.csv": (column(D.ATTACKS_CSV, "capture_id", "other", slice(1)),

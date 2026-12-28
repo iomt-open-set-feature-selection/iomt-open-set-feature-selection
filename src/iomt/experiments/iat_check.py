@@ -92,7 +92,7 @@ def guard() -> dict:
         raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")
     other = [path.split("/")[-1] for path in S.INPUTS if K._head(made, path) != K._head(rev, path)]
     if other:
-        raise SystemExit(f"{RQ1_CSV} was not made from {' and '.join(other)} at HEAD: run the statistics again")
+        raise SystemExit(f"{RQ1_CSV} was not made from {' and '.join(other)} at HEAD: do not repeat a run, see RUNBOOK.md")
     _primary_row(rq1)
     # the rho table on disk alone is a run that stopped between its two tables: it may resume
     if (K.REPO_ROOT / OUT).exists() or any(K._head(rev, path) is not None for path in (OUT, RHO_OUT)):
