@@ -1364,6 +1364,14 @@ def test_a_run_that_stopped_between_the_two_tables_resumes(world, monkeypatch):
         go()
 
 
+def test_a_resume_does_not_write_the_streams_table_that_another_program_reads(world, monkeypatch):
+    go, _, tmp = world
+    stop_between_the_tables(go, monkeypatch)
+    with open(tmp / "out" / "harm_streams.csv", "rb"):     # Windows refuses to replace an open file
+        go()
+    assert sorted(p.name for p in (tmp / "out").iterdir()) == ["harm_families.csv", "harm_streams.csv"]
+
+
 def test_a_resume_stops_if_the_streams_table_on_disk_has_other_bytes(world, monkeypatch):
     go, _, tmp = world
     stop_between_the_tables(go, monkeypatch)

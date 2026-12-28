@@ -960,9 +960,10 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
     ensure(outdir)
     for name, table in zip(TABLES, (df, summarise(df))):
         path, data = outdir / name, table.assign(**tags).to_csv(index=False, lineterminator="\n").encode("utf-8")
-        if path.exists() and path.read_bytes() != data:
+        if not path.exists():
+            K._replace(path, lambda tmp: tmp.write_bytes(data))
+        elif path.read_bytes() != data:
             raise SystemExit(f"{name} on disk differs from this run: the extraction runs once (harm_rules section 7)")
-        K._replace(path, lambda tmp: tmp.write_bytes(data))
 
 
 def main(argv=None):
