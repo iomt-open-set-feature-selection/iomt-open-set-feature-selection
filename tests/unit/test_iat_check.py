@@ -202,10 +202,12 @@ def out_on_disk(root):
     put(root, I.OUT, "x\n")
 
 
-def out_only_at_head(root):
-    out_on_disk(root)
-    commit(root)
-    (root / I.OUT).unlink()
+def only_at_head(path):
+    def change(root):
+        put(root, path, "x\n")
+        commit(root)
+        (root / path).unlink()
+    return change
 
 
 FULL = lambda t: t.index[t.k == "39"]
@@ -234,7 +236,8 @@ GUARDS = {
     "k = 39 rows of two commits": (column(D.AUDIT_CSV, "git_sha", "h" * 40, slice(1), FULL),
                                    "run_length_k.csv: not exactly one git_sha"),
     "output on disk": (out_on_disk, "needs a new dated amendment"),
-    "output at HEAD": (out_only_at_head, "needs a new dated amendment"),
+    "output at HEAD": (only_at_head(I.OUT), "needs a new dated amendment"),
+    "rho table at HEAD": (only_at_head(I.RHO_OUT), "needs a new dated amendment"),
     "the guard of the delays": (uncommitted(D.RQ6), "rq6_self_audit.csv is not committed"),
 }
 
@@ -406,6 +409,28 @@ def test_a_stopped_run_resumes_to_the_same_bytes(world, monkeypatch):
     passes, units = spy(monkeypatch, K, "audit_pass"), spy(monkeypatch, D, "run_unit")
     I.run(W.test_cfg(), jobs=1)
     assert not passes and len(units) == 1 and tables() == unbroken
+
+
+def test_a_run_stopped_between_its_two_tables_resumes(world, monkeypatch):
+    """The rho table is in place and iat_check.csv is not: the next run may continue, and gives the same bytes."""
+    I.run(W.test_cfg(), jobs=1)
+    unbroken = [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)]
+    for path in (I.RHO_OUT, I.OUT):
+        (world / path).unlink()
+    real = os.replace
+
+    def stop(src, dst):
+        if os.path.basename(dst) == "iat_check.csv":
+            raise KeyboardInterrupt
+        real(src, dst)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "replace", stop)
+        with pytest.raises(KeyboardInterrupt):
+            I.run(W.test_cfg(), jobs=1)
+    assert (world / I.RHO_OUT).exists() and not (world / I.OUT).exists()
+    I.run(W.test_cfg(), jobs=1)
+    assert [(world / p).read_bytes() for p in (I.RHO_OUT, I.OUT)] == unbroken
 
 
 def test_a_missing_checkpoint_stops_the_delay_rows(tmp_path):

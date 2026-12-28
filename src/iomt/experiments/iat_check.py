@@ -6,7 +6,8 @@ cell comes from the committed stats_rq1.csv. The check is descriptive: there is 
     python -m iomt.experiments.iat_check run [--jobs N]    # -> results/aggregated/iat_check.csv, iat_check_rho.csv
 
 The command checks these points before it reads a stream. The delay command can run. The "IAT check code," row of
-this file has both signatures. delay.csv and stats_rq1.csv are committed and current. iat_check.csv does not exist.
+this file has both signatures. delay.csv and stats_rq1.csv are committed and current. iat_check.csv does not exist,
+and iat_check_rho.csv is not committed.
 If one point fails, the command stops.
 
 Passes and delay checkpoints go to results/raw/iat_check, so a stopped run resumes at the same commit.
@@ -81,8 +82,9 @@ def guard() -> dict:
         raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")
     if K._head(made, DELAY_CSV) != K._head(rev, DELAY_CSV):
         raise SystemExit(f"{RQ1_CSV} was not made from delay.csv at HEAD: run the statistics again")
-    if (K.REPO_ROOT / OUT).exists() or K._head(rev, OUT) is not None:
-        raise SystemExit("iat_check.csv exists: a repeat needs a new dated amendment")
+    # the rho table on disk alone is a run that stopped between its two tables: it may resume
+    if (K.REPO_ROOT / OUT).exists() or any(K._head(rev, path) is not None for path in (OUT, RHO_OUT)):
+        raise SystemExit("iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment")
     return tags
 
 
