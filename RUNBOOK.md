@@ -266,6 +266,11 @@ python -m iomt.analysis.stats
 
 Commit: `stats_*.csv` in `results/aggregated/`.
 
+Stops and recovery:
+
+- `delay.csv was not made from run_length_k.csv at HEAD: run the delays again`: the per-k tables are newer than the delays. The message can also name `run_length_k_pairs.csv`. Run step 8 again. Commit its three tables. Then run this step again.
+- `is not a commit in the history of HEAD`: `delay.csv` comes from another branch. Go to the branch on which step 8 ran.
+
 The IAT run (A10 part o) also comes after step 8. See step 8c.
 
 ### Step 8c. IAT check
@@ -283,6 +288,10 @@ Commit: `iat_check.csv` and `iat_check_rho.csv` in `results/aggregated/`.
 Stops and recovery:
 
 - A stopped run: run the command again at the same commit.
+- `stats_rq1.csv was not made from delay.csv at HEAD: run the statistics again`: an input changed after step 8b. The message can also name `run_length_k_pairs.csv` or `attacks.csv`. Run step 8b again. Commit `stats_*.csv`. Then run this step again.
+- `delay.csv was not made from run_length_k.csv at HEAD: run the delays again`: do the recovery of step 8b. Then run this step again.
+- `iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
 
 ### Step 9. Reference subsets
 
