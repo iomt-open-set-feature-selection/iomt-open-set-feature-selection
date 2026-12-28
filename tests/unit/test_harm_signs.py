@@ -509,6 +509,8 @@ def h1_gap(tmp_path, *extra, ips=IPS):
     (mq(11, flags=dpkt.tcp.TH_FIN | dpkt.tcp.TH_ACK), mq(11.5, flags=dpkt.tcp.TH_FIN | dpkt.tcp.TH_ACK),
      mq(12, seq=1008)),                                           # the FIN sent again
     (mq(13.5, seq=1006), mq(20, PING, seq=2000)),                 # a keep-alive: nothing was sent before it
+    (mq(13.5, b"\x00", seq=1006),),                               # the same with one old byte: it ends at the next number
+    (mq(11, PING), mq(11.2, PING, seq=1009), mq(13.5, PING + PING)),      # old data in one segment, after the harm time
 ])
 def test_h1_harm_stands_if_no_publish_can_be_hidden(tmp_path, extra):
     assert h1_gap(tmp_path, *extra) == (True, 13.0)
@@ -533,9 +535,23 @@ def test_h1_harm_stands_if_no_publish_can_be_hidden(tmp_path, extra):
     (mq(2, seq=999, dst=BRK_IP + 9, flags=SYN), mq(11, b"z" * 7, seq=1000, dst=BRK_IP + 9)),   # no repeat
     (mq(11, b"zz", seq=1000),),                                   # the number of the PUBLISH, other length
     (mq(11, PING, seq=1002),),                                    # an old segment that arrives late, a valid message
+    (mq(11, PING), mq(11.2, PING, seq=1009), mq(11.5, PING + PING)),      # the same, up to the next number
+    (mq(11, b"\x00", seq=1006),),                                 # a keep-alive with one old byte is no message
 ])
 def test_h1_is_not_assessable_if_a_publish_can_be_hidden_before_the_harm_time(tmp_path, extra):
     assert h1_gap(tmp_path, *extra) == (False, None)
+
+
+@pytest.mark.parametrize("last,want", [
+    (mq(11.5, PING, seq=2), (True, 13.0)),                        # the next segment
+    (mq(11.5, PING, seq=(1 << 32) - 2), (True, 13.0)),            # sent again with the same boundaries
+    (mq(11.5, PING + PING, seq=(1 << 32) - 2), (False, None)),    # both in one segment
+], ids=["next", "same-boundaries", "other-boundaries"])
+def test_h1_old_data_with_other_boundaries_counts_as_missing_data_across_the_sequence_wrap(tmp_path, last, want):
+    """The PINGREQ at 11 has the last two sequence numbers, the one at 11.2 the first two."""
+    start = (1 << 32) - 9
+    assert h1_of(tmp_path, [mq(1, seq=start - 1, flags=SYN), mq(10, MSG, seq=start), mq(11, PING, seq=start + 7),
+                            mq(11.2, PING, seq=0), last]) == want
 
 
 OTHER_ISN = 500                     # a SYN number of another connection on the same port, near the old numbers

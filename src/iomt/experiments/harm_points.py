@@ -670,8 +670,8 @@ def reference(ev, ips, mac, span, silences):
 def _unclear(ev, ips):
     """[start, end] microseconds of each stretch that may hide a device PUBLISH to port 1883: the time before a segment with
     missing bytes in front of it (from 0 for the first segment of a connection seen without its SYN), each data segment
-    that neither completes a PUBLISH nor is only whole other messages, each stale segment, and a SYN that comes again after
-    data."""
+    that neither completes a PUBLISH nor is only whole other messages, each stale segment, each segment of only old data with
+    other boundaries, and a SYN that comes again after data."""
     m = np.isin(ev["src_ip"], _ips(ips)) & (ev["dport"] == MQTT_PORT) & (ev["proto"] == 6)
     completes = ev["file_order"][m & (ev["mqtt_type"] == PUBLISH)]
     seg = _sorted(ev, m & (ev["mqtt_type"] == 0))
@@ -708,6 +708,8 @@ def _unclear(ev, ips):
                 continue
             if behind is None or behind > n:         # bytes are missing in front of it, or it is another stream
                 lost.append((last.get(key, 0), t[i]))
+            elif n and behind == n:                  # only old data, with other boundaries; no bytes are missing in front of it
+                lost.append((t[i], t[i]))
         if n:
             sent[key].add((seq, n))
             begun.add((key, seq))
