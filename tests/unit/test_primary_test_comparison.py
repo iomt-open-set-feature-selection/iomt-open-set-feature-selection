@@ -121,7 +121,12 @@ def test_a_blank_against_a_number_other_than_1_is_unexplained():
 def test_the_interval_classes():
     a, b = table("new"), table("new")
     short = change(change(b, "ci_low", 25, 0.9), "ci_high", 25, 1.1)
-    assert classes(a, short, NEW) == {("ci_low", 25): C.SHORT, ("ci_high", 25): C.SHORT}
+    assert set(classes(a, short, NEW).values()) == {C.UNEXPLAINED}              # no expected interval
+    own = a.assign(short_ci_low=np.nan, short_ci_high=np.nan)
+    own.loc[("mi", 25), ["short_ci_low", "short_ci_high"]] = 0.9, 1.1
+    assert classes(own, short, NEW) == {("ci_low", 25): C.SHORT, ("ci_high", 25): C.SHORT}
+    assert classes(own, change(short, "ci_high", 25, 1.2), NEW) == {
+        ("ci_low", 25): C.SHORT, ("ci_high", 25): C.UNEXPLAINED}
     long = change(change(b, "ci_low", 0, 0.9), "ci_high", 0, 1.1)
     assert set(classes(a, long, NEW).values()) == {C.UNEXPLAINED}
     zero = change(change(change(a, "ci_low", 0, 1.5), "ci_high", 0, 1.5), "n_devices", 0, 1)
@@ -372,7 +377,8 @@ def test_a_wrong_hand_case_value_is_reported(vers, cfg, monkeypatch):
     first = C.hand_cases()[:1]
     first[0][3]["all"][0]["p_diff"] = 0.5
     monkeypatch.setattr(C, "hand_cases", lambda: first)
-    wrong = [(r["version"], r["quantity"]) for r in C.run_hand(vers, cfg, C.empty()) if not r["ok"] and not r.get("known")]
+    rows = C.run_hand(vers, cfg, C.empty())
+    wrong = [(r["version"], r["quantity"]) for r in rows if not r["ok"] and not r.get("known")]
     assert wrong == [(v, "p_diff") for v in ("A_before", "A_after", "B")]
 
 
@@ -382,3 +388,60 @@ def test_check_sources_stops_on_another_changed_file(monkeypatch):
     monkeypatch.setattr(C.K, "_git", lambda *a: f"{C.A_PATH}\nsrc/iomt/protocol.py")
     with pytest.raises(SystemExit, match="src/iomt/protocol.py"):
         C.check_sources()
+
+
+def test_the_interval_of_b_below_five_attacks_is_the_one_a_would_give(vers, cfg):
+    cells = [dict(ratios=[1.1, 1.3, 0.8, 1.7]), dict(ratios=[1.2, 1.5])]
+    out = C.tables(vers, C.cells_to_rho(cells, cfg), cfg, 200)
+    a, b = out["A_after"], out["B"]
+    of_ci = lambda y: {key: c for key, c in classes(a, y, NEW).items() if key[0].startswith("ci_")}
+    assert of_ci(b) == {(q, k): C.SHORT for q in ("ci_low", "ci_high") for k in (30, 24)}
+    wrong = change(b, "ci_high", 30, b.ci_high.iloc[0] * 1.001)                 # the planted interval
+    assert of_ci(wrong)["ci_high", 30] == C.UNEXPLAINED
+
+
+@pytest.fixture(scope="module")
+def corner(vers, cfg):
+    rho = C.random_rho(np.random.default_rng(3), "corner", cfg)
+    return C.tables(vers, rho, cfg, 0)
+
+
+def test_the_reruns_have_testability_decisions_and_claims(vers, cfg, corner):
+    own = {f"rr_{arm}_{c}" for arm in ("num", "den") for c in (
+        "min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "reject_diff", "reject_equiv",
+        "hl_rho", "claim")}
+    assert own <= set(corner["A_after"]) and own <= set(corner["B"]) and not own & set(corner["A_before"])
+    assert C.UNEXPLAINED not in classes(corner["A_after"], corner["B"], NEW).values()
+    assert corner["B"][["rr_num_reject_diff", "rr_den_reject_diff"]].any().all()
+    # without the pairs with only k censored, the ratios 2.3 to 3.3 stay: 11 pairs, p = 2 / 2 ** 11
+    rho = C.cells_to_rho([dict(ratios=list(2.0 + 0.1 * np.arange(14)), num=(0, 1, 2))], cfg)
+    for name in ("A_after", "B"):
+        row = C.tables(vers, rho, cfg, 0)[name].iloc[0]
+        assert (row.rr_num_testable_diff, row.rr_num_reject_diff, row.rr_num_claim) == (True, True, "later")
+        assert row.rr_num_hl_rho == pytest.approx(C.math.exp(vers["B"]._hodges_lehmann(np.log(rho.rho[3:].to_numpy()))))
+
+
+def test_a_rerun_decision_error_is_unexplained(corner):
+    a, b = corner["A_after"], corner["B"]
+    k = b.index[b.rr_num_reject_diff][0]
+    for column, value in (("rr_num_reject_diff", False), ("rr_num_testable_diff", False),
+                          ("rr_num_claim", "not shown")):
+        y = b.copy()
+        y.loc[k, column] = value
+        found = [d for d in C.compare(a, y, NEW) if d["quantity"] == column]
+        assert [(d["cell"], d["class"]) for d in found] == [(k, C.UNEXPLAINED)]
+    total = C.empty()
+    C.tally(total, "corner", 0, NEW, a, y)
+    assert [d[5] for d in total["decisions"]] == ["rr_num_claim"]
+
+
+def test_the_columns_that_no_pair_compares(vers, cfg, corner):
+    rho = C.random_rho(np.random.default_rng(3), "corner", cfg)
+    compared = set()
+    for x, y in C.PAIRS:
+        compared |= set(corner[x]) & set(corner[y])
+    read = {"detector", "family", "selector", "k", "diff_result", "tost_result", "tost_zeros_low", "tost_zeros_high",
+            "tost_ties_low", "tost_ties_high", "hl_ci_low", "hl_ci_high"}     # keys, or read for another column
+    a = {C.A_NAMES.get(c, C.a_name(c)) for c in set(vers["A_after"].primary(rho, cfg, 0)) - read}
+    b = set(vers["B"].primary(C.b_pairs(rho), cfg)) - read - {"ci_low", "ci_high"}
+    assert (a - compared, b - compared) == (set(C.NOT_COMPARED["A_after"]), set(C.NOT_COMPARED["B"]))

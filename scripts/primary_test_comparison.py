@@ -66,19 +66,27 @@ CLASSES = {
     UNTESTED: ('A9 section 7: "with fewer it is reported descriptively (median, IQR, n) with no test."',
                "A leaves the Holm value blank and B writes 1."),
     SHORT: ('A9 section 8(f): "The Hodges-Lehmann estimate with its device-cluster bootstrap CI, for every test."',
-            "With n below 5, B gives an interval and A does not."),
+            "With n below 5, B gives an interval and A does not. A's interval function gives the values of B."),
     ONE_DEVICE: ("A9 section 7 asks for a 90% device-cluster bootstrap interval. It does not settle one device.",
                  "A gives a zero-width interval and B a blank. The authors decide this together."),
 }
-# columns that only one side of a pair has: A's worst case and device row, and testability of the reruns
-ONE_SIDED = {"n_devices", "p_diff_worst", "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device",
-             "p_device_holm", "min_p_device"} | {f"rr_{arm}_{c}" for arm in ("num", "den") for c in
-                                                 ("min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv")}
+# columns that only one side of a pair has: A's counts, worst case and device row, A's own interval below 5 pairs, and
+# the rerun columns that need the attainable p, which A_before does not give for a rerun
+ONE_SIDED = {"n_devices", "n_admitted", "n_low_ceiling", "n_not_confirmed", "devices", "attacks", "tested_diff",
+             "tested_equiv", "p_diff_worst", "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device",
+             "p_device_holm", "min_p_device", "short_ci_low", "short_ci_high"} | {
+    f"rr_{arm}_{c}" for arm in ("num", "den") for c in
+    ("min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "reject_diff", "reject_equiv", "hl_rho", "claim")}
+# columns of the 30 cells that no pair compares
+NOT_COMPARED = {"A_after": ["min_p_device"], "B": ["method", "n_unmatched"]}
 A_NAMES = {"n": "n", "zeros": "n_zero", "ties": "n_tied", "share_rho_1": "share_rho1",
            "n_censored_both": "n_both_censored", "n_censored_num_only": "n_cens_k_only",
            "n_censored_den_only": "n_cens_39_only", "ratio_q25": "q25_rho", "ratio_median": "median_rho",
            "ratio_q75": "q75_rho", "hl_ratio": "hl_rho", "hl_ci_low": "ci_low", "hl_ci_high": "ci_high",
-           "n_devices": "n_devices", "testable_diff": "testable_diff", "testable_tost": "testable_equiv"}
+           "n_devices": "n_devices", "n_admitted": "n_admitted", "n_low_ceiling": "n_low_ceiling",
+           "n_not_confirmed": "n_not_confirmed", "devices": "devices", "attacks": "attacks",
+           "tested_diff": "tested_diff", "tested_tost": "tested_equiv", "testable_diff": "testable_diff",
+           "testable_tost": "testable_equiv"}
 B_NAMES = ["n", "n_zero", "n_tied", "share_rho1", "n_zero_equiv", "n_tied_equiv", "n_both_censored", "n_cens_k_only",
            "n_cens_39_only", "q25_rho", "median_rho", "q75_rho", "hl_rho", "ci_low", "ci_high", "p_diff", "p_equiv",
            "min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "p_diff_holm", "p_equiv_holm",
@@ -155,6 +163,30 @@ def a_table(S, rho, cfg, n_boot=0) -> pd.DataFrame:
     out["reject_diff"] = t.diff_result == "H0 rejected"
     out["reject_equiv"] = t.tost_result == "equivalent"
     out["claim"] = [a_claim(row) for row in out.itertuples()]
+
+    # what A does not write itself, from A's own functions on the same pairs
+    used = rho[(rho.detector == S.PRIMARY_DETECTOR) & (rho.family == S.PRIMARY_FAMILY) & rho.matched
+               & ~(rho.censored_k & rho.censored_39)]
+    reruns = "rr_num_min_p_diff" in out         # A_before gives no attainable p for a rerun
+    intervals, estimates = {}, {"num": {}, "den": {}}
+    for key, c in used.groupby(["selector", "k"]):
+        d = S._r(np.log(c.rho.to_numpy(float)))
+        if n_boot and len(d) < S.MIN_N:
+            intervals[key] = np.exp(S.hl_interval(d, c.device_id, n_boot))
+        if reruns:
+            for arm, one, other in (("num", c.censored_k, c.censored_39), ("den", c.censored_39, c.censored_k)):
+                kept = d[~(one & ~other).to_numpy(bool)]
+                if len(kept):
+                    estimates[arm][key] = float(np.exp(S.hodges_lehmann(kept)))
+    if n_boot:
+        out[["short_ci_low", "short_ci_high"]] = [intervals.get(key, (math.nan, math.nan)) for key in out.index]
+    for arm in estimates if reruns else ():
+        rerun = pd.DataFrame({"hl_rho": [estimates[arm].get(key, math.nan) for key in out.index]}, index=out.index)
+        for test in ("diff", "equiv"):
+            rerun[f"testable_{test}"] = out[f"rr_{arm}_min_p_{test}"] <= THRESHOLD
+            rerun[f"reject_{test}"] = rerun[f"testable_{test}"] & (out[f"rr_{arm}_p_{test}_holm"] <= 0.05)
+        rerun["claim"] = [a_claim(row) for row in rerun.itertuples()]
+        out = out.join(rerun.add_prefix(f"rr_{arm}_"))
     return out
 
 
@@ -178,9 +210,9 @@ def b_table(B, rho, cfg) -> pd.DataFrame:
     B.BOOTSTRAPS = 1            # no interval of a rerun is compared
     for name, t in B.censoring_reruns(pairs, cfg).items():
         t = t.set_index(["selector", "k"])
-        for test in ("diff", "equiv"):
-            for column in (f"p_{test}", f"p_{test}_holm", f"min_p_{test}", f"testable_{test}"):
-                out[f"{RERUNS[name]}_{column}"] = t[column]
+        for column in ("hl_rho", "claim", *(c.format(test) for test in ("diff", "equiv") for c in (
+                "p_{}", "p_{}_holm", "min_p_{}", "testable_{}", "reject_{}"))):
+            out[f"{RERUNS[name]}_{column}"] = t[column]
     return out
 
 
@@ -278,7 +310,7 @@ def compare(x: pd.DataFrame, y: pd.DataFrame, pair) -> list[dict]:
                 a, b = x.iloc[i], y.iloc[i]
                 if a.n != b.n:
                     continue
-                if a.n < 5 and math.isnan(a[column]) and not math.isnan(b[column]):
+                if a.n < 5 and math.isnan(a[column]) and same(a.get(f"short_{column}", math.nan), b[column]):
                     cls[column, i] = SHORT
                 elif (a.n >= 5 and a.n_devices == 1 and math.isnan(b[column])
                       and same(a.ci_low, a.hl_rho) and same(a.ci_high, a.hl_rho)):
@@ -553,9 +585,10 @@ def tally(total, setting, dataset, pair, x, y) -> None:
         gap = None
         if not isinstance(a, str) and math.isfinite(a) and math.isfinite(b):
             gap = float(abs(a - b))
-        example = f"{setting} {'case' if setting == 'hand' else 'dataset'} {dataset}, cell {'/'.join(map(str, cell))}: {a!r} against {b!r}"
+        where = "case" if setting == "hand" else "dataset"
+        example = f"{setting} {where} {dataset}, cell {'/'.join(map(str, cell))}: {a!r} against {b!r}"
         merge(part, empty() | {"counts": {f"{name}|{setting}|{d['quantity']}|{d['class']}": [1, gap, example]}})
-        if d["quantity"] in ("reject_diff", "reject_equiv", "claim"):
+        if d["quantity"].endswith(("reject_diff", "reject_equiv", "claim")):
             part["decisions"].append([name, setting, dataset, *cell, d["quantity"], a, b, d["class"]])
     merge(total, part)
 
