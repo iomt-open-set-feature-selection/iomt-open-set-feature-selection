@@ -562,6 +562,22 @@ def test_state_count_is_bounded_and_evicted_streams_with_held_data_are_marked(tm
     assert len(pubs_of(ev)) == 240 and st["gaps"] == 120 and (st["gap_table"]["nbytes"] == len(p)).all()
 
 
+@pytest.mark.parametrize("ports", [1, 4], ids=["one-port", "four-ports"])
+def test_more_streams_than_the_cap_stop_the_parse(tmp_path, monkeypatch, ports):
+    """4 streams to port 1883, one after the other on one port or each on its own port."""
+    fr = []
+    for i in range(4):
+        fr += [to_broker(10.0 * i, 1000 * i, b"", flags=dpkt.tcp.TH_SYN, sport=1000 + i % ports),
+               to_broker(10.0 * i + 1, 1000 * i + 1, publish(), sport=1000 + i % ports)]
+    path = write(tmp_path / "a.pcap", fr)
+    want = parse(path)
+    monkeypatch.setattr(H, "MAX_STREAMS", 4, raising=False)
+    assert np.array_equal(parse(path), want) and len(pubs_of(want)) == 4
+    monkeypatch.setattr(H, "MAX_STREAMS", 3, raising=False)
+    with pytest.raises(ValueError, match="a.pcap: more than 3 streams to port 1883"):
+        parse(path)
+
+
 def test_partial_overlap_retransmission_keeps_only_the_new_bytes(tmp_path):
     p1, p2, p3 = publish(body=b"one"), publish(body=b"two"), publish(body=b"three")
     fr = [to_broker(1.0, 1000, p1 + p2[:3]), to_broker(2.0, 1000 + len(p1), p2 + p3)]    # the 2nd repeats 3 bytes

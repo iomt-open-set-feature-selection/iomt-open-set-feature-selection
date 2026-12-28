@@ -60,6 +60,7 @@ MAX_PEND = 256         # more held out-of-order segments than this (or MAX_PEND_
 MAX_PEND_BYTES = 1 << 20
 MAX_REWIND = 1 << 24   # data this far behind the next byte is not a retransmission: the stream is not what we think it is
 MAX_STATES = 100_000   # connection directions kept at once; the oldest idle one is retired when there are more
+MAX_STREAMS = 1_000_000    # streams to port 1883 kept in one capture; more stop the parse: a dropped one could hide stale data
 MAX_CAPLEN = 262144    # a classic-pcap record longer than this (or than the file's snaplen) ends the file
 _M, _H = (1 << 32) - 1, 1 << 31    # sequence-number mask and half range
 HARM_DIR = INTERIM / "harm"
@@ -329,7 +330,7 @@ def parse_events(pcap_path, device_ips, device_macs, stats=None):
     macset = {int(m) for m in device_macs}
     rows, chunks, states, grows = [], [], {}, []   # states: key (sip, sport, dip, dport), the 4-tuple (harm_rules section 3) -> framing state
     spans = {}                                     # the same key, to port 1883: see _mark
-    n = nmsg = nfrag = errors = peak = 0
+    n = nmsg = nfrag = errors = peak = more = 0     # more: streams in spans after the first one of each key
     info = {}
     times = array("d")                             # every record, device frame or not
 
@@ -380,7 +381,12 @@ def parse_events(pcap_path, device_ips, device_macs, stats=None):
             mark = 0
             if dport == MQTT_PORT and isinstance(l4, dpkt.tcp.TCP):
                 key = (sip, sport, dip, dport)
-                mark = _mark(states.get(key), spans.setdefault(key, [None]), l4.flags, seq, payload)
+                own = spans.setdefault(key, [None])
+                more -= len(own)
+                mark = _mark(states.get(key), own, l4.flags, seq, payload)
+                more += len(own)
+                if len(spans) + more > MAX_STREAMS:
+                    raise ValueError(f"{pcap_path}: more than {MAX_STREAMS} streams to port {MQTT_PORT}")
             rows.append((ts, fo, eth.type or 0, smac, dmac, ipver, sip, dip, proto, sport, dport, spa, tpa,
                          seq, plen, 0, 0, 0, 0, mark))
             if isinstance(l4, dpkt.tcp.TCP) and MQTT_PORT in (sport, dport):
