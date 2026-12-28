@@ -241,6 +241,9 @@ def test_each_holm_column_uses_the_testability_of_its_own_pairs(cfg):
     assert one.min_p_device == 2 / 2 ** 8 and one.p_device_holm == 1 > 30 * one.p_device
     assert one.min_p_tost_no_num_censored == 1 / 2 ** 10 and one.p_tost_no_num_censored_holm < 0.05
     assert (one.min_p_diff_no_den_censored, one.min_p_tost_no_den_censored) == (2 / 2 ** 14, 1 / 2 ** 14)
+    lone = S.correct([S.cell(table(1.01 + 0.01 * np.arange(14), den={0}), 0.05 / 30, n_boot=0)], 30, cfg).iloc[0]
+    assert lone.p_diff_worst_holm == pytest.approx(30 * lone.p_diff_worst)     # testable: its real p, not 1
+    assert lone.p_tost_worst_holm == pytest.approx(30 * lone.p_tost_worst)
 
 
 def test_holm_over_all_cells_has_its_own_threshold(cfg, planted):
@@ -353,8 +356,9 @@ def test_activity_censoring(cfg):
 def test_activity_censoring_lowers_the_ceiling(cfg):
     delays, pairs, attacks = world(cfg)
     delays["delay_s"] = 10.0
-    short, unseen = attacks.attack_id[0], attacks.attack_id[1]
-    delays.loc[delays.attack_id == short, "attacker_active_s"] = 5.0     # activity limit 15 s: ceiling 1
+    short, unseen, enough = attacks.attack_id[:3]
+    delays.loc[delays.attack_id == short, "attacker_active_s"] = 9.6     # activity limit 19.6 s: ceiling 1
+    delays.loc[delays.attack_id == enough, "attacker_active_s"] = 10.0   # activity limit 20 s: ceiling 2, not low
     delays.loc[delays.attack_id == unseen, "observable_s"] = 15.0        # capture limit: ceiling 1, with both rules
     rho = S.attack_rho(delays, pairs, attacks, cfg)
     assert set(rho.attack_id[rho.low_ceiling]) == {unseen}
@@ -732,6 +736,8 @@ def test_reference_levels_come_from_the_fit(cfg):
     data = data.assign(log_rho=np.log(data.rho), fa_per_hour=data.false_alarms_per_hour)
     levels = S.reference_levels(S._fit_mixed(data))
     assert levels == {"k": 9, "selector": "binary_mi", "detector": "conformal_e", "family": "arp_spoofing"}
+    out = S.mixed_model(rho.assign(censored_k=rho.k == 6), n_boot=0)      # detected_only loses every k = 6 pair
+    assert out.groupby("model").reference_k.agg(set).to_dict() == {"all": {6}, "detected_only": {9}}
 
 
 TERMS = ["Intercept", "C(family)[T.malformed_mqtt]", "C(family)[T.recon]", "C(k)[T.9]", "fa_per_hour"]
