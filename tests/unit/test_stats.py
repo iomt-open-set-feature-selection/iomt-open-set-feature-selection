@@ -644,7 +644,7 @@ def passes_again(root):
 @pytest.mark.parametrize("change, message", [
     (lambda root: edit(root / AUDIT, lambda t: t.assign(alarms=11)), "not made from run_length_k.csv at HEAD"),
     (lambda root: edit(root / S.INPUTS[1], lambda t: t.assign(note="x")), "not made from run_length_k_pairs.csv at"),
-    (passes_again, "not made from run_length_k.csv and run_length_k_pairs.csv at HEAD: run the delays again"),
+    (passes_again, "not made from run_length_k.csv and run_length_k_pairs.csv at HEAD: do not repeat a run, see RUNBOOK.md"),
     (lambda root: edit(root / S.INPUTS[0], lambda t: t.assign(git_sha="h" * 40)), "git_sha h{40} is not a commit in"),
     (lambda root: edit(root / S.INPUTS[0], lambda t: t.assign(git_sha="HEAD")), "git_sha HEAD is not a commit in"),
 ])
@@ -666,6 +666,21 @@ def test_run_stops_when_a_per_k_table_is_in_neither_commit(repo):
     commit()
     with pytest.raises(SystemExit, match="not made from run_length_k.csv at HEAD"):
         S.run(n_boot=0)
+
+
+def test_run_stops_on_delays_of_a_branch_that_is_not_merged(repo):
+    """The other branch holds equal per-k tables, so only the history check stops the run."""
+    root, commit = repo
+    run_branch = K._git("branch", "--show-current")
+    K._git("checkout", "-q", "-b", "other")
+    commit()
+    other = K._git("rev-parse", "HEAD")
+    K._git("checkout", "-q", run_branch)
+    edit(root / S.INPUTS[0], lambda t: t.assign(git_sha=other))
+    commit()
+    with pytest.raises(SystemExit, match=f"git_sha {other} is not a commit in the history of HEAD"):
+        S.run(n_boot=0)
+    assert not tables()
 
 
 def test_run_passes_after_a_merge_into_the_run_branch(repo):
