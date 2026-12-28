@@ -576,9 +576,11 @@ def syn(t, seq=999, **kw):
       mq(10, MSG, seq=1000, sport=40001), syn(11, OTHER_ISN)], (False, None)),
     ([syn(1), mq(2, MSG, seq=1000), syn(8, OTHER_ISN), syn(9.5, sport=40001),
       mq(10, MSG, seq=1000, sport=40001), syn(11, OTHER_ISN)], (True, 13.0)),         # the same without that data
+    ([syn(1), mq(2, MSG, seq=1000), syn(8, OTHER_ISN), mq(9, MSG, seq=1002), syn(9.5, sport=40001),
+      mq(10, MSG, seq=1000, sport=40001), syn(11, 1001)], (False, None)),             # that data starts at ISN + 1
 ], ids=["again-after-data", "first-syn-not-captured", "both-syns-after-data", "other-connection-between",
         "new-number", "one-syn-after-data", "again-before-data", "reused-port-again-before-data", "again-after-the-harm-time",
-        "again-after-stale-data", "again-without-stale-data"])
+        "again-after-stale-data", "again-without-stale-data", "stale-data-from-isn-plus-1"])
 def test_h1_a_syn_that_comes_again_after_data_counts_as_missing_data(tmp_path, frames, want):
     assert h1_of(tmp_path, frames) == want
 

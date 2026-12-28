@@ -692,7 +692,8 @@ def _unclear(ev, ips):
         key, syn, fin = (sip, sport, dip), bool(mark & SYN_SEGMENT), bool(mark & FIN_SEGMENT)
         if mark & STALE_SEGMENT:
             lost.append((t[i], t[i]))
-            ndata[key] += 1                          # a SYN that comes again after it comes after data
+            begun.add((key, seq))                    # a SYN that comes again after it comes after data
+            ndata[key] += 1
             continue
         if n:
             repeat[i] = (seq, n) in sent[key]
