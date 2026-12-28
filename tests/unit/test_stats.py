@@ -241,6 +241,9 @@ def test_each_holm_column_uses_the_testability_of_its_own_pairs(cfg):
     assert one.min_p_device == 2 / 2 ** 8 and one.p_device_holm == 1 > 30 * one.p_device
     assert one.min_p_tost_no_num_censored == 1 / 2 ** 10 and one.p_tost_no_num_censored_holm < 0.05
     assert (one.min_p_diff_no_den_censored, one.min_p_tost_no_den_censored) == (2 / 2 ** 14, 1 / 2 ** 14)
+    lone = S.correct([S.cell(table(1.01 + 0.01 * np.arange(14), den={0}), 0.05 / 30, n_boot=0)], 30, cfg).iloc[0]
+    assert lone.p_diff_worst_holm == pytest.approx(30 * lone.p_diff_worst)     # testable: its real p, not 1
+    assert lone.p_tost_worst_holm == pytest.approx(30 * lone.p_tost_worst)
 
 
 def test_holm_over_all_cells_has_its_own_threshold(cfg, planted):
@@ -353,8 +356,9 @@ def test_activity_censoring(cfg):
 def test_activity_censoring_lowers_the_ceiling(cfg):
     delays, pairs, attacks = world(cfg)
     delays["delay_s"] = 10.0
-    short, unseen = attacks.attack_id[0], attacks.attack_id[1]
-    delays.loc[delays.attack_id == short, "attacker_active_s"] = 5.0     # activity limit 15 s: ceiling 1
+    short, unseen, enough = attacks.attack_id[:3]
+    delays.loc[delays.attack_id == short, "attacker_active_s"] = 9.6     # activity limit 19.6 s: ceiling 1
+    delays.loc[delays.attack_id == enough, "attacker_active_s"] = 10.0   # activity limit 20 s: ceiling 2, not low
     delays.loc[delays.attack_id == unseen, "observable_s"] = 15.0        # capture limit: ceiling 1, with both rules
     rho = S.attack_rho(delays, pairs, attacks, cfg)
     assert set(rho.attack_id[rho.low_ceiling]) == {unseen}
@@ -499,6 +503,7 @@ def test_leave_one_capture_out_names_the_captures_that_change_a_decision(cfg, pl
 CAPTURES = [f"attacks/train/recon_{c}" for c in (0, 1, 2)]
 RULE = "test: far_placebo_lr_one_sided\ngroups:\n" + "".join(f"  {c}: [broker]\n" for c in CAPTURES)
 RULE_SHA = hashlib.sha256(RULE.encode()).hexdigest()
+AUDIT = "results/aggregated/run_length_k.csv"
 
 
 def splice(*rejected, status="at_chance", rule_sha=RULE_SHA):
@@ -513,12 +518,15 @@ def changelog(sha, approved="A, B"):
 
 @pytest.fixture
 def repo(cfg, tmp_path, monkeypatch):
-    """A committed synthetic repository; A9, A10, readiness and versions are stubbed, the commit guards are real."""
+    """A committed synthetic repository; A9, A10, readiness and versions are stubbed, the commit guards are real.
+
+    As in a real run, the per-k tables are committed first, and delay.csv names that commit."""
     delays, pairs, attacks = world(cfg)
     rq6 = pd.DataFrame([{"device_id": "broker", "a10_sha256": A10, "passes_git_sha": "g" * 40}])
     for rel, t in zip((*S.INPUTS, K.RQ6), (delays, pairs, attacks, rq6)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         t.to_csv(tmp_path / rel, index=False)
+    (tmp_path / AUDIT).write_text("device_id,alarms\nbroker,10\n", encoding="utf-8")
     for rel, text in ((S.SPLICE, splice(0)), (S.SPLICE_RULE, RULE), ("protocol/CHANGELOG.md", changelog(RULE_SHA))):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_bytes(text.encode())
@@ -534,6 +542,8 @@ def repo(cfg, tmp_path, monkeypatch):
     git("init", "-q")
     commit()
     monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    delays.assign(git_sha=K._git("rev-parse", "HEAD")).to_csv(tmp_path / S.INPUTS[0], index=False)
+    commit()
     monkeypatch.setattr(K, "AGG", tmp_path / "results" / "aggregated")
     monkeypatch.setattr(K, "CHANGELOG", tmp_path / "protocol" / "CHANGELOG.md")
     monkeypatch.setattr(K, "plan_sha", lambda rev: PLAN)
@@ -598,6 +608,7 @@ def test_run_stops_when_a_rejected_capture_has_no_attack(repo):
     (0, "plan_sha256", "0" * 64, "delay.csv: plan_sha256"),
     (0, "a10_sha256", "0" * 64, "delay.csv: a10_sha256"),
     (0, "git_sha", "h" * 40, "delay.csv mixes commits"),
+    (0, "git_sha", None, "delay.csv mixes commits"),
     (1, "plan_sha256", "0" * 64, "run_length_k_pairs.csv: plan_sha256"),
 ])
 def test_run_stops_on_a_wrong_tag(repo, rel, column, value, message):
@@ -617,6 +628,58 @@ def test_run_stops_on_an_rq6_output_of_other_passes(repo):
     commit()
     with pytest.raises(SystemExit, match="passes_git_sha"):
         S.run(n_boot=0)
+
+
+def edit(path, change):
+    change(pd.read_csv(path)).to_csv(path, index=False)
+
+
+def passes_again(root):
+    """New passes under the same A10: both per-k tables and the RQ6 output change, delay.csv stays."""
+    edit(root / AUDIT, lambda t: t.assign(alarms=11))
+    edit(root / S.INPUTS[1], lambda t: t.assign(git_sha="h" * 40))
+    edit(root / K.RQ6, lambda t: t.assign(passes_git_sha="h" * 40))
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda root: edit(root / AUDIT, lambda t: t.assign(alarms=11)), "not made from run_length_k.csv at HEAD"),
+    (lambda root: edit(root / S.INPUTS[1], lambda t: t.assign(note="x")), "not made from run_length_k_pairs.csv at"),
+    (passes_again, "not made from run_length_k.csv and run_length_k_pairs.csv at HEAD: run the delays again"),
+    (lambda root: edit(root / S.INPUTS[0], lambda t: t.assign(git_sha="h" * 40)), "git_sha h{40} is not a commit in"),
+    (lambda root: edit(root / S.INPUTS[0], lambda t: t.assign(git_sha="HEAD")), "git_sha HEAD is not a commit in"),
+])
+def test_run_stops_on_delays_of_other_per_k_tables(repo, change, message):
+    root, commit = repo
+    change(root)
+    commit()
+    with pytest.raises(SystemExit, match=f"delay.csv.*{message}"):
+        S.run(n_boot=0)
+    assert not tables()
+
+
+def test_run_stops_when_a_per_k_table_is_in_neither_commit(repo):
+    root, commit = repo
+    (root / AUDIT).unlink()
+    commit()
+    rev = K._git("rev-parse", "HEAD")
+    edit(root / S.INPUTS[0], lambda t: t.assign(git_sha=rev))
+    commit()
+    with pytest.raises(SystemExit, match="not made from run_length_k.csv at HEAD"):
+        S.run(n_boot=0)
+
+
+def test_run_passes_after_a_merge_into_the_run_branch(repo):
+    """The run branch merges main after the delays: delay.csv then names an older commit of the history."""
+    root, commit = repo
+    run_branch, made = K._git("branch", "--show-current"), K._git("rev-parse", "HEAD~1")
+    K._git("checkout", "-q", "-b", "other", made)
+    (root / "code.py").write_text("", encoding="utf-8")
+    commit()
+    K._git("checkout", "-q", run_branch)
+    K._git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-ff", "-m", "x", "other")
+    assert len(K._git("rev-list", "--parents", "-1", "HEAD").split()) == 3
+    S.run(n_boot=0)
+    assert len(tables()) == 9
 
 
 @pytest.mark.parametrize("rel", [*S.INPUTS, S.SPLICE, K.RQ6])
@@ -732,6 +795,8 @@ def test_reference_levels_come_from_the_fit(cfg):
     data = data.assign(log_rho=np.log(data.rho), fa_per_hour=data.false_alarms_per_hour)
     levels = S.reference_levels(S._fit_mixed(data))
     assert levels == {"k": 9, "selector": "binary_mi", "detector": "conformal_e", "family": "arp_spoofing"}
+    out = S.mixed_model(rho.assign(censored_k=rho.k == 6), n_boot=0)      # detected_only loses every k = 6 pair
+    assert out.groupby("model").reference_k.agg(set).to_dict() == {"all": {6}, "detected_only": {9}}
 
 
 TERMS = ["Intercept", "C(family)[T.malformed_mqtt]", "C(family)[T.recon]", "C(k)[T.9]", "fa_per_hour"]
