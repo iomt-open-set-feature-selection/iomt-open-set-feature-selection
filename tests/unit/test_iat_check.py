@@ -426,7 +426,7 @@ def test_a_false_in_the_committed_k39_rows_stays_false(world):
     column(D.AUDIT_CSV, "calibration_reached", "False", where=lambda t: t.index[
         (t.k == "39") & (t.seed == "0") & (t.device_id == "a") & (t.detector == "conformal_e")
         & (t.threshold_mode == "calibrated")])(world)
-    D.run(W.test_cfg(), jobs=1)                                         # the delays and the statistics follow the passes
+    D.run(W.test_cfg(), jobs=1)        # the delays follow the passes
     commit(world)
     column(I.RQ1_CSV, "git_sha", W.git(world, "rev-parse", "HEAD"))(world)
     I.run(W.test_cfg(), jobs=1)
