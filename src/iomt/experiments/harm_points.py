@@ -325,7 +325,7 @@ def parse_events(pcap_path, device_ips, device_macs, stats=None):
     UNOBSERVED_US without any record) and gap_table (a GAP_DTYPE array: where framing lost bytes or was lost)."""
     ipset = {int(i) for i in device_ips}
     macset = {int(m) for m in device_macs}
-    rows, chunks, states, grows = [], [], {}, []   # states: key (sip, sport, dip, dport) -> framing state; pending B, harm_rules line 34
+    rows, chunks, states, grows = [], [], {}, []   # states: key (sip, sport, dip, dport), the 4-tuple (harm_rules section 3) -> framing state
     spans = {}                                     # the same key, to port 1883: see _mark
     n = nmsg = nfrag = errors = peak = 0
     info = {}
@@ -461,7 +461,7 @@ def retransmissions(ev, ips, mac):
     out = np.zeros(len(ev), dtype=bool)
     idx = np.flatnonzero(_from_device(ev, ips, mac) & (ev["proto"] == 6) & (ev["payload_len"] > 0) & (ev["sport"] > 0))
     idx = idx[np.lexsort((ev["file_order"][idx], ev["ts"][idx]))]
-    # pending B, harm_rules line 34: "same connection" is the 4-tuple here
+    # harm_rules section 3, H2: "same connection" is the same 4-tuple
     key = pd.DataFrame({c: ev[c][idx] for c in ("src_ip", "dst_ip", "sport", "dport", "tcp_seq")})
     out[idx[key.duplicated().to_numpy()]] = True
     return out
@@ -580,8 +580,8 @@ def parse_all(pcaps, outdir=HARM_DIR, jobs=None, force=False, tags=None):
 # ---- signs H1-H3 and the harm point ----
 # Times are integer microseconds here (a harm time may end in .5), so "more than 3 times the median", "at the onset" and
 # "at the end" are exact.
-# The signs and the harm point follow protocol/harm_rules.md. Beyond its text, a sign is not assessable wherever the capture
-# leaves room for a PUBLISH that was not framed (_unclear).
+# The signs and the harm point follow protocol/harm_rules.md. By the evidence rules of its section 3, a sign is not
+# assessable where the capture leaves room for a PUBLISH that was not framed (_unclear).
 
 # declared values, harm_rules section 6 (the floor of 1: section 3; 1 s onset window: section 2; case study: section 5)
 H1_FACTOR = 3                  # H1: times the median gap
