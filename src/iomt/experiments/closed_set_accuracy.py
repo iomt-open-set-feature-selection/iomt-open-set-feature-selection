@@ -3,12 +3,12 @@
     python -m iomt.experiments.closed_set_accuracy run   # -> results/aggregated/closed_set_accuracy*.csv
 
 The command stops unless the guard of stats_inputs.py passes with the "Closed-set accuracy code" row. It trains on the
-rows of rank.load_training and tests on the test captures of the same classes. Test attacks need the parsed packets
-(IOMT_INTERIM).
+rows of rank.load_training and tests on the test captures of the same classes. Train and test attack rows need the
+parsed packets (IOMT_INTERIM).
 
 closed_set_accuracy.csv has one row for each selector, held-out family and k. closed_set_accuracy_correlation.csv has
 two Spearman values over the k below 39. spearman uses the medians of A10. spearman_same_attacks uses only the attacks
-that are matched at every such k. A value is blank if a median is missing or a series is constant.
+that have a match at every such k. A value is blank if a median is missing or a series is constant.
 
 One checkpoint for each fit goes to results/raw/closed_set_accuracy, so a stopped run resumes at the same commit.
 """
@@ -90,7 +90,7 @@ def score(train: pd.DataFrame, test: pd.DataFrame, feats: list, forest: dict) ->
 
 
 def accuracies(cfg, train: pd.DataFrame, test: pd.DataFrame, tags: dict, folder) -> pd.DataFrame:
-    """One row for each cell. Equal feature sets of one held-out family are fitted once."""
+    """One row for each cell. Fit equal feature sets of one held-out family only once."""
     forest = forest_settings(cfg)
     used = hashlib.sha256(b"".join(pd.util.hash_pandas_object(t, index=False).to_numpy().tobytes()
                                    for t in (train, test))).hexdigest()
@@ -102,7 +102,7 @@ def accuracies(cfg, train: pd.DataFrame, test: pd.DataFrame, tags: dict, folder)
         want = tags | {"held_out_family": held, "features": list(feats), "forest": forest, "rows_sha256": used}
         saved = D.read_checkpoint(path, want)
         if saved is None:
-            # rule 1 of ranking_rules.md: the held-out family is dropped first; no device is left out
+            # rule 1 of ranking_rules.md: drop the held-out family first. Keep every device.
             value = score(train[train.label != held], test[test.label != held], list(feats), forest)
             saved = [{SCORE: value}]
             D.write_checkpoint(path, want, saved)
