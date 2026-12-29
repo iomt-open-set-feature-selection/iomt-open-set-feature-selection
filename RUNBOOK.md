@@ -305,6 +305,41 @@ Stops and recovery:
 - `iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
 - `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
 
+### Step 8d. Contiguous check
+
+Run this step only if the CHANGELOG row for the decision on A9 section 8(e) says yes. The Change cell of that row must not start with `Contiguous check code,`.
+
+The `Contiguous check code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives the SHA-256 of `src/iomt/experiments/contiguous_check.py`.
+
+Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`. Do not commit while this step runs.
+
+```
+python -m iomt.experiments.contiguous_check run --jobs N
+```
+
+The command computes 155 passes and their delays again, with the contiguous calibration. It saves them in `results/raw/contiguous_check/`. Choose N as in step 4. Without `--jobs`, N is 4.
+
+Commit: `contiguous_check.csv` and `contiguous_check_rho.csv` in `results/aggregated/`.
+
+Stops and recovery:
+
+- A stopped run: run the command again at the same commit. It does not repeat the saved passes or delays. After a new commit, it computes all of them again.
+- A message about the `Contiguous check code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- `is not committed at HEAD`: commit the file that the message names.
+- `results/aggregated/stats_rho.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
+  - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
+  - Do not run step 8b again. Find the commit that changed the file.
+  - If the change was a mistake, restore the file that the message names, not `stats_rho.csv`: `git checkout <git_sha of stats_rho.csv> -- <path of the file>`. Commit. Then run this step again.
+  - If you restore `stats.py`, its signed row must hold the hash of the restored file.
+  - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
+- `stats_rq1.csv and results/aggregated/stats_rho.csv are not from one commit`: restore both files from the commit of step 8b. Commit. Then run this step again.
+- `delay.csv was not made from run_length_k.csv at HEAD`: do the recovery of step 8b. Then run this step again.
+- `the pass has another calibration than contiguous`: delete `results/raw/contiguous_check/`. Then run the command again.
+- `pass ... failed`, or `a worker process stopped`: do as in step 4.
+- `BrokenProcessPool`: a process stopped while it computed delays. Use a smaller N. Then run the command again.
+- `contiguous_check.csv exists`, or `is at HEAD: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
+
 ### Step 9. Reference subsets
 
 Run this step only if the CHANGELOG row for part m says so.
@@ -363,13 +398,13 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
    - the blind file and the second-half file
    - the per-k tables and the list of pass hashes
    - the quantile table
-   - the delay tables, the statistics tables and the IAT check tables
+   - the delay tables, the statistics tables, the IAT check tables and the tables `contiguous_check*.csv`
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/stats_*.csv" "results/aggregated/iat_check*.csv" "results/aggregated/score_quantiles.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/stats_*.csv" "results/aggregated/iat_check*.csv" "results/aggregated/contiguous_check*.csv" "results/aggregated/score_quantiles.csv"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.
-5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints), `results/raw/iat_check/` and `results/raw/reference_subsets/` (the reference passes).
+5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints), `results/raw/iat_check/`, `results/raw/contiguous_check/` and `results/raw/reference_subsets/` (the reference passes).
 6. Commit the removals, the CHANGELOG and A10.
 7. Start again at step 2. Do not restore an old copy of the passes.
