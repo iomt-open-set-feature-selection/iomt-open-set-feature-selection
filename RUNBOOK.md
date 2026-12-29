@@ -255,7 +255,7 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 ### Step 8b. Statistics
 
 1. The statistics code is reviewed and tested on a synthetic `delay.csv`.
-2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit, and says which results were already open. Do not put this row on the run branch.
+2. The last commit of its pull request adds a CHANGELOG row that starts with `Statistics code,`. Use exactly one such row. The row gives the SHA of the last code commit, and says which results were already open. It gives one SHA-256, that of `src/iomt/analysis/stats.py`. A later change of this file replaces the hash in that row. Do not put this row on the run branch.
 3. A and B sign the row. Merge the pull request with a merge commit.
 4. When step 8 is finished, merge `main` into the run branch.
 5. Now you can open and push the delay tables. Run:
@@ -292,10 +292,11 @@ Commit: `iat_check.csv` and `iat_check_rho.csv` in `results/aggregated/`.
 Stops and recovery:
 
 - A stopped run: run the command again at the same commit.
-- `results/aggregated/stats_rq1.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input changed after step 8b.
-  - The message can also name `run_length_k_pairs.csv` or `attacks.csv`.
-  - Do not run step 8b again. Find the commit that changed the input.
-  - If the change was a mistake, restore the input that the message names, not `stats_rq1.csv`: `git checkout <git_sha of stats_rq1.csv> -- <path of the input>`. Commit. Then run this step again.
+- `results/aggregated/stats_rq1.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
+  - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
+  - Do not edit `src/iomt/analysis/stats.py` between step 8b and the last step of A10.
+  - Do not run step 8b again. Find the commit that changed the file.
+  - If the change was a mistake, restore the file that the message names, not `stats_rq1.csv`: `git checkout <git_sha of stats_rq1.csv> -- <path of the file>`. Commit. Then run this step again.
   - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
 - `delay.csv was not made from run_length_k.csv at HEAD`: do the recovery of step 8b. Then run this step again.
 - `iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
