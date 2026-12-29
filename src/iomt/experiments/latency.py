@@ -22,6 +22,7 @@ from iomt import protocol as P
 from iomt.detectors import make
 from iomt.detectors.score import BenignScore
 from iomt.paths import AGG, ensure
+from iomt.validity import run_length_k as K
 
 BLOCK_WINDOWS = 10
 # The detector copies its reference bag on every call, so the bag size is part of the latency.
@@ -83,8 +84,9 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     cpu, today = cpu_name(), date.today().isoformat()
+    tags = {"git_sha": K._git("rev-parse", "HEAD"), "protocol_sha256": P.sha256()}
     rows = time_blocks(P.require(P.load(), "selection.k_grid"), a.reps, a.seed)
-    df = pd.DataFrame([{**row, "cpu": cpu, "run_date": today} for row in rows])
+    df = pd.DataFrame([{**row, "cpu": cpu, "run_date": today, **tags} for row in rows])
     ensure(AGG)
     df.to_csv(AGG / "latency.csv", index=False)
     print(df.to_string(index=False))

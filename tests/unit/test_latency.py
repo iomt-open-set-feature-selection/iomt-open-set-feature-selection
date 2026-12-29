@@ -1,4 +1,5 @@
 """Latency timing and the Pareto front (no data needed, no test on absolute speed)."""
+import subprocess
 import types
 
 import numpy as np
@@ -179,3 +180,7 @@ def test_cli_writes_one_row_per_k(monkeypatch, tmp_path, cfg):
     df = pd.read_csv(tmp_path / "latency.csv")
     assert list(df.k) == cfg["selection"]["k_grid"]
     assert df.cpu.str.len().gt(0).all() and df.run_date.notna().all()
+    # the tags that the deployment Pareto table checks
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    assert (df.git_sha == head.stdout.strip()).all()
+    assert (df.protocol_sha256 == P.sha256()).all()
