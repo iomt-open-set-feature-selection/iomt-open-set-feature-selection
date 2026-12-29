@@ -371,7 +371,9 @@ Stops and recovery:
 
 ### Step 8f. Deployment Pareto
 
-First measure the latency. Use the machine that A10 section f names, on mains power. Close all other programs.
+Commit all changes. The latency command stops if `src`, `protocol` or an input folder has uncommitted files.
+
+Then measure the latency. Use the machine that A10 section f names, on mains power. Close all other programs.
 
 ```
 python -m iomt.experiments.latency
