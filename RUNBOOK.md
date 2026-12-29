@@ -55,12 +55,12 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 
 ### Rules
 
-- Do not commit while step 4, 8, 8c, 9 or 10 runs.
+- Do not commit while step 4, 8, 8g, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
 - After step 4 starts, each change to analysis code needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after. New code that A10 or a signed row plans needs a row with its commit, but no defect. The statistics code has its own row (step 8b).
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
 - Do not open a file that step 8 writes before A and B sign the row of the statistics code (step 8b). This includes the files in `results/raw/delay/`. `git show`, `git diff` and a pull request page also show the delays. After you commit the delay tables, push nothing from the run branch until this row is signed.
-- Use the same machine and the same Python environment for steps 4, 8, 8c, 9 and 10.
+- Use the same machine and the same Python environment for steps 4, 8, 8g, 9 and 10.
 - The steps here have their own numbers. Steps 9 to 11 here are step 11 of A10.
 
 ### Run day
@@ -154,7 +154,7 @@ python -m iomt.validity.run_length_k run --jobs N
 
 Commit: `results/aggregated/run_length_k.csv` and `results/aggregated/run_length_k_pairs.csv`.
 
-Then copy `results/raw/run_length_k/` to a safe place. Git ignores this folder. Steps 5, 6, 8, 8c and 10 read it.
+Then copy `results/raw/run_length_k/` to a safe place. Git ignores this folder. Steps 5, 6, 8, 8g and 10 read it.
 
 Then make the list of the pass hashes. Run this command from the repo root in Git Bash. You commit the list in step 5.
 
@@ -268,7 +268,7 @@ Commit: `stats_*.csv` in `results/aggregated/`.
 
 The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
 
-### Step 8c. Evidence analysis
+### Step 8g. Evidence analysis
 
 This analysis is secondary. `protocol/evidence_rules.md` gives its rules.
 
