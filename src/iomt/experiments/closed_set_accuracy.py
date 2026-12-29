@@ -10,7 +10,8 @@ closed_set_accuracy.csv has one row for each selector, held-out family and k. cl
 two Spearman values over the k below 39. spearman uses the medians of A10. spearman_same_attacks uses only the attacks
 that have a match at every such k. A value is blank if a median is missing or a series is constant.
 
-One checkpoint for each fit goes to results/raw/closed_set_accuracy, so a stopped run resumes at the same commit.
+One checkpoint for each fit goes to results/raw/closed_set_accuracy, so a stopped run resumes at the same commit
+with the same scikit-learn.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from itertools import product
 
 import numpy as np
 import pandas as pd
+import sklearn
 from scipy.stats import spearmanr
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import balanced_accuracy_score
@@ -91,6 +93,9 @@ def score(train: pd.DataFrame, test: pd.DataFrame, feats: list, forest: dict) ->
 
 def accuracies(cfg, train: pd.DataFrame, test: pd.DataFrame, tags: dict, folder) -> pd.DataFrame:
     """One row for each cell. Fit equal feature sets of one held-out family only once."""
+    if set(train.label) != set(test.label):     # a missing class would change the chance level of the score
+        raise SystemExit(f"train and test rows do not have the same labels: {sorted(set(train.label))} and "
+                         f"{sorted(set(test.label))}")
     forest = forest_settings(cfg)
     used = hashlib.sha256(b"".join(pd.util.hash_pandas_object(t, index=False).to_numpy().tobytes()
                                    for t in (train, test))).hexdigest()
@@ -99,7 +104,8 @@ def accuracies(cfg, train: pd.DataFrame, test: pd.DataFrame, tags: dict, folder)
     done = {}
     for held, feats in fits:
         path = folder / f"holdout-{held}__{hashlib.sha256(';'.join(feats).encode()).hexdigest()[:16]}.json"
-        want = tags | {"held_out_family": held, "features": list(feats), "forest": forest, "rows_sha256": used}
+        want = tags | {"held_out_family": held, "features": list(feats), "forest": forest, "rows_sha256": used,
+                       "sklearn": sklearn.__version__}
         saved = D.read_checkpoint(path, want)
         if saved is None:
             # rule 1 of ranking_rules.md: drop the held-out family first. Keep every device.

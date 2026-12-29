@@ -6,6 +6,7 @@ import os
 import numpy as np
 import pandas as pd
 import pytest
+import sklearn
 from sklearn.ensemble import RandomForestClassifier
 
 import delay_world as W
@@ -239,6 +240,16 @@ def test_rows_of_the_held_out_family_change_no_score(tmp_path, monkeypatch):
         pd.testing.assert_frame_equal(after[after.family == held], before[before.family == held])
 
 
+def test_a_class_without_a_test_window_stops_before_any_fit(tmp_path, monkeypatch):
+    write_rankings(tmp_path / "rankings")
+    monkeypatch.setattr(K, "RANKINGS", tmp_path / "rankings")
+    calls = spy_score(monkeypatch)
+    train, test = rows_in_memory()
+    with pytest.raises(SystemExit, match="do not have the same labels"):
+        C.accuracies(small_cfg(), train, test[test.label != "arp_spoofing"], {}, tmp_path / "raw")
+    assert not calls
+
+
 # --- the test rows ------------------------------------------------------------------------------
 
 def test_load_test_with_the_split_labels_turned_over_equals_load_training(world):
@@ -290,13 +301,16 @@ def test_a_test_stream_that_differs_from_the_index_stops(world, change, message)
 
 # --- the two Spearman values --------------------------------------------------------------------
 
-def by_hand(delays, falling=(0.9, 0.8, 0.7, 0.6, 0.5, 0.4)):
-    """Return the correlation row of mi and recon. delays: attack -> delay at each k of KS; None is not matched."""
+def by_hand(delays, falling=(0.9, 0.8, 0.7, 0.6, 0.5, 0.4), extra=()):
+    """Return the correlation row of mi and recon. delays: attack -> delay at each k of KS; None is not matched.
+
+    Those rows are of mi and conformal_e. extra: (attack, selector, detector, delays) rows of others."""
     cfg = P.load()
-    rho = pd.DataFrame([{"attack_id": a, "device_id": a, "family": "recon", "selector": "mi",
-                         "detector": "conformal_e", "k": k, "matched": d is not None, "delay_k_s": d or 1.0,
+    given = [(a, "mi", "conformal_e", values) for a, values in delays.items()] + list(extra)
+    rho = pd.DataFrame([{"attack_id": a, "device_id": a, "family": "recon", "selector": selector,
+                         "detector": detector, "k": k, "matched": d is not None, "delay_k_s": d or 1.0,
                          "delay_39_s": 5.0, "censored_k": False, "censored_39": False}
-                        for a, values in delays.items() for k, d in zip(KS, values, strict=True)])
+                        for a, selector, detector, values in given for k, d in zip(KS, values, strict=True)])
     accuracy = pd.DataFrame([{"selector": s, "family": f, "k": k, C.SCORE: value}
                              for s in cfg["selection"]["selectors"] for f in K.families(cfg)
                              for k, value in zip(KS, falling, strict=True)])
@@ -321,6 +335,14 @@ def test_an_attack_matched_at_five_of_the_six_k_is_not_in_the_second_value():
     assert got.spearman != pytest.approx(-0.942857, abs=1e-6)
 
 
+def test_another_detector_or_selector_does_not_make_an_attack_matched_at_all_k():
+    """x2 has its missing k under cusum, and x3 has all six k under another selector."""
+    five, six = [1000] * 5 + [None], [1000] * 6
+    got = by_hand({"x1": RISING, "x2": five, "x3": five},
+                  extra=[("x2", "mi", "cusum", six), ("x3", "lgbm_importance", "conformal_e", six)])
+    assert got.spearman_same_attacks == pytest.approx(-0.942857, abs=1e-6) and got.n_same_attacks == 1
+
+
 @pytest.mark.filterwarnings("error")
 def test_one_missing_median_gives_no_value():
     got = by_hand({"x1": [10, 20, 30, None, 60, 50]})
@@ -343,6 +365,8 @@ def test_the_command_writes_both_tables(world, monkeypatch):
     C.run(small_cfg())
     assert len(calls) == len(checkpoints(world)) == FITS
     for train, test, _, _ in calls:
+        labels = set(train.label)                               # the held-out family is in neither of them
+        assert len(labels) == 3 and "benign" in labels and set(test.label) == labels
         assert not train.capture.str.startswith("attacks/test/").any()
         assert test.capture.str.startswith("attacks/test/").all()
         for t in (train, test):                                 # c has no attack windows, and it stays
@@ -396,13 +420,31 @@ def test_a_run_stopped_between_its_two_tables_resumes(world, monkeypatch):
     assert outputs(world) == unbroken
 
 
-def test_a_checkpoint_of_other_rows_is_computed_again(world, monkeypatch):
-    C.run(small_cfg())
-    remove_outputs(world)
+def other_rows(world, monkeypatch, cfg):
     real = C.load_test
-    monkeypatch.setattr(C, "load_test", lambda cfg: real(cfg).iloc[1:])      # same commit, one test row less
+    monkeypatch.setattr(C, "load_test", lambda cfg: real(cfg).iloc[1:])      # one test row less
+
+
+def other_sklearn(world, monkeypatch, cfg):
+    monkeypatch.setattr(sklearn, "__version__", "0.0")
+
+
+def other_commit(world, monkeypatch, cfg):
+    W.git(world, "commit", "-q", "--allow-empty", "-m", "y")
+
+
+def other_forest(world, monkeypatch, cfg):
+    cfg["gate6"]["classifier"]["n_estimators"] = 11
+
+
+@pytest.mark.parametrize("change", [other_rows, other_sklearn, other_commit, other_forest])
+def test_a_checkpoint_of_another_run_is_computed_again(world, monkeypatch, change):
+    cfg = small_cfg()
+    C.run(cfg)
+    remove_outputs(world)
+    change(world, monkeypatch, cfg)
     calls = spy_score(monkeypatch)
-    C.run(small_cfg())
+    C.run(cfg)
     assert len(calls) == FITS
 
 
