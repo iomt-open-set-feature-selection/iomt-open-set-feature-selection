@@ -233,6 +233,32 @@ def test_each_threshold_is_the_contiguous_one(world):
     assert differs
 
 
+def test_the_tables_come_from_the_contiguous_files(world):
+    """Both arms, k = 39 too: the alarms of the saved passes and the delays of the checkpoints of this command."""
+    C.run(W.test_cfg(), jobs=1)
+    rows = pd.concat([pd.read_csv(p) for p in C.RAW.glob("*.csv")])
+    rows = rows[(rows.detector == "conformal_e") & (rows.threshold_mode == "calibrated")]
+    alarms = rows.groupby(["device_id", "k"]).alarms.sum()
+    saved = pd.DataFrame([r | {"k": int(p.stem.split("__")[2][1:])} for p in C.RAW.glob("*.json")
+                          for r in body(p)["rows"] if r["detector"] == "conformal_e"])
+    delays = saved.assign(v=saved.delay_s.astype(float).fillna(saved.censoring_value_s)).groupby(
+        ["attack_id", "k"]).v.mean()
+
+    rho = pd.read_csv(world / C.RHO_OUT)
+    for column, delay, k in (("alarms", "delay_k_s", 6), ("alarms_39", "delay_39_s", 39)):
+        assert rho[column].tolist() == [alarms[device, k] for device in rho.device_id]
+        assert rho[delay].tolist() == [delays[attack, k] for attack in rho.attack_id]
+
+    # the primary k = 39 arm has other values here, so a table that takes it does not pass
+    pairs = pd.read_csv(world / D.PAIRS_CSV)
+    pairs = pairs[(pairs.detector == "conformal_e") & (pairs.held_out_family == "recon")].set_index("device_id")
+    assert rho.alarms_39.tolist() != pairs.alarms_39.loc[rho.device_id].tolist()
+    primary = pd.read_csv(world / D.table_paths(False)[0].relative_to(world))
+    primary = primary[(primary.k == 39) & (primary.detector == "conformal_e") & (primary.family == "recon")]
+    primary = primary.assign(v=primary.delay_s.fillna(primary.censoring_value_s)).groupby("attack_id").v.mean()
+    assert rho.delay_39_s.tolist() != primary.loc[rho.attack_id].tolist()
+
+
 # --- 7: no mix with the primary passes ----------------------------------------------------------
 
 def plant(world, **extra):
@@ -270,12 +296,20 @@ def test_a_saved_pass_of_another_calibration_stops_the_run(world, monkeypatch):
 # --- 8: the draws -------------------------------------------------------------------------------
 
 def test_the_draw_keys_are_those_of_the_primary(world, monkeypatch):
+    """A second selector comes first: mi then has the index 1, so one fixed index does not pass."""
+    for path in (world / "results" / "rankings").glob("mi__*.json"):
+        ranking = json.loads(path.read_text(encoding="utf-8")) | {"selector": "other"}
+        path.with_name(path.name.replace("mi__", "other__")).write_text(json.dumps(ranking), encoding="utf-8")
+    edit_csv(world, C.RQ1_CSV, lambda t: pd.concat([t, t.assign(selector="other")]))
+    cfg = W.test_cfg()
+    cfg["selection"]["selectors"] = ["other", "mi"]
     keys = spy(monkeypatch, D, "delay_rng")
-    C.run(W.test_cfg(), jobs=1)
+    C.run(cfg, jobs=1)
     ids = sorted(W.ORIGINS)                                             # all four counted attacks
     recon = [ids.index(a) for a in ids if a.startswith("recon")]
     # (seed, attack, selector, family, k): recon is family 2 of the full cfg, and k = 39 uses (0, 0)
-    assert set(keys) == {(seed, a, 0, family, k) for seed in (0, 1) for a in recon for family, k in ((2, 6), (0, 39))}
+    assert set(keys) == {(seed, a, selector, family, k) for seed in (0, 1) for a in recon
+                         for selector, family, k in ((0, 2, 6), (1, 2, 6), (0, 0, 39))}
 
 
 # --- 9: stop and resume -------------------------------------------------------------------------
