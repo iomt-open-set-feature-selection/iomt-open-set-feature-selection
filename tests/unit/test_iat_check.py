@@ -95,6 +95,7 @@ ROW = ("| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A1
        "| y | {} | none |\n")
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
 RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10}
+STATS = "src/iomt/analysis/stats.py"
 
 
 def put(root, path, text):
@@ -124,6 +125,8 @@ def built(tmp_path_factory):
         W.patch(mp, root)
         D.run(W.test_cfg(), jobs=1)
     edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(capture_id="cap_" + t.attack_id), committed=False)
+    put(root, STATS, "# stats.py of the world\n")     # in the commit that makes stats_rq1.csv
+    W.git(root, "add", "src")
     W.commit(root)
     cell = {"detector": "conformal_e", "selector": "mi", "family": "recon", "k": 6, "analysis": "primary",
             "n_admitted": 9, "n_censored_both": 1, "n_censored_num_only": 2, "n_censored_den_only": 3, "n": 8,
@@ -169,8 +172,8 @@ def changelog(root, row=None, approved="A, B"):
     commit(root)
 
 
-def module_changed(root):
-    with open(root / I.MODULE, "a", encoding="utf-8") as f:
+def module_changed(root, path=I.MODULE):
+    with open(root / path, "a", encoding="utf-8") as f:
         f.write("# later edit\n")
     commit(root)
 
@@ -244,6 +247,8 @@ GUARDS = {
                                          "stats_rq1.csv was not made from delay.csv at HEAD"),
     "statistics of an older attacks.csv": (column(D.ATTACKS_CSV, "capture_id", "other", slice(1)),
                                            "stats_rq1.csv was not made from attacks.csv at HEAD"),
+    "statistics of an older stats.py": (lambda r: module_changed(r, STATS),
+                                        "stats_rq1.csv was not made from stats.py at HEAD"),
     "statistics of an unknown commit": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40),
                                         "stats_rq1.csv: git_sha h{40} is not a commit in the history of HEAD"),
     "statistics of a commit without its SHA": (column("results/aggregated/stats_rq1.csv", "git_sha", "HEAD"),
