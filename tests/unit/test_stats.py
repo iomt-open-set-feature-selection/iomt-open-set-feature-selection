@@ -730,6 +730,24 @@ def test_run_needs_committed_inputs(repo, rel):
         S.run(n_boot=0)
 
 
+@pytest.mark.parametrize("name", ["stats_rho.csv", "stats_mixed.csv"])      # the first and the last table written
+def test_run_stops_on_a_committed_table_before_any_table(repo, monkeypatch, name):
+    root, commit = repo
+    K.AGG.mkdir(parents=True, exist_ok=True)
+    (K.AGG / name).write_bytes(b"old")
+    commit()
+    monkeypatch.setattr(S.pd, "read_csv", lambda *a, **kw: pytest.fail("a table was read before the stop"))
+    with pytest.raises(SystemExit, match=f"{name} is at HEAD: a repeat needs a new dated amendment"):
+        S.run(n_boot=0)
+    assert tables() == {name: b"old"}
+
+
+def test_run_repeats_on_tables_that_are_not_committed(repo):
+    S.run(n_boot=0)
+    S.run(n_boot=0)
+    assert len(tables()) == 9
+
+
 def test_a_failed_write_leaves_the_old_tables(repo, monkeypatch):
     S.run(n_boot=0)
     for name in tables():
