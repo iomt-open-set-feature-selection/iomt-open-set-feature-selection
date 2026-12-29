@@ -511,9 +511,18 @@ def splice(*rejected, status="at_chance", rule_sha=RULE_SHA):
     return json.dumps({"tags": {"protocol_sha256": P.sha256(), "rule_sha256": rule_sha}, "groups": groups})
 
 
-def changelog(sha, approved="A, B"):
+STATS = "src/iomt/analysis/stats.py"
+STATS_CODE = "# the statistics code of the synthetic repository\n"
+STATS_SHA = hashlib.sha256(STATS_CODE.encode()).hexdigest()
+
+
+def stats_row(sha=STATS_SHA, approved="A, B"):
+    return f"| 2027-01-02 | 2 | Statistics code, {sha} | y | {approved} | none |\n"
+
+
+def changelog(sha, approved="A, B", stats=stats_row()):
     return ("| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
-            f"| 2027-01-02 | 2 | A10 splice rule, {sha} | y | {approved} | none |\n")
+            f"| 2027-01-02 | 2 | A10 splice rule, {sha} | y | {approved} | none |\n" + stats)
 
 
 @pytest.fixture
@@ -527,7 +536,8 @@ def repo(cfg, tmp_path, monkeypatch):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         t.to_csv(tmp_path / rel, index=False)
     (tmp_path / AUDIT).write_text("device_id,alarms\nbroker,10\n", encoding="utf-8")
-    for rel, text in ((S.SPLICE, splice(0)), (S.SPLICE_RULE, RULE), ("protocol/CHANGELOG.md", changelog(RULE_SHA))):
+    for rel, text in ((S.SPLICE, splice(0)), (S.SPLICE_RULE, RULE), ("protocol/CHANGELOG.md", changelog(RULE_SHA)),
+                      (STATS, STATS_CODE)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_bytes(text.encode())
 
@@ -586,6 +596,21 @@ def test_run_stops_on_the_splice_check(repo, rel, content, message):
     else:
         (root / rel).write_bytes(content.encode())
     commit()
+    with pytest.raises(SystemExit, match=message):
+        S.run(n_boot=0)
+    assert not tables()
+
+
+@pytest.mark.parametrize("row, message", [
+    ("", "needs exactly one Statistics code row"),
+    (stats_row(approved="A"), "Statistics code row is not approved"),
+    (stats_row(sha="0" * 64), "Statistics code row must hold exactly one hash"),
+])
+def test_run_stops_without_a_signed_statistics_row_before_any_delay(repo, monkeypatch, row, message):
+    root, commit = repo
+    (root / "protocol/CHANGELOG.md").write_bytes(changelog(RULE_SHA, stats=row).encode())
+    commit()
+    monkeypatch.setattr(S.pd, "read_csv", lambda *a, **kw: pytest.fail("a table was read before the stop"))
     with pytest.raises(SystemExit, match=message):
         S.run(n_boot=0)
     assert not tables()
