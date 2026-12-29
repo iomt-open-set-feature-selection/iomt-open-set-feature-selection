@@ -22,6 +22,8 @@ Every change after the freeze gets a line: date, version, what changed, why, who
 | 2026-12-25 | 2 | A10 splice rule, protocol/splice_classifier_rule.yaml (A10 section e). Its SHA-256 is e4e1d0cee7d453637bb2f71b94330ca4ac09dfce8abd2f7b7b1956d8c0c40ca1. | The splice check does not run without this row. | A, B (A: PR #8; B: PR #8) | none (no splice result exists) |
 | 2026-12-25 | 2 | A10, Stage 2 analysis of CICIoMT2024. protocol/analysis_plan_amendment_a10.md gives the rules. Its SHA-256 is 29dd2c1f8874d5f1c31f48f8ca7c86405486655183f495e7319f1d71220b827d. | The per-k run and the later Stage 2 runs do not start without this row. | A, B (A: PR #8; B: PR #8) | none (no delay, RQ6, M9 or harm result exists) |
 | 2026-12-25 | 2 | A10 harm rules, protocol/harm_rules.md. Its SHA-256 is d5f4e3bbf24e48778714bae16b9d916c90f5e826b6513143a02c617888e720d0. | The harm count does not run without this row. | A, B (A: PR #8; B: PR #8) | none (no harm count exists) |
+| 2026-12-28 | 2 | Stage 2 code. The code for the per-k run, the splice check, RQ6, testability and the delays is main at commit d15d6b505e5e0835135bea01ab70cd2fc7e88a3c. | A10 asks for this row before the per-k run starts. | A, B (A: PR #8; B: PR #8) | none (no Stage 2 result exists) |
+| 2026-12-28 | 2 | A10 evidence rules, protocol/evidence_rules.md (secondary analysis). Its SHA-256 is e26c2ef8edf4ae890d4552913198852f05d63bda9d8f63bc03fd800942976617. | The evidence analysis does not run without this row. | A, B (A: PR #18; B: PR #8) | none (no evidence result exists) |
 
 All nine amendments are post-hoc. Gates 3, 4 and 5b first failed on 25 Oct 2026. The paper states this. Person A set A8 before a delay result existed.
 
