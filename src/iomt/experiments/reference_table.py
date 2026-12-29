@@ -8,9 +8,9 @@ values. n_draws_smaller counts the draws with a median rho strictly smaller than
 
 The command stops unless these points hold:
 - stats_inputs.guard passes, with delay_reference.csv as an input;
-- the per-k tables at the git_sha of delay_reference.csv equal those at HEAD;
+- the per-k tables and attacks.csv at the git_sha of delay_reference.csv equal those at HEAD;
 - its k = 39 delays of seed 0 equal those of delay.csv;
-- all 121 reference passes are on disk and unchanged.
+- all 121 reference passes are on disk, unchanged, and of a commit in the history of that git_sha.
 """
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ def guard() -> dict:
     """Stop unless a real run is allowed; return the tags of this run."""
     tags = SI.guard(MODULE, ROW, (OUT,), inputs=(REFERENCE_CSV,))
     rev = tags["git_sha"]
-    # the shared guard checks the tags of an input, not the per-k tables under it
+    # the shared guard checks the tags of an input, not the tables under it
     made = D.committed_csv(rev, REFERENCE_CSV).git_sha.iloc[0]
-    other = [path.split("/")[-1] for path in S.PER_K if K._head(made, path) != K._head(rev, path)]
+    other = [path.split("/")[-1] for path in (*S.PER_K, D.ATTACKS_CSV) if K._head(made, path) != K._head(rev, path)]
     if other:
         raise SystemExit(f"delay_reference.csv was not made from {' and '.join(other)} at HEAD: "
                          "do not repeat a run, see RUNBOOK.md")
@@ -66,10 +66,14 @@ def audit_rows(cfg, rev: str, attacks: pd.DataFrame, tags: dict) -> list[pd.Data
     expected = D.expected_passes(cfg, D.REFERENCE_INDEX)
     devices = set(attacks[attacks["counts"] & (attacks.family == FAMILY)].device_id)
     D.check_passes(cfg, rev, folder, expected, {FAMILY: devices}, tags, True)
+    # a pass of a later commit than the delays can be a new one, and then its delays are of the old one
+    history = K._git("rev-list", D.committed_csv(rev, REFERENCE_CSV).git_sha.iloc[0]).split()
     frames = []
     for key in sorted(expected):
-        # resume_pass compares all tags, and the passes have their own git_sha
-        rows = K.resume_pass(K.read_pass(*key, folder=folder)["tags"], folder)
+        saved = K.read_pass(*key, folder=folder)["tags"]
+        if saved["git_sha"] not in history:
+            raise SystemExit(f"{K._stem(*key)}: the pass is not in the history of delay_reference.csv")
+        rows = K.resume_pass(saved, folder)     # it compares all tags, and the passes have their own git_sha
         if rows is None:
             raise SystemExit(f"{K._stem(*key)}: the saved pass is not usable")
         frames.append(rows)

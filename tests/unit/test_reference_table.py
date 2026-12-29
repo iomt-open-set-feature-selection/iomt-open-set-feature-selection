@@ -1,4 +1,5 @@
 """The table of the reference subsets (A10 part m). Synthetic data only."""
+import json
 import os
 import subprocess
 import sys
@@ -177,6 +178,16 @@ def stats_rho(root):
     commit(root)
 
 
+def passes_of_head(root):
+    """Give the reference passes the present commit as git_sha; delay_world names a commit that does not exist."""
+    rev = W.git(root, "rev-parse", "HEAD")
+    for stem in (root / D.REFERENCE_RAW).glob("*.npz"):
+        saved = K._load_npz(stem)[0]
+        rows = pd.read_csv(stem.with_suffix(".csv"), dtype=str).assign(git_sha=rev)
+        kept = {dev: d | {"rng_state": json.dumps(d["rng_state"])} for dev, d in saved["devices"].items()}
+        K.write_pass(rows, kept, saved["tags"] | {"git_sha": rev}, saved["features"], stem.parent)
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     """delay_world with both delay runs, then stats.py, this module, their signed rows and stats_rho.csv."""
@@ -186,6 +197,8 @@ def built(tmp_path_factory):
         W.patch(mp, root)
         D.run(W.test_cfg(), jobs=1)
         commit(root)
+        passes_of_head(root)
+        commit(root)                    # as in a real run, the delays are of a later commit than the passes
         D.run(W.test_cfg(), jobs=1, folder=root / D.REFERENCE_RAW, selector_index=INDEX)
     commit(root)
     put(root, SI.STATS, "# stats.py of the world\n")
@@ -245,8 +258,8 @@ def test_delay_run_then_the_command(world):
         RT.run(W.test_cfg())
 
 
-def older_per_k_tables(path):
-    """delay.csv and stats_rho.csv are of the new per-k tables; delay_reference.csv is of the old ones."""
+def older_tables(path):
+    """delay.csv and stats_rho.csv are of the new table at path; delay_reference.csv is of the old one."""
     def change(root):
         edit_csv(root, path, lambda t: t.assign(note="new"))
         edit_csv(root, SI.DELAY_CSV, lambda t: t.assign(git_sha=W.git(root, "rev-parse", "HEAD")))
@@ -276,9 +289,13 @@ def not_committed(root):
 
 STOPS = {
     "delays of an older run_length_k.csv":
-        (older_per_k_tables(D.AUDIT_CSV), "delay_reference.csv was not made from run_length_k.csv at HEAD"),
+        (older_tables(D.AUDIT_CSV), "delay_reference.csv was not made from run_length_k.csv at HEAD"),
     "delays of older pairs":
-        (older_per_k_tables(D.PAIRS_CSV), "delay_reference.csv was not made from run_length_k_pairs.csv at HEAD"),
+        (older_tables(D.PAIRS_CSV), "delay_reference.csv was not made from run_length_k_pairs.csv at HEAD"),
+    "delays of an older attacks.csv":
+        (older_tables(D.ATTACKS_CSV), "delay_reference.csv was not made from attacks.csv at HEAD"),
+    "passes of a later commit than the delays":
+        (passes_of_head, "draw_01__recon__k6__s0: the pass is not in the history of delay_reference.csv"),
     "unsigned own row": (lambda r: changelog(r, "A"), "the Reference table code row is not approved"),
     "delay_reference.csv not committed": (not_committed, "delay_reference.csv is not committed at HEAD"),
     "output on disk": (lambda r: put(r, RT.OUT, "x\n"), "reference_subsets.csv exists"),
