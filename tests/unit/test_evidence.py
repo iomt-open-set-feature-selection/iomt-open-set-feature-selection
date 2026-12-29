@@ -326,6 +326,8 @@ def test_sensitivity_rows():
 
 RULES = b"rules of the evidence analysis\n"
 SPLICE_RULE = b"groups:\n  recon: [a, b]\n"
+STATS = b"# stand-in for the statistics code\n"
+STATS_PATH = "src/iomt/analysis/stats.py"
 OUTPUTS = ("evidence_attacks.csv", "evidence_tests.csv", "evidence_sensitivity.csv")
 COLUMNS = ["attack_id", "device_id", "capture_id", "selector", "k", "seed", "first", "last", "n_blocks", "X", "Z", "W",
            "n_controls", "CX", "pass_sha256", "stream_sha256", "a10_sha256", "evidence_sha256", "git_sha",
@@ -340,10 +342,13 @@ def changelog(*rows):
     return head + "".join(f"| 2026-12-27 | 2 | {change} | x | {who} | none |\n" for change, who in rows)
 
 
-def signed(sha=hashlib.sha256(RULES).hexdigest(), who="A, B (B: 27 Dec)", splice=SPLICE_RULE):
+def signed(sha=hashlib.sha256(RULES).hexdigest(), who="A, B (B: 27 Dec)", splice=SPLICE_RULE, stats=STATS,
+           stats_who="A, B (B: 27 Dec)"):
     rows = [(f"{E.ROW}, {sha}", who)]
     if splice is not None:
         rows.append((f"{E.SPLICE_ROW}, {hashlib.sha256(splice).hexdigest()}", "A, B (B: 27 Dec)"))
+    if stats is not None:
+        rows.append((f"Statistics code, {hashlib.sha256(stats).hexdigest()}", stats_who))
     return changelog(*rows)
 
 
@@ -352,19 +357,20 @@ def splice_check(status="at_chance", **tags):
     return {"tags": want | tags, "groups": {"recon": {"status": status}}}
 
 
-def write_protocol(root, rules=RULES, log=None, check=None, splice_rule=SPLICE_RULE):
+def write_protocol(root, rules=RULES, log=None, check=None, splice_rule=SPLICE_RULE, stats=STATS):
     """The signed files the run reads, committed. check: the splice output as a dict; False: none."""
     check = splice_check() if check is None else check
     for name, data in (("protocol/evidence_rules.md", rules), ("protocol/CHANGELOG.md", (log or signed()).encode()),
                        ("protocol/splice_classifier_rule.yaml", splice_rule),
-                       ("results/audit/splice_classifier.json", json.dumps(check).encode() if check else None)):
+                       ("results/audit/splice_classifier.json", json.dumps(check).encode() if check else None),
+                       (STATS_PATH, stats)):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         if data is not None:
             path.write_bytes(data)
     (root / "results" / "audit" / "keep").write_bytes(b"")      # so that results/audit can always be added
-    W.git(root, "add", "-A", "protocol", "results/audit")
+    W.git(root, "add", "-A", "protocol", "results/audit", "src")
     W.commit(root)
 
 
@@ -500,6 +506,36 @@ def test_without_the_signed_rules_nothing_runs(world, monkeypatch, rules, log, m
     assert done == [] and not any((world / "results" / "aggregated" / name).exists() for name in OUTPUTS)
 
 
+@pytest.mark.parametrize("kw, message", [
+    ({"log": signed(stats=None)}, "exactly one Statistics code row"),
+    ({"log": signed(stats_who="A")}, "the Statistics code row is not approved by A and B"),
+    ({"log": signed(stats=b"older code\n")}, "Statistics code row must hold exactly one hash"),
+    ({"stats": None}, "stats.py missing at HEAD")])
+def test_without_the_signed_statistics_code_nothing_runs(world, monkeypatch, kw, message):
+    done = []
+    spy(monkeypatch, D, "fit_score", done)
+    spy(monkeypatch, E, "run_unit", done)
+    write_protocol(world, **kw)
+    with pytest.raises(SystemExit, match=message):
+        E.run(W.test_cfg(), jobs=1)
+    assert done == [] and not (world / "results" / "raw" / "evidence").exists()
+
+
+def test_an_evidence_table_at_head_stops_a_repeat_and_one_on_disk_does_not(world, monkeypatch):
+    table = world / "results" / "aggregated" / "evidence_tests.csv"
+    table.write_bytes(b"cut")
+    E.run(W.test_cfg(), jobs=1)                                             # only on disk: the rerun repairs it
+    assert table.read_bytes() != b"cut"
+    W.commit(world)
+    shutil.rmtree(world / "results" / "raw" / "evidence")
+    done = []
+    spy(monkeypatch, D, "fit_score", done)
+    spy(monkeypatch, E, "run_unit", done)
+    with pytest.raises(SystemExit, match=r"evidence_\w+\.csv is at HEAD: a repeat needs a new dated amendment"):
+        E.run(W.test_cfg(), jobs=1)
+    assert done == [] and not (world / "results" / "raw" / "evidence").exists()
+
+
 @pytest.mark.parametrize("log, message", [
     (None, "CHANGELOG.md missing"),                                         # the rules were not there yet
     (changelog(), "exactly one A10 evidence rules row"),                    # not signed yet
@@ -597,6 +633,8 @@ def test_a_stopped_run_and_two_jobs_give_the_same_bytes(world, monkeypatch):
     E.run(W.test_cfg(), jobs=1)
     assert done == [("mi", "recon", 6, 1)] and outputs(world) == pooled
 
+    for name in OUTPUTS:                            # the new commit has no evidence table: one at HEAD stops the run
+        (world / "results" / "aggregated" / name).unlink()
     W.commit(world)
     done.clear()
     E.run(W.test_cfg(), jobs=1)                                             # other tags: every pass again

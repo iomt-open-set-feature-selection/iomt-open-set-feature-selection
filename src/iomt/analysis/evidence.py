@@ -6,6 +6,7 @@ The rules are protocol/evidence_rules.md. It stops unless the guard of delay.run
 approved in the CHANGELOG row "A10 evidence rules,", and the committed M9 splice check was made under the signed splice
 rule. One checkpoint per pass under results/raw/evidence, so a stopped run resumes; do not commit while it runs.
 The p-values are those of the delay run.
+It also stops if the "Statistics code" row does not sign stats.py at HEAD, or if HEAD holds an evidence table.
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ SPLICE = "results/audit/splice_classifier.json"         # M9
 SPLICE_RULE = "protocol/splice_classifier_rule.yaml"
 SPLICE_ROW = "A10 splice rule"
 SPLICE_STATUS = {"at_chance", "not_assessable", "not_at_chance"}
+STATS = "src/iomt/analysis/stats.py"     # the rules: no run on real data before both authors sign its row
 FAMILY, DETECTOR = "recon", "conformal_e"
 ALPHA = 0.05
 FLIP_LEVEL = 1 / 32 + 1e-9      # both flips of the own contrast
@@ -216,12 +218,22 @@ def sensitivity(values: dict, matched: pd.DataFrame) -> pd.DataFrame:
 # --- the run ----------------------------------------------------------------------------------
 
 def guard() -> dict:
-    """The guard of delay.run, then the signed evidence rules; returns that run's tags."""
+    """The guard of delay.run, the signed evidence rules, the signed statistics code and no evidence table at HEAD;
+    returns that run's tags."""
     tags = D.guard()
     rules = K._head(tags["git_sha"], RULES)
     if rules is None:
         raise SystemExit(f"{RULES} missing at HEAD: the evidence rules are not committed and hashed yet")
-    return tags | {"evidence_sha256": K._signed_sha(tags["git_sha"], rules, ROW)}
+    tags |= {"evidence_sha256": K._signed_sha(tags["git_sha"], rules, ROW)}
+    stats = K._head(tags["git_sha"], STATS)
+    if stats is None:
+        raise SystemExit(f"{STATS} missing at HEAD: the statistics code is not committed")
+    K._signed_sha(tags["git_sha"], stats, "Statistics code")
+    # a table only on disk does not stop: a rerun repairs it
+    for path in K._git("ls-tree", "--name-only", tags["git_sha"], "results/aggregated/").split():
+        if path.startswith("results/aggregated/evidence_") and path.endswith(".csv"):
+            raise SystemExit(f"{path.split('/')[-1]} is at HEAD: a repeat needs a new dated amendment")
+    return tags
 
 
 def require_signed_before_passes(rev: str) -> None:
