@@ -135,7 +135,8 @@ def built(tmp_path_factory):
         D.run(W.test_cfg(), jobs=1)
     edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(capture_id="cap_" + t.attack_id), committed=False)
     put(root, SI.STATS, "# stats.py of the world\n")      # in the commit that makes the statistics
-    W.git(root, "add", "src")
+    put(root, "requirements.txt", (K.REPO_ROOT / "requirements.txt").read_text(encoding="utf-8-sig"))
+    W.git(root, "add", "src", "requirements.txt")
     W.commit(root)
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10,
             "git_sha": W.git(root, "rev-parse", "HEAD")}
@@ -381,7 +382,24 @@ def older_statistics(root):
     edit_csv(root, C.RQ1_CSV, lambda t: t.assign(git_sha=first))
 
 
+def primary_rows(change):
+    """stats_rq1.csv with other rows or columns, committed."""
+    return lambda root: edit_csv(root, C.RQ1_CSV, change)
+
+
+def another_version(root):
+    path = root / "requirements.txt"
+    put(root, "requirements.txt", path.read_text(encoding="utf-8").replace("statsmodels==", "statsmodels==0."))
+    W.git(root, "add", "requirements.txt")
+    commit(root)
+
+
+NOT_ONE = "stats_rq1.csv: not exactly one primary row for each selector and k"
 GUARDS = {
+    "no primary row": (primary_rows(lambda t: t[t.analysis != "primary"]), NOT_ONE),
+    "two primary rows": (primary_rows(lambda t: pd.concat([t, t[t.analysis == "primary"]])), NOT_ONE),
+    "no primary column": (primary_rows(lambda t: t.drop(columns="hl_ratio")), NOT_ONE),
+    "another version": (another_version, "versions differ from requirements.txt: statsmodels"),
     "no code row": (lambda r: changelog(r, own=None), "exactly one Contiguous check code row"),
     "unsigned code row": (lambda r: changelog(r, own="A"), "the Contiguous check code row is not approved"),
     "module changed after the row": (lambda r: module_changed(r, C.MODULE), "exactly one hash"),

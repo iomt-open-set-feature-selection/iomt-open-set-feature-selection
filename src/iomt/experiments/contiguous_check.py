@@ -8,8 +8,9 @@ result of the primary from the committed stats_rq1.csv.
 
 The command checks these points before it reads a stream. The guard of stats_inputs passes: the delay command can run.
 The "Contiguous check code," row of this file and the statistics row have both signatures. delay.csv, stats_rho.csv
-and stats_rq1.csv are committed and current. The two tables of this command do not exist. stats_rq1.csv and
-stats_rho.csv come from one commit. If one point fails, the command stops.
+and stats_rq1.csv are committed and current. The two tables of this command do not exist. The installed versions are
+those of requirements.txt. stats_rq1.csv and stats_rho.csv come from one commit. stats_rq1.csv has one primary row for
+each selector and k, with all PRIMARY_COLUMNS. If one point fails, the command stops.
 
 Passes and delay checkpoints go to results/raw/contiguous_check, so a stopped run resumes at the same commit. The
 files have the names of the primary files. The folder and the tag calibration_method keep the two sets apart.
@@ -20,6 +21,7 @@ import argparse
 import copy
 import hashlib
 import json
+from itertools import product
 from pathlib import Path
 
 import pandas as pd
@@ -93,9 +95,15 @@ def result(cfg, delays: pd.DataFrame, pairs: pd.DataFrame, attacks: pd.DataFrame
 def run(cfg, jobs: int = 4) -> None:
     tags = SI.guard(MODULE, ROW, (RHO_OUT, OUT), (RQ1_CSV,))
     rev = tags["git_sha"]
+    S.require_versions((K._head(rev, "requirements.txt") or b"").decode("utf-8-sig"))     # the command runs tests
     rq1, rho_old = (D.committed_csv(rev, path) for path in (RQ1_CSV, SI.RHO_CSV))
     if rq1.git_sha.iloc[0] != rho_old.git_sha.iloc[0]:
         raise SystemExit(f"{RQ1_CSV} and {SI.RHO_CSV} are not from one commit: do not repeat a run, see RUNBOOK.md")
+    primary = rq1[rq1.analysis == "primary"]
+    ks = [k for k in P.require(cfg, "selection.k_grid") if k < K.K_FULL]
+    cells = product(P.require(cfg, "selection.selectors"), ks)
+    if sorted(zip(primary.selector, primary.k)) != sorted(cells) or not set(PRIMARY_COLUMNS) <= set(primary):
+        raise SystemExit(f"{RQ1_CSV}: not exactly one primary row for each selector and k")
     calib, wanted, seeds = calibration(cfg), expected(cfg), P.require(cfg, "selection.seeds")
 
     attack_rows, benign_rows = D.stream_index(rev)
