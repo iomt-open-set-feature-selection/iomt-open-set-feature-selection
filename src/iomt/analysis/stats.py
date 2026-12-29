@@ -630,6 +630,9 @@ def run(n_boot=N_BOOT, jobs=4) -> None:
     K.check_ready(rev, True)            # src, protocol, the pinned rankings, results/audit and results/stage1
     a10 = K.require_signed(rev)
     K._signed_sha(rev, K._head(rev, "src/iomt/analysis/stats.py"), "Statistics code")
+    for path in K._git("ls-tree", "--name-only", rev, "results/aggregated/").split():
+        if path.startswith("results/aggregated/stats_") and path.endswith(".csv"):    # on disk only: a rerun repairs it
+            raise SystemExit(f"{path.split('/')[-1]} is at HEAD: a repeat needs a new dated amendment")
     for rel in (*INPUTS, SPLICE):
         K.require_committed(rev, K.REPO_ROOT / rel)
     K.check_rq6(rev, a10, K.REPO_ROOT / K.RQ6, K.REPO_ROOT / INPUTS[1])
