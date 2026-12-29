@@ -163,7 +163,7 @@ Every class is reported, whatever the result.
 
 ### 8.3 Validity controls (Person B, audited by Person A)
 
-- **Splice-point classifier.** It must perform at chance, with a stated power check, or the affected streams are dropped.
+- **Splice-point classifier.** It tests the captures against placebo splices, with a stated power check. If a capture is not at chance, the primary analysis is repeated without it, and a claim must hold in both (A10 §e).
 - **Autocorrelation and block size.** Measure within-stream autocorrelation and group windows into blocks. Delay grows by about one block length, so blocks are kept as short as the autocorrelation allows.
 - **Leakage audit** of the released CSVs: duplicates, overlapping windows, and the window-size artefact.
 
@@ -267,7 +267,7 @@ Time-boxed; ends early November 2026. **Neither person closes their own gate ite
 
 **Fallback if items 1–5 fail:** a cut-down compression study.
 - CICIoMT2024 plus the CICIoT2023 cross-capture test
-- The same four selectors
+- The same five selectors
 - MLP and LightGBM
 - Hidden-attack detection at a fixed benign false-positive rate
 - The add-back ablation
@@ -352,7 +352,7 @@ Co-first authors, equal contribution. Effort 1–5, novelty 0–3, visibility 1�
 ├── data/                     # download scripts only (no raw data committed)
 ├── streams/                  # A: pcap parsing, splicing, re-extraction, ramps interface
 ├── audit/                    # B: leakage audit, splice classifier, autocorrelation
-├── selection/                # B: four selectors, held-out-family logic, k sweep
+├── selection/                # B: five selectors, held-out-family logic, k sweep
 ├── detectors/                # A: conformal e-detector, CUSUM, threshold, calibration
 ├── analysis/
 │   ├── rq1_delay/            # A
@@ -404,7 +404,7 @@ Verify every entry (authors, year, venue) before citing. ⚠️ marks entries no
 - Urbina et al., CCS 2016.
 - Vovk, *Testing randomness online*, Statistical Science, 2021.
 - Shin, Ramdas & Rinaldo, *E-detectors: a nonparametric framework for sequential change detection*.
-- Bhattacharyya & Ramdas, *Change detection with conformal martingales: new optimal constructions*, arXiv 2609.27179, 2026. ⚠️ (check author list)
+- Bhattacharyya & Ramdas, *Optimal distribution-free sequential change detection with conformal martingales*, arXiv 2609.27179, 2026.
 - Choe & Ramdas, *Combining evidence across filtrations*, arXiv 2402.09698 (for RQ5).
 - Lorden, *Procedures for reacting to a change in distribution*, Annals of Mathematical Statistics, 1971.
 - Lai, *Information bounds and quick detection of parameter changes in stochastic systems*, IEEE Trans. Information Theory, 1998.

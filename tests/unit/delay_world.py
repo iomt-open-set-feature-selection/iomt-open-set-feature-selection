@@ -152,6 +152,7 @@ def build(root, conformal_h=None):
     finally:
         RL.calibrate_with = real
     git(root, "init", "-q")
+    git(root, "config", "core.autocrlf", "true")
     commit(root)
     return root
 

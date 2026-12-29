@@ -192,24 +192,6 @@
    "status": "not_testable",
    "passed": false
   },
-  "dev_192_168_137_243": {
-   "phases": [
-    "active",
-    "idle"
-   ],
-   "sessions_per_phase": {
-    "active": 9,
-    "idle": 2
-   },
-   "status": "tested",
-   "score": 0.3794,
-   "n_blocks": 5500,
-   "n_sessions": 11,
-   "perm_exact": true,
-   "perm_n": 55,
-   "p_value": 0.14545,
-   "passed": false
-  },
   "dev_192_168_137_59": {
    "phases": [
     "active",

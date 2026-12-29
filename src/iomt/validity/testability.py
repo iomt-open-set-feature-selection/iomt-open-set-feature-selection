@@ -5,7 +5,7 @@
 n counts the counted recon attacks whose device is matched in results/aggregated/run_length_k_pairs.csv (conformal_e).
 It is an upper bound: zeros, ties and pairs censored in both arms need the delays.
 
-Each test is counted on its own (A10 section h, open with the co-author): the difference test can reach 2/2^n, and the
+Each test is counted on its own (A10 section h): the difference test can reach 2/2^n, and the
 equivalence test (columns *_eq) can reach 1/2^n.
 
 The command stops unless the A9 plan and A10 are signed, the tree is ready with the pinned rankings, the RQ6 output and
@@ -86,7 +86,7 @@ def main(argv=None):
           "cell marked testable here may still not be.")
     print("testable = False is for the exact test; with ties or zeros the approximate test can differ.")
     print("testable is the difference test and needs 11 non-zero pairs; testable_eq is the equivalence test and needs 10 "
-          "(A10 section h, open with the co-author).")
+          "(A10 section h).")
 
 
 if __name__ == "__main__":

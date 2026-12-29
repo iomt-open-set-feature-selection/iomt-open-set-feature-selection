@@ -19,7 +19,7 @@ The delay tables have no censored column: detected_within_horizon is its inverse
 The detector reads one sequence per attack: the lead-in block scores, then the capture's block scores.
 Block numbers called origin_block and alarm_block count the capture's blocks, from its window 0.
 A10 parts M3a, l and m give the rules of the lead-in, the censoring value, the draws, the placebos and the reference
-subsets. In part M3a, the lead-in windows (Q1), the censoring value (Q2) and the draws (Q3) are open with the co-author.
+subsets.
 """
 from __future__ import annotations
 
@@ -44,9 +44,9 @@ from iomt.validity import run_length_k as K
 from iomt.validity.run_length_k import K_FULL, families
 
 BLOCK = 10              # windows per block (A2); windows are 1 s, so a block is also 10 s
-LEAD_IN_BLOCKS = 359    # A10 part M3a, Q1 open
+LEAD_IN_BLOCKS = 359    # A10 part M3a
 PLACEBO_STEP = 10       # A10 part l: blocks between two placebo onsets
-RNG_SEED = 20260101     # A10 parts M3a (Q3 open) and l
+RNG_SEED = 20260101     # A10 parts M3a and l
 DRAW_KEY = (20260101, 2)    # A10 part m: SeedSequence([*DRAW_KEY, draw]) ranks the features of a reference draw
 
 # relative to the repository root
@@ -63,13 +63,13 @@ _CACHE: dict = {}       # per process: verified stream frames, keyed by (path, s
 
 
 def censor_seconds(n_windows: int, origin: int, cfg) -> int:
-    """Censoring value c: the horizon, or the windows left in the capture from the origin window (A10 part M3a, Q2 open)."""
+    """Censoring value c: the horizon, or the windows left in the capture from the origin window (A10 part M3a)."""
     return min(int(P.require(cfg, "detectors.detection_horizon_seconds")), n_windows - origin)
 
 
 def lead_in_rows(n_windows: int, cfg) -> slice:
     """Rows of a full Benign_train stream that lead into the capture: blocks of the ramp reserve on the split_blocks
-    grid (A10 part M3a, Q1 open). n_windows is the length before benign_segments cuts the reserve."""
+    grid (A10 part M3a). n_windows is the length before benign_segments cuts the reserve."""
     reserve = load.reserved_windows(cfg)
     if n_windows < reserve:
         raise SystemExit(f"Benign_train has {n_windows} windows: shorter than the reserve, so its tail is audit data")
@@ -80,7 +80,7 @@ def lead_in_rows(n_windows: int, cfg) -> slice:
 
 
 def _rng(use, seed, attack_index, selector_index, family_index, k, *place) -> np.random.Generator:
-    """Independent draws for every attack and pass (A10 parts M3a, Q3 open, and l)."""
+    """Independent draws for every attack and pass (A10 parts M3a and l)."""
     return np.random.default_rng(np.random.SeedSequence(
         [RNG_SEED, use, seed, attack_index, selector_index, family_index, k, *place]))
 
