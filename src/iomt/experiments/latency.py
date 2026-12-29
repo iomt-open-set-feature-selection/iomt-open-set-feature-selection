@@ -84,7 +84,9 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     cpu, today = cpu_name(), date.today().isoformat()
-    tags = {"git_sha": K._git("rev-parse", "HEAD"), "protocol_sha256": P.sha256()}
+    head = K._git("rev-parse", "HEAD")
+    K.check_ready(head)        # git_sha must name the code that the timing runs
+    tags = {"git_sha": head, "protocol_sha256": P.sha256()}
     rows = time_blocks(P.require(P.load(), "selection.k_grid"), a.reps, a.seed)
     df = pd.DataFrame([{**row, "cpu": cpu, "run_date": today, **tags} for row in rows])
     ensure(AGG)

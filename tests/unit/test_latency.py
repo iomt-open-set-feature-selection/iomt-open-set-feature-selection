@@ -7,11 +7,13 @@ import pandas as pd
 import pytest
 from threadpoolctl import threadpool_info
 
+import delay_world as W
 from iomt import protocol as P
 from iomt.detectors.conformal_e import ConformalE
 from iomt.detectors.score import BenignScore
 from iomt.experiments import latency
 from iomt.paths import REPO_ROOT
+from iomt.validity import run_length_k as K
 from iomt.validity.run_length import split_blocks
 
 
@@ -168,7 +170,8 @@ def test_k_order_is_interleaved_random_and_set_by_the_seed(monkeypatch):
 
 def test_cli_writes_one_row_per_k(monkeypatch, tmp_path, cfg):
     monkeypatch.setattr(latency, "AGG", tmp_path)
-    asked = []
+    asked, checked = [], []
+    monkeypatch.setattr(K, "check_ready", lambda rev: checked.append(rev))     # the tree of a test run can be dirty
 
     def fake(ks, reps, seed):
         asked.append((reps, seed))
@@ -182,5 +185,27 @@ def test_cli_writes_one_row_per_k(monkeypatch, tmp_path, cfg):
     assert df.cpu.str.len().gt(0).all() and df.run_date.notna().all()
     # the tags that the deployment Pareto table checks
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
-    assert (df.git_sha == head.stdout.strip()).all()
+    assert (df.git_sha == head.stdout.strip()).all() and checked == [head.stdout.strip()] * 2
     assert (df.protocol_sha256 == P.sha256()).all()
+
+
+@pytest.mark.parametrize("path", ["src/new.py", "protocol/protocol.yaml"])
+def test_cli_stops_before_the_timing_on_uncommitted_files(monkeypatch, tmp_path, path):
+    def put(name, text):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+
+    W.git(tmp_path, "init", "-q")
+    W.git(tmp_path, "config", "core.autocrlf", "true")
+    for name in ("src/a.py", "protocol/protocol.yaml", "results/rankings/a", "results/audit/a", "results/stage1/a"):
+        put(name, "x\n")
+    W.git(tmp_path, "add", "-A")
+    W.git(tmp_path, "commit", "-q", "-m", "x")
+    monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(K, "GATE5_COMMIT", W.git(tmp_path, "rev-parse", "HEAD"))
+    put(path, "y\n")
+    monkeypatch.setattr(latency, "AGG", tmp_path / "out")
+    monkeypatch.setattr(latency, "time_blocks", lambda *a: pytest.fail("the timing started"))
+    with pytest.raises(SystemExit, match="uncommitted or untracked"):
+        latency.main([])
+    assert not (tmp_path / "out").exists()
