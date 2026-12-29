@@ -55,12 +55,12 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 
 ### Rules
 
-- Do not commit while step 4, 8, 8c, 9 or 10 runs.
+- Do not commit while step 4, 8, 8c, 8d, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
 - After step 4 starts, each change to analysis code needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after. New code that A10 or a signed row plans needs a row with its commit, but no defect. The statistics code has its own row (step 8b).
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
 - Do not open a file that step 8 writes before A and B sign the row of the statistics code (step 8b). This includes the files in `results/raw/delay/`. `git show`, `git diff` and a pull request page also show the delays. After you commit the delay tables, push nothing from the run branch until this row is signed.
-- Use the same machine and the same Python environment for steps 4, 8, 8c, 9 and 10.
+- Use the same machine and the same Python environment for steps 4, 8, 8c, 8d, 9 and 10.
 - The steps here have their own numbers. Steps 9 to 11 here are step 11 of A10.
 
 ### Run day
@@ -292,6 +292,8 @@ python -m iomt.experiments.iat_check run
 
 Commit: `iat_check.csv` and `iat_check_rho.csv` in `results/aggregated/`.
 
+Then copy `results/raw/iat_check/` to a safe place. Git ignores this folder.
+
 Stops and recovery:
 
 - A stopped run: run the command again at the same commit.
@@ -321,12 +323,16 @@ The command computes 155 passes and their delays again, with the contiguous cali
 
 Commit: `contiguous_check.csv` and `contiguous_check_rho.csv` in `results/aggregated/`.
 
+Then copy `results/raw/contiguous_check/` to a safe place. Git ignores this folder.
+
 Stops and recovery:
 
 - A stopped run: run the command again at the same commit. It does not repeat the saved passes or delays. After a new commit, it computes all of them again.
 - A message about the `Contiguous check code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
 - A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
 - `is not committed at HEAD`: commit the file that the message names.
+- `versions differ from requirements.txt`: use the Python environment of step 4.
+- `stats_rq1.csv: not exactly one primary row for each selector and k`: a row or a column is missing or double. Restore the file from the commit of step 8b. Commit. Then run this step again.
 - `results/aggregated/stats_rho.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
   - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
   - Do not run step 8b again. Find the commit that changed the file.
