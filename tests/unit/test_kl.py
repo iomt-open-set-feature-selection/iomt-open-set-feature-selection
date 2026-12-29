@@ -5,8 +5,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from iomt.info import predict
-from iomt.info.kl import Device, cell, inflation, kl_left_out, kl_s, kl_score
+from iomt import protocol as P
+from iomt.contracts import features_for
+from iomt.info import kl, predict
+from iomt.info.kl import Device, cell, inflation, kl_left_out, kl_s, kl_s_soft, kl_score
 
 NAMES = ["Number", "IAT", "Rate", "Telnet"]     # Rate copies Number, Telnet is always 0 in normal traffic
 
@@ -37,6 +39,38 @@ def test_noise_is_removed(world):
 
 def test_left_out_features(world):
     assert kl_left_out(world[1], world[2], NAMES) == pytest.approx(np.log(50_002))
+
+
+def rare(share, n=50_000):
+    """Benign data of one feature that is 1 (0 otherwise) in this share of the windows, and an attack that is always 1."""
+    x = np.zeros((n, 1))
+    x[:round(share * n)] = np.expm1(1)          # 1 after the transform
+    return Device(x, ["Telnet"]), np.full((1000, 1), np.expm1(1))
+
+
+@pytest.mark.parametrize("share, main, second, soft", [(0, 0, 0, 0), (1 / 1000, 0, 0, 12), (1 / 250, 124.5, 0, 12),
+                                                       (1 / 20, 9.5, 9.5, 9.5)])
+def test_cuts(share, main, second, soft):
+    """For a yes/no feature with share s, d = sqrt((1 - s) / s), so KL = (1 - s) / (2 s). Soft: times s / (1/25)."""
+    dev, attack = rare(share)
+    got = [kl_s(dev, attack, ["Telnet"]), kl_s(dev, attack, ["Telnet"], cut=kl.SECOND_CUT), kl_s_soft(dev, attack, ["Telnet"])]
+    assert got == pytest.approx([main, second, soft], rel=.05)
+
+
+def test_soft_equals_main_without_rare_features(world):
+    _, dev, attack = world
+    assert kl_s_soft(dev, attack, NAMES) == pytest.approx(kl_s(dev, attack, NAMES), rel=1e-12)
+
+
+def test_kl_score_exact(monkeypatch):
+    """Benign scores: mean 10, SD 2. Attack scores 15 and 17: d = 3, m = 2, so KL = (9 - 1/2) / 2 = 4.25."""
+    class Model:
+        def window_scores(self, x):
+            return x[:, 0]
+
+    monkeypatch.setattr(kl, "_score", lambda device, subset, seed: (Model(), [0], 10.0, 2.0))
+    assert kl_score(None, np.array([[15.0], [17.0]]), ["Number"], [0, 1]) == 4.25
+    assert kl_score(None, np.array([[5.0], [3.0]]), ["Number"], [0]) == 0       # the attack lowers the score
 
 
 def test_kl_score(world):
@@ -84,6 +118,43 @@ def test_from_files_to_prediction(world, tmp_path, monkeypatch):
     (tmp_path / "a0.parquet").write_bytes(b"changed")
     with pytest.raises(SystemExit, match="SHA-256"):
         predict.load_data(pd.DataFrame(rows), NAMES)
+
+
+def test_main_to_the_end(tmp_path, monkeypatch):
+    """main() on synthetic files: 31 attacks, two recon rankings and one ranking of another family."""
+    rng = np.random.default_rng(3)
+    names = features_for(P.load())
+    rows = []
+
+    def save(name, kind, family, shift, n):
+        z = rng.normal(size=(n, len(names)))
+        z[:, 0] += shift
+        path = tmp_path / f"{name}.parquet"
+        pd.DataFrame(np.sign(z) * np.expm1(np.abs(z)), columns=names).assign(t_abs=np.arange(n)).to_parquet(path)
+        rows.append({"kind": kind, "family": family, "device_id": "cam", "attack_id": name, "file": path.name,
+                     "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "row_start": 0, "row_end": n})
+
+    save("benign", "benign", "benign", 0, 1000)
+    for i in range(31):
+        save(f"a{i}", "attack", "recon", 6, 5 if i < 4 else 40)
+    pd.DataFrame(rows).to_csv(tmp_path / "feature_tables_index.csv", index=False)
+    rankings = [{"selector": s, "held_out_family": f, "ranking": r} for s, f, r in
+                [("first", "recon", names), ("last", "recon", names[::-1]), ("first", "arp_spoofing", names[::-1])]]
+    monkeypatch.setattr(predict, "guard", lambda: ("abc", "def"))
+    monkeypatch.setattr(predict.K, "load_rankings", lambda cfg: rankings)
+    for name in ("PROCESSED", "HANDOFF", "AGG"):
+        monkeypatch.setattr(predict, name, tmp_path)
+    monkeypatch.setattr(predict, "OUT", {n: tmp_path / f"kl_{n}.csv" for n in predict.OUT})
+    predict.main()
+
+    out = pd.read_csv(tmp_path / "kl_prediction.csv").set_index(["selector", "k"])
+    assert len(out) == 12 and (out.a12_sha256 == "def").all() and (out.git_sha == "abc").all()
+    assert (out.n_kl_s_all_attacks == 31).all() and (out.loc["first"].n_kl_s == 27).all()
+    assert (out.loc["first"].predicted_kl_s < 1.5).all()                # these sets keep the feature that moves
+    assert (out.loc["last"].predicted_kl_s > 5).all()                   # these sets lose it
+    assert len(pd.read_csv(tmp_path / "kl_attacks.csv")) == 31 * 13
+    left_out = pd.read_csv(tmp_path / "kl_left_out.csv")
+    assert left_out.n_left_out.tolist() == left_out.n_constant.tolist() == left_out.n_left_out_cut_25.tolist() == [0]
 
 
 def test_refuses_a_draft(monkeypatch):

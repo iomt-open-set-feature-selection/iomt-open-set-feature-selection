@@ -9,7 +9,7 @@ import pandas as pd
 
 from iomt import protocol as P
 from iomt.contracts import features_for
-from iomt.info.kl import Device, cell, inflation, kl_left_out, kl_s, kl_score
+from iomt.info.kl import SECOND_CUT, Device, cell, inflation, kl_left_out, kl_s, kl_s_soft, kl_score
 from iomt.paths import AGG, HANDOFF, PROCESSED, REPO_ROOT, ensure
 from iomt.streams.build import _sha256
 from iomt.validity import run_length_k as K
@@ -64,7 +64,8 @@ def attack_table(devices, attacks, sets, seeds):
             main = kl_s(dev, x, subset)
             values = {"kl_s": main, "kl_score": kl_score(dev, x, subset, seeds),
                       "kl_s_with_left_out": main + kl_left_out(dev, x, subset),
-                      "kl_s_lambda_0.001": kl_s(dev, x, subset, 0.001), "kl_s_lambda_0.1": kl_s(dev, x, subset, 0.1)}
+                      "kl_s_lambda_0.001": kl_s(dev, x, subset, 0.001), "kl_s_lambda_0.1": kl_s(dev, x, subset, 0.1),
+                      "kl_s_cut_25": kl_s(dev, x, subset, cut=SECOND_CUT), "kl_s_soft_25": kl_s_soft(dev, x, subset)}
             out += [{"attack_id": attack_id, "device_id": name, "n_windows": len(x), "selector": s, "k": k, **values}
                     for s, k in arms]
     return pd.DataFrame(out).sort_values(["selector", "k", "attack_id"], ignore_index=True)
@@ -99,6 +100,8 @@ def main():
             sets |= {(r["selector"], k): K.subset(r["ranking"], k, cfg) for k in (30, 24, 18, 12, 9, 6)}
     table = attack_table(devices, attacks, sets, range(5))
     left_out = pd.DataFrame([{"device_id": d, "n_left_out": int((~dev.varies).sum()),
+                              "n_constant": int((dev.share == 0).sum()),
+                              "n_left_out_cut_25": int((dev.share < SECOND_CUT).sum()),
                               "features": ";".join(f for f, v in zip(features, dev.varies) if not v)}
                              for d, dev in devices.items()])
     ensure(AGG)

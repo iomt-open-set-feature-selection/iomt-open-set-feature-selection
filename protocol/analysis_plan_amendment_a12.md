@@ -18,8 +18,12 @@ KL is computed on real data only after both authors sign this text.
 ## 3. KL_S
 1. Transform: signed log1p, as in the detector.
 2. Leave out a feature if it differs from its most common value in fewer than
-   1 of 256 benign windows of the device. An isolation forest cannot split on
-   a constant feature, and each tree samples 256 windows.
+   1 of 256 benign windows of the device. The benign SD of such a feature is
+   close to 0 and comes from few windows, so one feature could give a very
+   large and unstable KL. The detector can still use a feature that is rare
+   but not constant: at a share of 1 in 257, a sample of 256 windows holds an
+   unusual value in 63% of the cases. The value 1/256 is our choice. Checks
+   (B), (E) and (F) show its effect.
 3. Count equal features once (Rate = Number, AVG = Tot size).
 4. d = the attack mean minus the benign mean, divided by the benign SD.
    R = the benign correlation matrix. S = the feature set. m = the number of
@@ -43,7 +47,7 @@ where the benign density is 0.
 ## 5. Prediction
 - For each attack: predicted inflation = KL_39 / KL_k.
 - For each cell: the median over the attacks with at least 10 windows
-  (27 of 31).
+  (27 of 31). A mean of fewer than 10 windows is not stable.
 - If only KL_k is 0, the value is infinite. If both are 0, the attack is
   dropped and counted. An infinite median is reported as "no finite
   prediction".
@@ -54,12 +58,33 @@ where the benign density is 0.
     Laplace (add-one) smoothing: q = (c + 1) / (n + 2).
 (C) lambda = 0.001 and lambda = 0.1.
 (D) All 31 attacks.
-We also report the number of features left out for each device.
+(E) A second cut: 1/25 in place of 1/256 in 3.2.
+(F) A soft cut. No feature is left out unless it is constant. If the share s
+    of unusual values is below 1/25, d is multiplied by sqrt(s / (1/25)). So
+    the feature counts as if s was 1/25, and there is no jump at a cut. The
+    noise term uses the same factor.
+We also report the number of features left out for each device, at both cuts,
+and the number of constant features.
+
+No bootstrap intervals. The README promises them for the KL work. We leave
+them out of this prediction. It is descriptive and no claim rests on an
+interval. Windows are autocorrelated, so an interval from single windows would
+be too narrow, and 8 devices are few for an interval from devices. The output
+has the KL of each attack, so the spread over the attacks is visible.
 
 ## 7. Comparison with the measured delays
 For the 30 cells: both predictions beside the measured median rho of
 conformal_e, and the Spearman correlation of each with it. This is
 descriptive, with no p-value, because the cells share attacks and features.
+The 30 cells hold 23 different feature sets.
+- An infinite prediction takes the highest rank. Equal values, also infinite
+  ones, share their mean rank.
+- A cell with no prediction or no measured median is left out of the
+  correlation. We report the number of cells used.
+- The two medians do not use the same attacks. The measured median uses only
+  the pairs with matched false-alarm rates (A9). The prediction uses the 27
+  attacks of section 5 in each cell, less the attacks dropped there. We report
+  both numbers.
 
 ## 8. Limits
 - Delay = log(gamma) / KL is an asymptotic bound for an ideal detector.
@@ -73,6 +98,14 @@ descriptive, with no p-value, because the cells share attacks and features.
   correction can be too small and the predicted inflation too high.
 - Four attacks are too short for the main prediction. Check (D) has them.
 - KL_S depends on lambda. Check (C) shows how much.
+- KL_S jumps at the cut of 3.2. In a synthetic case of A, a feature just below
+  the cut gave 0 and just above it 22.6, and KL_score changed only from 2.53
+  to 2.65. One such feature can decide KL_39 / KL_k. If checks (B), (E) and
+  (F) order the cells differently, the paper says that KL_S depends on the cut.
+- Check (F) is our own rule, not a published one. Its value 1/25 is also a
+  choice. It counts a very rare feature that the detector almost never sees.
+- The detector counts its blocks from the start of the capture, not from the
+  attack. So an attack of 10 windows or more can still hold no full block.
 - The score is fitted and measured on the same benign windows.
 - Check (B): Laplace smoothing is a standard choice, not one proven for these
   data. Its theory assumes independent samples. (B) also adds the features as
@@ -80,6 +113,20 @@ descriptive, with no p-value, because the cells share attacks and features.
   use.
 
 ## 9. Order
-The code is tested on synthetic data and reviewed by A. It runs once. Its
-output is committed after the per-k run ends and before the per-k tables are
-opened. If it is later than that, A10 section b applies.
+1. A reviews the text and the code. The code is tested on synthetic data only.
+2. Both authors sign a CHANGELOG row that starts with "A12," and gives the
+   SHA-256 of this file.
+3. A second row starts with "A12 code," and gives the commit of the code
+   (A10, section "Code"). Both authors sign it before the code runs on real
+   data.
+4. The code runs once. B commits its output on the branch of B, not on
+   a/stage-2-runs, because a push of that branch also shows the per-k tables.
+   This is after the per-k run ends and before anyone opens the per-k tables.
+If the output is later than that, A10 section b applies.
+
+## 10. What we knew when we wrote this text
+Known: all Stage 1 results, with gate 5; the 15 rankings; the number of
+windows of each attack; and, from the CHANGELOG row of 23 December 2026, the
+share of the benign fit windows in which 15 features leave their median (0.01%
+to 3.7%). So we knew that many features are near or below the cuts.
+Not known: any KL on real data, any audit at k < 39, any delay.

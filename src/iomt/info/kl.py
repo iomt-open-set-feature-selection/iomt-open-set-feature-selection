@@ -6,7 +6,8 @@ import numpy as np
 from iomt.detectors.score import BenignScore
 
 LAMBDA = 0.01                                   # ridge, A12 section 3
-MIN_SHARE = 1 / 256                             # one isolation-forest tree samples 256 windows
+MIN_SHARE = 1 / 256                             # rarer features are left out of the main KL_S, A12 section 3
+SECOND_CUT = 1 / 25                             # checks E and F, A12 section 6
 MIN_WINDOWS = 10                                # shorter attacks are not in the main prediction
 COPIES = {"Rate": "Number", "AVG": "Tot size"}  # equal features (A10 part o)
 
@@ -19,7 +20,7 @@ def transform(X):
 def usual_value(x):
     """Most common value, and the share of windows that differ from it."""
     values, counts = np.unique(x, return_counts=True)
-    return values[counts.argmax()], 1 - counts.max() / len(x)
+    return values[counts.argmax()], (len(x) - counts.max()) / len(x)
 
 
 class Device:
@@ -28,33 +29,44 @@ class Device:
     def __init__(self, benign, names):
         self.raw, self.names = np.asarray(benign, float), list(names)
         B = transform(self.raw)
-        self.varies = np.array([usual_value(x)[1] >= MIN_SHARE for x in B.T])
-        self.mean, self.sd = B.mean(axis=0), np.where(self.varies, B.std(axis=0), 1.0)
+        self.share = np.array([usual_value(x)[1] for x in B.T])     # share of windows with an unusual value
+        self.varies = self.share >= MIN_SHARE
+        self.mean, self.sd = B.mean(axis=0), np.where(self.share > 0, B.std(axis=0), 1.0)
         Z = (B - self.mean) / self.sd
-        self.R = Z.T @ Z / len(Z)               # correlation matrix of the varying features
+        self.R = Z.T @ Z / len(Z)               # correlation matrix; the row of a constant feature is 0
 
-    def columns(self, subset, varying=True):
-        """Column numbers of a feature set, copies counted once."""
+    def columns(self, subset, keep):
+        """Column numbers of a feature set, copies counted once. keep: one True or False per feature."""
         once = [f for f in subset if COPIES.get(f) not in subset]
-        return [i for i in map(self.names.index, once) if self.varies[i] == varying]
+        return [i for i in map(self.names.index, once) if keep[i]]
 
 
-def kl_s(device, attack, subset, lam=LAMBDA):
-    """KL_S: half the squared ridge Mahalanobis distance, minus its expected noise."""
-    c = device.columns(subset)
+def _gaussian_kl(device, attack, c, weight, lam):
+    """Half the squared ridge Mahalanobis distance of the columns c, minus its expected noise. weight scales d."""
     if not c:
         return 0.0
-    d = ((transform(attack).mean(axis=0) - device.mean) / device.sd)[c]
+    d = ((transform(attack).mean(axis=0) - device.mean) / device.sd * weight)[c]
     R = device.R[np.ix_(c, c)]
     M = np.linalg.inv(R + lam * np.eye(len(c)))
-    noise = np.trace(M @ R) / len(attack)
+    noise = np.trace(M @ (R * np.outer(weight[c], weight[c]))) / len(attack)
     return max(0.0, 0.5 * (d @ M @ d - noise))
+
+
+def kl_s(device, attack, subset, lam=LAMBDA, cut=MIN_SHARE):
+    """KL_S without the features that have an unusual value in less than `cut` of the benign windows."""
+    return _gaussian_kl(device, attack, device.columns(subset, device.share >= cut), np.ones(len(device.names)), lam)
+
+
+def kl_s_soft(device, attack, subset, lam=LAMBDA, cut=SECOND_CUT):
+    """Check F: keep every feature that varies; a share below `cut` counts as if it was `cut`."""
+    weight = np.minimum(1.0, np.sqrt(device.share / cut))
+    return _gaussian_kl(device, attack, device.columns(subset, device.share > 0), weight, lam)
 
 
 def kl_left_out(device, attack, subset):
     """Check B: Bernoulli KL of the features left out of KL_S, with Laplace (add-one) smoothing."""
     total = 0.0
-    for i in device.columns(subset, varying=False):
+    for i in device.columns(subset, ~device.varies):
         value, share = usual_value(device.raw[:, i])
         n = len(device.raw)
         q = (share * n + 1) / (n + 2)
