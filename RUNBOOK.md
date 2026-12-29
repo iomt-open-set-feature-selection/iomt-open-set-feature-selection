@@ -264,7 +264,7 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 python -m iomt.analysis.stats
 ```
 
-Commit: `stats_*.csv` in `results/aggregated/`.
+Commit: `stats_*.csv` in `results/aggregated/`. After this commit, do not edit `src/iomt/analysis/stats.py` before the last step of A10 is finished. The later steps stop if this file changed.
 
 Stops and recovery:
 
@@ -294,7 +294,6 @@ Stops and recovery:
 - A stopped run: run the command again at the same commit.
 - `results/aggregated/stats_rq1.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
   - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
-  - Do not edit `src/iomt/analysis/stats.py` between step 8b and the last step of A10.
   - Do not run step 8b again. Find the commit that changed the file.
   - If the change was a mistake, restore the file that the message names, not `stats_rq1.csv`: `git checkout <git_sha of stats_rq1.csv> -- <path of the file>`. Commit. Then run this step again.
   - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
