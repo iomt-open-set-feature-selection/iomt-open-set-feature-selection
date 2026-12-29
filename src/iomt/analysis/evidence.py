@@ -136,7 +136,8 @@ def claims(own: pd.DataFrame, control: pd.DataFrame, keep) -> dict:
         """Two-sided family; -1, 0 or 1 per column. opened: the columns that the step before allows."""
         p = tests(d, r)
         sign = np.sign(d[keep].mean(0))
-        hit = (passed(*p) & (np.sign(r[kc].mean(0)) == sign) & silent & enough & opened) * sign
+        # not a product with sign: without an attack sign is NaN, and False * NaN != 0
+        hit = np.where(passed(*p) & (np.sign(r[kc].mean(0)) == sign) & silent & enough & opened, sign, 0)
         report(level, names, levels_k, d, r, p, hit != 0)
         return hit
 

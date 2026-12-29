@@ -293,6 +293,16 @@ def test_after_two_rejections_nothing_holds():
         assert t[t.analysis == "all"].claimed.any() and not t.holds.any()
 
 
+def test_without_an_attack_no_row_is_claimed_or_holds():
+    for lose in (True, False):
+        own, control, _, capture = strong(lose)
+        t = E.tests_table(own, control, list(np.unique(capture)))       # M9 rejects every capture
+        none = t[t.analysis == "without rejected capture"]
+        assert len(none) == 44 and (none.n_attacks == 0).all()
+        assert not none.claimed.any(), f"{none.claimed.sum()} rows claimed with no attack"
+        assert not t.holds.any()
+
+
 def test_sensitivity_rows():
     own, control, device, capture = strong(True)
     values = {name: own for name in ("X", "Z", "W", "E")} | {f"C{name}": control for name in ("X", "Z", "W", "E")}
