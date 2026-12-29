@@ -12,6 +12,7 @@ from iomt.experiments import stats_inputs as SI
 from iomt.paths import REPO_ROOT
 from iomt.validity import run_length_k as K
 
+CPU = "Intel(R) Core(TM) i7-14650HX"      # the machine of A10 section f
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
 
 
@@ -59,7 +60,7 @@ def hand_tables(cfg):
                          "matched": not (selector == "mi" and ((k == 6 and name == "x2") or (k == 9 and name != "y1")))}
                         for name, (family, device, delay, full) in attacks.items()
                         for detector in ("conformal_e", "cusum") for selector in selectors for k in ks if k < 39])
-    #          device: (alarms, blocks) at k < 39, then at k = 39
+    #          device: (alarms, blocks) at k < 39, then at k = 39. At k < 39, each selector and family scales the alarms.
     counts = {"a": ((10, 3600), (20, 3600)), "b": ((30, 1800), (20, 3600)), "c": ((999, 3600), (999, 3600))}
     arms = [("none", "none", 39)] + [(s, f, k) for s in selectors for f in ("recon", "arp_spoofing")
                                      for k in ks if k < 39]
@@ -67,6 +68,8 @@ def hand_tables(cfg):
     for device, (low, full) in counts.items():
         for selector, family, k in arms:
             alarms, blocks = full if k == 39 else low
+            if k < 39:
+                alarms *= (selectors.index(selector) + 1) * (7 if family == "arp_spoofing" else 1)
             for seed in P.require(cfg, "selection.seeds"):
                 row = {"device_id": device, "detector": "conformal_e", "selector": selector,
                        "held_out_family": family, "k": k, "seed": seed, "threshold_mode": "calibrated",
@@ -88,17 +91,18 @@ def test_points_by_hand():
     assert len(out) == len(P.require(cfg, "selection.selectors")) * len(ks) == 35
     assert set(out.family) == {"recon"}
     row = out.set_index(["selector", "k"])
-    for selector in P.require(cfg, "selection.selectors"):
+    for i, selector in enumerate(P.require(cfg, "selection.selectors"), 1):
         t = row.loc[selector]
         assert t.latency_ms.tolist() == [float(k) for k in t.index]
         # the one k = 39 arm: (20 + 20) alarms in 20 h
         assert (t.median_delay_s[39], t.false_alarms_per_hour[39], t.devices[39]) == (15, pytest.approx(2.0), "a;b")
         if selector == "mi":
             continue
-        assert t.median_delay_s[12] == 162 and t.false_alarms_per_hour[12] == pytest.approx(40 / 15)
+        assert t.median_delay_s[12] == 162 and t.false_alarms_per_hour[12] == pytest.approx(i * 40 / 15)
         assert t.on_front.tolist() == [k in (39, 6) for k in t.index]
     assert row.median_delay_s["mi", 6] == 106 and row.devices["mi", 6] == "a"          # only the matched attack
-    assert row.false_alarms_per_hour["mi", 6] == pytest.approx(1.0)
+    i_mi = P.require(cfg, "selection.selectors").index("mi") + 1
+    assert row.false_alarms_per_hour["mi", 6] == pytest.approx(i_mi)
     blank = row.loc["mi", 9]
     assert np.isnan(blank.median_delay_s) and np.isnan(blank.false_alarms_per_hour) and pd.isna(blank.on_front)
     assert blank.n_attacks == 0 and blank.latency_ms == 9
@@ -117,9 +121,12 @@ def commit(root, *paths):
     W.git(root, "commit", "-q", "--allow-empty", "-m", "x")
 
 
+CODE = (DP.LATENCY, "src/iomt/detectors/score.py", "src/iomt/streams/load.py")    # stand-ins for the timed code
+
+
 def timing_csv(root, ks, latency_ms):
     """latency.csv of the present HEAD."""
-    table = pd.DataFrame({"k": ks, "latency_ms": latency_ms, "cpu": "cpu x", "run_date": "2027-01-02",
+    table = pd.DataFrame({"k": ks, "reps": 200, "latency_ms": latency_ms, "cpu": CPU, "run_date": "2027-01-02",
                           "git_sha": W.git(root, "rev-parse", "HEAD"), "protocol_sha256": P.sha256()})
     put(root, DP.LATENCY_CSV, table.to_csv(index=False))
 
@@ -128,7 +135,8 @@ def timing_csv(root, ks, latency_ms):
 def tiny(tmp_path, monkeypatch):
     W.git(tmp_path, "init", "-q")
     W.git(tmp_path, "config", "core.autocrlf", "true")
-    put(tmp_path, DP.LATENCY, "x = 1\n")
+    for path in CODE:
+        put(tmp_path, path, "x = 1\n")
     commit(tmp_path)
     ks = P.require(P.load(), "selection.k_grid")
     timing_csv(tmp_path, ks, [1.0] * len(ks))
@@ -168,9 +176,16 @@ def never_committed(root):
     W.git(root, "commit", "-q", "-m", "y")
 
 
-def new_latency_code(root):
-    put(root, DP.LATENCY, "x = 2\n")
-    commit(root)
+def new_code(path):
+    def change(root):
+        put(root, path, "x = 2\n")
+        commit(root, "src")
+    return change
+
+
+def new_detector_file(root):
+    put(root, "src/iomt/detectors/new.py", "x = 1\n")
+    commit(root, "src")
 
 
 ROWS = "latency.csv: not exactly one row for each k"
@@ -190,7 +205,14 @@ STOPS = {
     "no git_sha column": (edit(lambda t: t.drop(columns="git_sha")), "latency.csv: not exactly one git_sha"),
     "unknown commit": (value("git_sha", "h" * 40, slice(None)), "git_sha h{40} is not a commit in the history"),
     "a name, not a SHA": (value("git_sha", "HEAD", slice(None)), "git_sha HEAD is not a commit in the history"),
-    "latency.py changed": (new_latency_code, "latency.py changed since the commit of latency.csv"),
+    **{f"{path} changed": (new_code(path), f"{path.removesuffix('/score.py')} changed since the commit of latency.csv")
+       for path in CODE},
+    "a new detector file": (new_detector_file, "src/iomt/detectors changed since the commit of latency.csv"),
+    "another machine": (value("cpu", "Intel(R) Core(TM) i5-1240P", slice(None)), "latency.csv: not the machine of A10"),
+    **{f"latency_ms {bad}": (value("latency_ms", bad), "latency.csv: latency_ms must be a positive number")
+       for bad in (None, "inf", "0", "-1.5")},
+    "other reps": (value("reps", "199"), "latency.csv: reps is not 200"),
+    "blank reps": (value("reps", None), "latency.csv: reps is not 200"),
 }
 
 
@@ -237,6 +259,8 @@ def built(tmp_path_factory):
     W.commit(root)
     for path in (DP.MODULE, DP.LATENCY, SI.STATS):
         put(root, path, (REPO_ROOT / path).read_text(encoding="utf-8"))
+    for path in CODE[1:]:
+        put(root, path, "x = 1\n")
     commit(root, "src")
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10,
             "git_sha": W.git(root, "rev-parse", "HEAD")}
@@ -289,7 +313,7 @@ def test_the_command_writes_the_table_once(world):
 
 @pytest.mark.parametrize("change, message", [
     (lambda r: changelog(r, "Statistics code"), "exactly one Deployment Pareto code row"),
-    (new_latency_code, "latency.py changed since the commit of latency.csv"),
+    (new_code(DP.LATENCY), "latency.py changed since the commit of latency.csv"),
 ])
 def test_the_command_stops_and_writes_no_table(world, change, message):
     change(world)

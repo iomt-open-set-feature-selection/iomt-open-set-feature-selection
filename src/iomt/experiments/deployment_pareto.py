@@ -7,9 +7,13 @@ The false alarm rate is from run_length_k.csv, on the devices of these attacks. 
 on_front compares the k values of one selector. A k without a matched attack has blank cells and is not compared.
 The table is descriptive: there is no test and no figure.
 
+The match of attacks is for each k (A10), so the k values of one selector can have different attacks.
+Thus a k on the front is not always faster on the attacks that two k values share.
+
 Before it writes, the command makes these checks. The guard of stats_inputs passes, with a signed
-"Deployment Pareto code," row. latency.csv is committed and has one row for each k. It has one CPU, the current
-protocol hash and one git_sha from the history of HEAD. latency.py did not change since that commit.
+"Deployment Pareto code," row. latency.csv is committed and has one row for each k. It has one CPU, which is the CPU
+of A10, the current protocol hash and one git_sha from the history of HEAD. Each latency is a positive number from
+200 rounds. latency.py, the detectors and load.py did not change since that commit.
 If one check fails, the command stops.
 """
 from __future__ import annotations
@@ -29,6 +33,8 @@ from iomt.validity import run_length_k as K
 
 MODULE = "src/iomt/experiments/deployment_pareto.py"
 LATENCY = "src/iomt/experiments/latency.py"
+TIMED = (LATENCY, "src/iomt/detectors", "src/iomt/streams/load.py")      # must not change after the timing
+MACHINE = "i7-14650HX"      # A10 section f
 LATENCY_CSV = "results/aggregated/latency.csv"
 OUT = "results/aggregated/deployment_pareto.csv"
 
@@ -43,6 +49,12 @@ def latency_table(tags: dict, cfg) -> pd.DataFrame:
     # nunique leaves out a blank
     if table.cpu.isna().any() or table.cpu.nunique() != 1:
         raise SystemExit(f"{LATENCY_CSV}: not exactly one CPU")
+    if MACHINE not in table.cpu.iloc[0]:
+        raise SystemExit(f"{LATENCY_CSV}: not the machine of A10 ({MACHINE})")
+    if not (np.isfinite(table.latency_ms) & (table.latency_ms > 0)).all():
+        raise SystemExit(f"{LATENCY_CSV}: latency_ms must be a positive number")
+    if set(table.reps) != {latency.REPS}:
+        raise SystemExit(f"{LATENCY_CSV}: reps is not {latency.REPS}")
     if "protocol_sha256" not in table or set(table.protocol_sha256) != {tags["protocol_sha256"]}:
         raise SystemExit(f"{LATENCY_CSV}: protocol_sha256 is not the current one")
     if "git_sha" not in table or table.git_sha.isna().any() or table.git_sha.nunique() != 1:
@@ -50,8 +62,9 @@ def latency_table(tags: dict, cfg) -> pd.DataFrame:
     made = table.git_sha.iloc[0]
     if made not in K._git("rev-list", rev).split():
         raise SystemExit(f"{LATENCY_CSV}: git_sha {made} is not a commit in the history of HEAD")
-    if K._head(made, LATENCY) != K._head(rev, LATENCY):
-        raise SystemExit(f"{LATENCY} changed since the commit of latency.csv: time it again")
+    for path in TIMED:
+        if K._git("rev-parse", f"{made}:{path}") != K._git("rev-parse", f"{rev}:{path}"):
+            raise SystemExit(f"{path} changed since the commit of latency.csv: time it again")
     return table
 
 

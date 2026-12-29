@@ -28,6 +28,7 @@ BLOCK_WINDOWS = 10
 # The detector copies its reference bag on every call, so the bag size is part of the latency.
 REF_BLOCKS = 5749     # median over devices of the benign reference part, in blocks (A10_benign_windows_index.csv)
 WARMUP = 5            # rounds left out of the sample before the timed ones
+REPS = 200            # timed rounds of a run for the record
 COLUMNS = ["delay_s", "latency_ms", "false_alarms_per_hour"]
 
 
@@ -80,7 +81,7 @@ def cpu_name() -> str:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="CPU latency per block and k (amendment A10 section f)")
-    ap.add_argument("--reps", type=int, default=200)
+    ap.add_argument("--reps", type=int, default=REPS)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     cpu, today = cpu_name(), date.today().isoformat()
