@@ -18,7 +18,10 @@ STATS = "src/iomt/analysis/stats.py"
 def guard(module: str, row: str, outputs, inputs=()) -> dict:
     """Stop unless a real run is allowed; return the tags of this run.
 
-    module and row: the file of the command and the name of its CHANGELOG row. inputs: its other committed tables.
+    module and row: the file of the command and the name of its CHANGELOG row.
+    outputs: its tables. The command must write the last one last. That file on disk stops a second run.
+    inputs: its other committed tables. Each one needs all four tags: protocol_sha256, plan_sha256, a10_sha256
+    and git_sha.
     All paths are relative to the repository root."""
     tags = D.guard()
     rev = tags["git_sha"]
@@ -39,16 +42,21 @@ def guard(module: str, row: str, outputs, inputs=()) -> dict:
             raise SystemExit(f"{path}: not exactly one git_sha")
         made[path] = table.git_sha.iloc[0]
     S.check_delays(rev, made[DELAY_CSV])
-    rho = made[RHO_CSV]
-    if rho not in K._git("rev-list", rev).split():
-        raise SystemExit(f"{RHO_CSV}: git_sha {rho} is not a commit in the history of HEAD")
-    other = [path.split("/")[-1] for path in S.INPUTS if K._head(rho, path) != K._head(rev, path)]
+    history = K._git("rev-list", rev).split()
+    for path in (RHO_CSV, *inputs):
+        if made[path] not in history:
+            raise SystemExit(f"{path}: git_sha {made[path]} is not a commit in the history of HEAD")
+    other = [path.split("/")[-1] for path in (*S.INPUTS, STATS)
+             if K._head(made[RHO_CSV], path) != K._head(rev, path)]
     if other:
         raise SystemExit(f"{RHO_CSV} was not made from {' and '.join(other)} at HEAD: "
                          "do not repeat a run, see RUNBOOK.md")
     for path in outputs:
         if K._head(rev, path) is not None:
             raise SystemExit(f"{path} is at HEAD: a repeat needs a new dated amendment")
+    # only the last one: an earlier output alone is an interrupted run, which may resume
+    if (K.REPO_ROOT / outputs[-1]).exists():
+        raise SystemExit(f"{outputs[-1]} exists: a repeat needs a new dated amendment")
     return tags
 
 

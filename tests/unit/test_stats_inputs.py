@@ -49,19 +49,21 @@ def changelog(root, *rows):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """The smallest repository that passes. As in a real run: per-k tables, then delay.csv, then stats_rho.csv."""
+    """The smallest repository that passes.
+
+    As in a real run: the per-k tables and the signed code first, then delay.csv, then stats_rho.csv."""
     for path in (D.RQ6, D.AUDIT_CSV, D.PAIRS_CSV, D.FEATURE_INDEX, D.BENIGN_INDEX, D.ATTACKS_CSV):
         put(tmp_path, path, "x\n1\n")
     W.git(tmp_path, "init", "-q")
     W.git(tmp_path, "config", "core.autocrlf", "true")
-    commit(tmp_path)
+    put(tmp_path, MODULE, "x = 1\n")
+    put(tmp_path, SI.STATS, "x = 2\n")
+    changelog(tmp_path, row(tmp_path, OWN), row(tmp_path, STATISTICS))
     table(tmp_path, SI.DELAY_CSV)
     commit(tmp_path)
     table(tmp_path, SI.RHO_CSV)
     table(tmp_path, EXTRA)
-    put(tmp_path, MODULE, "x = 1\n")
-    put(tmp_path, SI.STATS, "x = 2\n")
-    changelog(tmp_path, row(tmp_path, OWN), row(tmp_path, STATISTICS))
+    commit(tmp_path)
     W.patch(monkeypatch, tmp_path)
     monkeypatch.setattr(K, "CHANGELOG", tmp_path / "protocol" / "CHANGELOG.md")
     return tmp_path
@@ -123,6 +125,12 @@ def only_at_head(path):
     return change
 
 
+def new_statistics_code(root):
+    """stats.py changes after stats_rho.csv, and its row gets the new hash."""
+    put(root, SI.STATS, "x = 3\n")
+    changelog(root, row(root, OWN), row(root, STATISTICS))
+
+
 def name(path):
     return path.split("/")[-1]
 
@@ -157,6 +165,11 @@ GUARDS = {
                                          "stats_rho.csv was not made from delay.csv at HEAD"),
     "statistics of an older attacks.csv": (changed(D.ATTACKS_CSV),
                                            "stats_rho.csv was not made from attacks.csv at HEAD"),
+    "statistics of an older stats.py": (new_statistics_code, "stats_rho.csv was not made from stats.py at HEAD"),
+    "input of an unknown commit": (cells(EXTRA, "git_sha", "h" * 40, slice(None)),
+                                   "delay_reference.csv: git_sha h{40} is not a commit in the history"),
+    "last output on disk": (lambda r: put(r, OUTPUTS[-1], "x\n"),
+                            f"{name(OUTPUTS[-1])} exists: a repeat needs a new dated amendment"),
     **{f"{name(p)} at HEAD": (only_at_head(p), f"{name(p)} is at HEAD: a repeat needs a new dated amendment")
        for p in OUTPUTS},
 }
@@ -171,6 +184,11 @@ def test_the_guard_stops(world, case):
 
 
 def test_a_valid_world_passes_the_guard(world):
+    assert guard() == D.guard()
+
+
+def test_an_earlier_output_on_disk_does_not_stop(world):
+    put(world, OUTPUTS[0], "x\n")                                                # an interrupted run resumes
     assert guard() == D.guard()
 
 
