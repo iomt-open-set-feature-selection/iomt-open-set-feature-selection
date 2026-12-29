@@ -70,7 +70,7 @@ def load_test(cfg) -> pd.DataFrame:
 def cells(cfg) -> list[tuple]:
     """(selector, held-out family, k, features in protocol order) of every accuracy row."""
     rankings = {(r["selector"], r["held_out_family"]): r["ranking"] for r in K.load_rankings(cfg)}
-    return [(s, f, k, tuple(features_for(cfg) if k == K.K_FULL else K.subset(rankings[s, f], k, cfg)))
+    return [(s, f, k, tuple(K.subset(rankings[s, f], k, cfg)))
             for s, f, k in product(P.require(cfg, "selection.selectors"), K.families(cfg),
                                    P.require(cfg, "selection.k_grid"))]
 
@@ -117,7 +117,8 @@ def accuracies(cfg, train: pd.DataFrame, test: pd.DataFrame, tags: dict, folder)
 
 
 def _spearman(x: pd.Series, y: pd.Series) -> float:
-    if y.isna().any() or x.nunique() < 2 or y.nunique() < 2:
+    """NaN for a constant series. A missing median also gives NaN, because scipy passes it on."""
+    if x.nunique() < 2 or y.nunique() < 2:
         return np.nan
     return float(spearmanr(x, y).statistic)
 
