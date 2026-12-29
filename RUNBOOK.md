@@ -309,7 +309,7 @@ Stops and recovery:
 
 Run this step only if the CHANGELOG row for the decision on A9 section 8(e) says yes. The Change cell of that row must not start with `Contiguous check code,`.
 
-The `Contiguous check code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives the SHA-256 of `src/iomt/experiments/contiguous_check.py`.
+The `Contiguous check code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/contiguous_check.py`.
 
 Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`. Do not commit while this step runs.
 
@@ -325,6 +325,7 @@ Stops and recovery:
 
 - A stopped run: run the command again at the same commit. It does not repeat the saved passes or delays. After a new commit, it computes all of them again.
 - A message about the `Contiguous check code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
 - `is not committed at HEAD`: commit the file that the message names.
 - `results/aggregated/stats_rho.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
   - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
