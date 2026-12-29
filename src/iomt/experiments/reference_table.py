@@ -4,11 +4,11 @@
 
 Held-out family recon, seed 0, conformal_e, recon attacks. A pair is matched if it passes A9 section 5 on the seed 0
 values. n_draws_smaller counts the draws with a median rho strictly smaller than that of the selector, after rounding to
-12 decimals. A draw without a pair is not counted. The table is descriptive: there is no test.
+12 decimals. It does not count a draw without a pair. The table is descriptive: there is no test.
 
 The command stops unless these points hold:
 - stats_inputs.guard passes, with delay_reference.csv as an input;
-- delay_reference.csv was made from the per-k tables at HEAD;
+- the per-k tables at the git_sha of delay_reference.csv equal those at HEAD;
 - its k = 39 delays of seed 0 equal those of delay.csv;
 - all 121 reference passes are on disk and unchanged.
 """
@@ -36,7 +36,7 @@ REFERENCE_CSV = "results/aggregated/delay_reference.csv"
 OUT = "results/aggregated/reference_subsets.csv"
 CELL_COLUMNS = ("n_admitted", "n_censored_both", "n", "ratio_median")
 ARM_COLUMNS = ["delay_s", "detected_within_horizon", "censoring_value_s", "delay_origin_t", "attacker_active_s",
-               "observable_s"]     # what attack_rho reads of a delay row
+               "observable_s"]     # the values that attack_rho reads of a delay row
 
 
 def guard() -> dict:
@@ -84,7 +84,7 @@ def seed_0_pairs(audit: pd.DataFrame, reference: list, cfg) -> pd.DataFrame:
 
 
 def _rho(cfg, delays, pairs, attacks, names: list, ks: list) -> pd.DataFrame:
-    """attack_rho of these selectors. It takes only the full grid of its cfg, so both are cut to the same units."""
+    """attack_rho of these selectors. It takes only the full grid of its cfg, so this cuts both to the same units."""
     small = copy.deepcopy(cfg)
     small["selection"] |= {"seeds": [SEED], "selectors": names, "k_grid": [K.K_FULL, *ks]}
     small["detectors"]["names"] = [DETECTOR]
