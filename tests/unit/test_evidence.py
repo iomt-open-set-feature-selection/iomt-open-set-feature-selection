@@ -7,6 +7,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from unittest import mock
@@ -526,13 +527,16 @@ def test_an_evidence_table_at_head_stops_a_repeat_and_one_on_disk_does_not(world
     table.write_bytes(b"cut")
     E.run(W.test_cfg(), jobs=1)                                             # only on disk: the rerun repairs it
     assert table.read_bytes() != b"cut"
-    W.commit(world)
     shutil.rmtree(world / "results" / "raw" / "evidence")
     done = []
     spy(monkeypatch, D, "fit_score", done)
     spy(monkeypatch, E, "run_unit", done)
-    with pytest.raises(SystemExit, match=r"evidence_\w+\.csv is at HEAD: a repeat needs a new dated amendment"):
-        E.run(W.test_cfg(), jobs=1)
+    for name in OUTPUTS:                                                    # only this table is at HEAD
+        W.git(world, "add", f"results/aggregated/{name}")
+        W.git(world, "commit", "-q", "-m", "x")
+        with pytest.raises(SystemExit, match=f"{re.escape(name)} is at HEAD: a repeat needs a new dated amendment"):
+            E.run(W.test_cfg(), jobs=1)
+        W.git(world, "reset", "-q", "HEAD~1")
     assert done == [] and not (world / "results" / "raw" / "evidence").exists()
 
 
