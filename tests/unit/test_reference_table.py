@@ -41,19 +41,30 @@ def attack_table(names):
                           "first_attacker_packet_after_capture_start_s": 0.5} for a, family in names])
 
 
+def factor(cfg, selector, k):
+    """Each unit has its own delays at k: those of DELAYS times this. At most 22, so no matched delay is censored."""
+    if selector == "number_only":
+        return 0.5
+    j = cfg["selection"]["k_grid"].index(k)                              # 39 is first, so 30 has j = 1
+    if selector.startswith("draw_"):
+        return int(selector[5:]) + 0.25 * (j - 1)
+    return 1 + 3 * cfg["selection"]["selectors"].index(selector) + 0.5 * (j - 1)
+
+
 def by_hand(cfg):
-    """(delays, reference, pairs, attacks) for every unit of the table; each unit has the DELAYS."""
+    """(delays, reference, pairs, attacks) for every unit of the table."""
     ks = [k for k in cfg["selection"]["k_grid"] if k < 39]
     selectors = cfg["selection"]["selectors"]
     draws = [(s, k) for s in D.REFERENCE_INDEX if s != "number_only" for k in ks] + [("number_only", 1)]
     mine = list(product(selectors, ks))
     full = [delay_row(a, "none", 39, d) for a, (_, d) in DELAYS.items()]
-    delays = full + [delay_row(a, s, k, d) for s, k in mine for a, (d, _) in DELAYS.items()]
+    low = lambda s, k: [delay_row(a, s, k, d and d * factor(cfg, s, k)) for a, (d, _) in DELAYS.items()]
+    delays = full + [row for s, k in mine for row in low(s, k)]
     # rows that must not enter: another seed, another detector, another family
     delays += [delay_row(a, s, k, 7.0, seed=1) for s, k in [*mine, ("none", 39)] for a in DELAYS]
     delays += [delay_row(a, s, k, 7.0, detector="cusum") for s, k in [*mine, ("none", 39)] for a in DELAYS]
     delays += [delay_row("y1", s, k, 7.0, family="arp_spoofing") for s, k in [*mine, ("none", 39)]]
-    reference = full + [delay_row(a, s, k, d) for s, k in draws for a, (d, _) in DELAYS.items()]
+    reference = full + [row for s, k in draws for row in low(s, k)]
     reference.append(delay_row("y1", "none", 39, 7.0, family="arp_spoofing"))
     pairs = []
     for (selector, k), attack in product(mine + draws, DELAYS):
@@ -75,10 +86,14 @@ def test_the_151_rows_by_hand(cfg):
     draws = [f"draw_{d:02d}" for d in range(1, 21)]
     assert list(zip(out.selector, out.k)) == [*product(cfg["selection"]["selectors"], ks), *product(draws, ks),
                                               ("number_only", 1)]
-    # ratios 1, 2 and 8; x4 is unmatched; x5 is censored in both arms and dropped
-    assert (out[CELL] == [4, 1, 3, 2.0]).all().all()
+    # ratios 1, 2 and 8 times the factor of the unit; x4 is unmatched; x5 is censored in both arms and dropped
+    assert (out[CELL[:3]] == [4, 1, 3]).all().all()
+    assert out.ratio_median.tolist() == [2 * factor(cfg, s, k) for s, k in zip(out.selector, out.k)]
     mine = out.selector.isin(cfg["selection"]["selectors"])
-    assert (out[mine].n_draws_smaller == 0).all() and (out[mine].n_draws_with_value == 20).all()
+    assert (out[mine].n_draws_with_value == 20).all()
+    # the third selector has median 14 at k = 30; the draws have 2, 4, ..., 40, so six are smaller and one is equal
+    third = out[(out.selector == cfg["selection"]["selectors"][2]) & (out.k == 30)]
+    assert third[["ratio_median", "n_draws_smaller"]].values.tolist() == [[14.0, 6]]
     assert out[~mine][COUNTS].isna().all().all()
 
 
