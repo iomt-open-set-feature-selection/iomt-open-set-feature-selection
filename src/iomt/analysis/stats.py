@@ -629,6 +629,7 @@ def run(n_boot=N_BOOT, jobs=4) -> None:
     plan = K.plan_sha(rev)
     K.check_ready(rev, True)            # src, protocol, the pinned rankings, results/audit and results/stage1
     a10 = K.require_signed(rev)
+    K._signed_sha(rev, K._head(rev, "src/iomt/analysis/stats.py"), "Statistics code")
     for rel in (*INPUTS, SPLICE):
         K.require_committed(rev, K.REPO_ROOT / rel)
     K.check_rq6(rev, a10, K.REPO_ROOT / K.RQ6, K.REPO_ROOT / INPUTS[1])
