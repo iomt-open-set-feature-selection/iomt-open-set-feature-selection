@@ -295,8 +295,9 @@ Stops and recovery, before the run starts (`guard`):
 - `is not committed at HEAD`, or `uncommitted or untracked`: commit the files, or remove your local change.
 - `assume-unchanged or skip-worktree`: remove this flag with `git update-index`.
 - `evidence_rules.md missing at HEAD`, or `stats.py missing at HEAD`: merge `main` into the run branch.
-- `row is not approved`: get the signature of A and B. Then commit.
-- `needs exactly one ... row`: A and B correct the rows in `protocol/CHANGELOG.md`.
+- `row is not approved` or `needs exactly one ... row`, not for `A10 evidence rules`: A and B correct and sign it. Commit.
+- The same messages for `A10 evidence rules`: restore the row that the commit of the saved passes holds.
+- If that commit holds no signed `A10 evidence rules` row, leave this analysis out (rules, section 1).
 - `must hold exactly one hash`, evidence rules: restore the signed rules file. Do not sign a new hash after step 4 starts.
 - `must hold exactly one hash`, statistics code: restore the signed `stats.py`. A change to it needs a new signature.
 - A different message about A9, A10, the protocol or the rankings: see step 1.
