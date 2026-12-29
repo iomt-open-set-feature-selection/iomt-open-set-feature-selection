@@ -85,7 +85,8 @@ Do not use a GPU for these runs. A GPU forest gives other numbers, and gate 5 is
 5. If A10 keeps the RQ1 prediction: B writes the estimator code, A reviews it, and B commits it. A CHANGELOG row of its own gives its commit SHA. A10 names this row.
 6. Add three rows to `protocol/CHANGELOG.md`. The Change cells start with `A10 splice rule,`, `A10,` and `A10 harm rules,`. They give the SHA-256 of the splice rule file, of A10 and of `protocol/harm_rules.md`. Each cell has only one hash. Get each hash with `python -c "from iomt import protocol as P; print(P.sha256('../protocol/<file>'))"`.
 7. A and B sign the rows. The "Approved by" cell has pull request numbers, for example `A, B (A: PR #8; B: PR #8)`. The rows for the saved passes and the resume of `run_length_k` also need this form. Their Change cells must not start with `A9,` or `A10,`.
-8. Commit all files. Merge the A10 pull request (PR #8).
+8. For the evidence analysis (step 8g), add a row that starts with `A10 evidence rules,`. It gives the SHA-256 of `protocol/evidence_rules.md`. A and B sign it before step 4 starts. A later signature is too late for this analysis.
+9. Commit all files. Merge the A10 pull request (PR #8).
 
 Check the signature on `main` after PR #8 is merged. `check_ready` alone does not read A10, so run all three checks:
 
@@ -97,6 +98,12 @@ After the rankings and the pin are merged, also check the pin:
 
 ```
 python -c "from iomt.validity import run_length_k as K; K.check_ready(K._git('rev-parse', 'HEAD'), True); print('pinned')"
+```
+
+If the evidence analysis runs, also check its row. Do this before step 4:
+
+```
+python -c "from iomt.analysis import evidence as E; from iomt.validity import run_length_k as K; rev = K._git('rev-parse', 'HEAD'); K._signed_sha(rev, K._head(rev, E.RULES), E.ROW); print('evidence rules signed')"
 ```
 
 The harm row can also come later, in its own pull request, but before any harm count and by 31 December 2026. If it is not signed by then, do not run step 11. The delays do not wait.
@@ -255,7 +262,7 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 ### Step 8b. Statistics
 
 1. The statistics code is reviewed and tested on a synthetic `delay.csv`.
-2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit, and says which results were already open. Do not put this row on the run branch.
+2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit and the SHA-256 of `src/iomt/analysis/stats.py`. It says which results were already open. Do not put this row on the run branch.
 3. A and B sign the row. Merge the pull request with a merge commit.
 4. When step 8 is finished, merge `main` into the run branch.
 5. Now you can open and push the delay tables. Run:
@@ -277,6 +284,7 @@ Before this step:
 - A and B signed the row `A10 evidence rules,` before step 4 started. The commit of the saved passes holds this row.
 - Step 8b is done. The run branch has the code of this step and `stats.py`.
 - The row `Statistics code,` also gives the SHA-256 of `src/iomt/analysis/stats.py`. A and B signed it.
+- A row of its own gives the commit and the SHA-256 of `src/iomt/analysis/evidence.py`. Its Change cell starts with `Evidence code,`. A and B signed it. The program does not check this row.
 
 ```
 python -m iomt.analysis.evidence --jobs N
@@ -284,7 +292,7 @@ python -m iomt.analysis.evidence --jobs N
 
 `--jobs N` runs the passes in N processes. The default is 4. N does not change the tables.
 
-Commit: `evidence_attacks.csv`, `evidence_tests.csv` and `evidence_sensitivity.csv` in `results/aggregated/`.
+Commit: `evidence_attacks.csv`, `evidence_tests.csv` and `evidence_sensitivity.csv` in `results/aggregated/`. Commit them before you open them. The program stops a second run only after this commit.
 
 A claim of a loss above 20% stays in the results section only. Print the known limit beside it (`protocol/evidence_rules.md`, sections 5 and 10).
 
@@ -292,16 +300,16 @@ A repeat needs a new dated amendment, also after a full reset.
 
 Stops and recovery, before the run starts (`guard`):
 
-- `is not committed at HEAD`, or `uncommitted or untracked`: commit the files, or remove your local change.
+- `is not committed at HEAD`, or `uncommitted or untracked`: restore a file that an earlier step committed, with `git checkout -- <file>`. Do not commit a changed result table.
 - `assume-unchanged or skip-worktree`: remove this flag with `git update-index`.
 - `evidence_rules.md missing at HEAD`, or `stats.py missing at HEAD`: merge `main` into the run branch.
-- `row is not approved` or `needs exactly one ... row`, not for `A10 evidence rules`: A and B correct and sign it. Commit.
+- `row is not approved` or `needs exactly one ... row`, not for `A10 evidence rules`: A and B correct and sign the row. For `Statistics code`, do this on `main`. Then merge `main` into the run branch.
 - The same messages for `A10 evidence rules`: restore the row that the commit of the saved passes holds.
 - If that commit holds no signed `A10 evidence rules` row, leave this analysis out (rules, section 1).
 - `must hold exactly one hash`, evidence rules: restore the signed rules file. Do not sign a new hash after step 4 starts.
 - `must hold exactly one hash`, statistics code: restore the signed `stats.py`. A change to it needs a new signature.
-- A different message about A9, A10, the protocol or the rankings: see step 1.
-- `is at HEAD: a repeat needs a new dated amendment`: this analysis ran before. Do not remove the tables to run it again.
+- A different message about A9, A10, the protocol or the rankings: restore the signed files. Do not make a new hash or a new pin. A change needs the full reset.
+- `is at HEAD: a repeat needs a new dated amendment`: this analysis ran before. Outside a full reset, do not remove the tables.
 
 Stops and recovery, the signature at the saved passes (`require_signed_before_passes`):
 
@@ -312,7 +320,7 @@ Stops and recovery, the splice check (`rejected_captures`):
 
 - `the M9 splice check is not committed`: commit the JSON of step 3. If step 3 did not run, A and B decide.
 - A message about the `A10 splice rule` row: restore the signed rule, or get the signature of A and B.
-- `not made under this protocol`, `not exactly the groups` or `without a counted recon attack`: do not edit the JSON. A and B decide.
+- `not made under this protocol`, `not exactly the groups` or `without a counted recon attack`: A and B decide. Do not edit the JSON.
 
 To resume:
 
