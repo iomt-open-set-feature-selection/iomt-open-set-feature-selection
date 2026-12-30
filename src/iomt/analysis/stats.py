@@ -243,7 +243,7 @@ def cell(t, threshold, test=True, n_boot=N_BOOT, min_nonzero=0, extras=True) -> 
            "tost_ties_high": ties_high, **dict.fromkeys([*P_COLUMNS, *MIN_P.values()], np.nan)}
     if not (tested_diff or tested_tost):
         return row
-    if n_boot:
+    if n_boot and row["n_devices"] > 1:     # one device: every resample is the same, so no interval
         row["hl_ci_low"], row["hl_ci_high"] = np.exp(hl_interval(d, u.device_id, n_boot))
     if tested_diff:
         row["p_diff"], row["min_p_diff"] = signed_rank(d), attainable_p(d)
