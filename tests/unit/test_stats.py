@@ -114,15 +114,16 @@ def test_hl_interval_equals_plain_resampling():
     assert S.hl_interval(d, devices, 200) == pytest.approx(np.percentile(medians, [5, 95]))
 
 
-@pytest.mark.parametrize("devices, censored, has_interval", [
-    (["a"] * 6, (), False),
-    (["a", "b"] * 3, (), True),
-    (["a"] * 6 + ["b"], (6,), False),       # the attack of b is censored in both arms, so it is dropped
+@pytest.mark.parametrize("devices, num, den, has_interval", [
+    (["a"] * 6, (), (), False),
+    (["a", "b"] * 3, (), (), True),
+    (["a"] * 6 + ["b"], (6,), (), True),    # censored in one arm only, so the attack of b stays
+    (["a"] * 6 + ["b"], (6,), (6,), False),  # the attack of b is censored in both arms, so it is dropped
 ])
-def test_no_hl_interval_for_a_cell_on_one_device(devices, censored, has_interval):
-    t = table([1.1, 1.3, 1.6, 2.0, 2.5, 3.0, 4.0][:len(devices)], censored, censored, devices)
+def test_no_hl_interval_for_a_cell_on_one_device(devices, num, den, has_interval):
+    t = table([1.1, 1.3, 1.6, 2.0, 2.5, 3.0, 4.0][:len(devices)], num, den, devices)
     row = S.cell(t, 0.05 / 30, n_boot=200)
-    assert (row["n_censored_both"], row["n_devices"]) == (len(censored), 2 if has_interval else 1)
+    assert (row["n_censored_both"], row["n_devices"]) == (len(set(num) & set(den)), 2 if has_interval else 1)
     assert np.isfinite([row["hl_ratio"], row["p_diff"], row["p_tost"]]).all()
     assert [np.isfinite(row["hl_ci_low"]), np.isfinite(row["hl_ci_high"])] == [has_interval] * 2
 
