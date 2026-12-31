@@ -34,7 +34,7 @@ def test_kl_s(world, subset, want):
 
 def test_noise_is_removed(world):
     rng, dev, _ = world
-    assert np.mean([kl_s(dev, traffic(rng, 10, (2, 1)), NAMES) for _ in range(2000)]) == pytest.approx(2.5, abs=.1)
+    assert np.mean([kl_s(dev, traffic(rng, 4, (2, 1)), NAMES) for _ in range(4000)]) == pytest.approx(2.5, abs=.1)
 
 
 def test_left_out_features(world):
@@ -55,6 +55,12 @@ def test_cuts(share, main, second, soft):
     dev, attack = rare(share)
     got = [kl_s(dev, attack, ["Telnet"]), kl_s(dev, attack, ["Telnet"], cut=kl.SECOND_CUT), kl_s_soft(dev, attack, ["Telnet"])]
     assert got == pytest.approx([main, second, soft], rel=.05)
+
+
+def test_soft_exact():
+    """s = 1/1000, m = 2, lambda = 0.01. d^2 W^2 = (1 - s) / s * 25 s = 24.975, and the noise term is W^2 / m = 25 s / 2."""
+    dev, attack = rare(1 / 1000)
+    assert kl_s_soft(dev, attack[:2], ["Telnet"]) == pytest.approx(0.5 * (24.975 - 0.0125) / 1.01, rel=1e-9)
 
 
 def test_soft_equals_main_without_rare_features(world):
@@ -121,7 +127,8 @@ def test_from_files_to_prediction(world, tmp_path, monkeypatch):
 
 
 def test_main_to_the_end(tmp_path, monkeypatch):
-    """main() on synthetic files: 31 attacks, two recon rankings and one ranking of another family."""
+    """main() on synthetic files: 31 attacks, two recon rankings and one ranking of another family.
+    Telnet is unusual in 2 of 1,000 benign windows and SMTP in 10. Only the 4 short attacks use them."""
     rng = np.random.default_rng(3)
     names = features_for(P.load())
     rows = []
@@ -129,8 +136,14 @@ def test_main_to_the_end(tmp_path, monkeypatch):
     def save(name, kind, family, shift, n):
         z = rng.normal(size=(n, len(names)))
         z[:, 0] += shift
+        x = pd.DataFrame(np.sign(z) * np.expm1(np.abs(z)), columns=names)
+        x["Telnet"], x["SMTP"] = 0.0, 0.0
+        if kind == "benign":
+            x.loc[:1, "Telnet"] = x.loc[2:11, "SMTP"] = 1.0
+        elif n < 10:
+            x["Telnet"] = x["SMTP"] = 1.0
         path = tmp_path / f"{name}.parquet"
-        pd.DataFrame(np.sign(z) * np.expm1(np.abs(z)), columns=names).assign(t_abs=np.arange(n)).to_parquet(path)
+        x.assign(t_abs=np.arange(n)).to_parquet(path)
         rows.append({"kind": kind, "family": family, "device_id": "cam", "attack_id": name, "file": path.name,
                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "row_start": 0, "row_end": n})
 
@@ -152,9 +165,14 @@ def test_main_to_the_end(tmp_path, monkeypatch):
     assert (out.n_kl_s_all_attacks == 31).all() and (out.loc["first"].n_kl_s == 27).all()
     assert (out.loc["first"].predicted_kl_s < 1.5).all()                # these sets keep the feature that moves
     assert (out.loc["last"].predicted_kl_s > 5).all()                   # these sets lose it
-    assert len(pd.read_csv(tmp_path / "kl_attacks.csv")) == 31 * 13
-    left_out = pd.read_csv(tmp_path / "kl_left_out.csv")
-    assert left_out.n_left_out.tolist() == left_out.n_constant.tolist() == left_out.n_left_out_cut_25.tolist() == [0]
+    table = pd.read_csv(tmp_path / "kl_attacks.csv")
+    assert len(table) == 31 * 13
+    short = table[(table.k == 39) & (table.n_windows == 5)]
+    assert len(short) == 4 and (short.kl_s > short.kl_s_cut_25 + 30).all()          # the second cut also drops SMTP
+    assert (short.kl_s_soft_25 > short.kl_s_cut_25 + 15).all()                      # the soft cut keeps both, about 12 each
+    assert (short.kl_s_soft_25 < short.kl_s - 15).all()
+    left_out = pd.read_csv(tmp_path / "kl_left_out.csv").iloc[0]
+    assert (left_out.n_left_out, left_out.n_constant, left_out.n_left_out_cut_25) == (1, 0, 2)
 
 
 def test_refuses_a_draft(monkeypatch):

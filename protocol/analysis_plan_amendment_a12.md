@@ -1,5 +1,5 @@
 # Analysis plan amendment A12 (RQ2: KL prediction of delay inflation)
-Status: DRAFT for review. Not signed.
+Status: final text. The A12 row of protocol/CHANGELOG.md holds the signatures.
 Owner: B. Signed by: A, B. Applies to CICIoMT2024, held-out family recon.
 
 ## 1. Purpose
@@ -61,8 +61,10 @@ where the benign density is 0.
 (E) A second cut: 1/25 in place of 1/256 in 3.2.
 (F) A soft cut. No feature is left out unless it is constant. If the share s
     of unusual values is below 1/25, d is multiplied by sqrt(s / (1/25)). So
-    the feature counts as if s was 1/25, and there is no jump at a cut. The
-    noise term uses the same factor.
+    the feature counts as if s was 1/25, and there is no jump at a cut. W is
+    the diagonal matrix of the factors (1 for the other features).
+    KL_F = 0.5 * (d_S' W M W d_S - trace(M W R_S W) / m). A negative value
+    becomes 0.
 We also report the number of features left out for each device, at both cuts,
 and the number of constant features.
 
@@ -74,7 +76,8 @@ has the KL of each attack, so the spread over the attacks is visible.
 
 ## 7. Comparison with the measured delays
 For the 30 cells: both predictions beside the measured median rho of
-conformal_e, and the Spearman correlation of each with it. This is
+conformal_e, and the Spearman correlation of each with it. The measured median
+is the sample median of rho over the pairs of the A9 section 7 test. This is
 descriptive, with no p-value, because the cells share attacks and features.
 The 30 cells hold 23 different feature sets.
 - An infinite prediction takes the highest rank. Equal values, also infinite
@@ -100,10 +103,13 @@ The 30 cells hold 23 different feature sets.
 - KL_S depends on lambda. Check (C) shows how much.
 - KL_S jumps at the cut of 3.2. In a synthetic case of A, a feature just below
   the cut gave 0 and just above it 22.6, and KL_score changed only from 2.53
-  to 2.65. One such feature can decide KL_39 / KL_k. If checks (B), (E) and
-  (F) order the cells differently, the paper says that KL_S depends on the cut.
+  to 2.65. One such feature can decide KL_39 / KL_k. We report the Spearman
+  correlation of each check with KL_S over the cells. The main result always
+  uses sections 3 to 5.
 - Check (F) is our own rule, not a published one. Its value 1/25 is also a
   choice. It counts a very rare feature that the detector almost never sees.
+  One jump stays, at a constant feature: in a synthetic case of A, one unusual
+  window in 50,000 moves (F) from 0 to 12.4.
 - The detector counts its blocks from the start of the capture, not from the
   attack. So an attack of 10 windows or more can still hold no full block.
 - The score is fitted and measured on the same benign windows.
@@ -122,11 +128,17 @@ The 30 cells hold 23 different feature sets.
 4. The code runs once. B commits its output on the branch of B, not on
    a/stage-2-runs, because a push of that branch also shows the per-k tables.
    This is after the per-k run ends and before anyone opens the per-k tables.
-If the output is later than that, A10 section b applies.
+5. The comparison of section 7 has no code yet. That code gets its own row
+   that starts with "A12 comparison code,". Both authors sign it before the
+   code runs on real data.
+If the output of step 4 is later than that, A10 section b applies.
 
 ## 10. What we knew when we wrote this text
 Known: all Stage 1 results, with gate 5; the 15 rankings; the number of
 windows of each attack; and, from the CHANGELOG row of 23 December 2026, the
 share of the benign fit windows in which 15 features leave their median (0.01%
 to 3.7%). So we knew that many features are near or below the cuts.
-Not known: any KL on real data, any audit at k < 39, any delay.
+The splice check (M9) of the three recon captures was pushed on 29 December,
+before this text was final. The per-k run was then finished, and nobody had
+opened its tables.
+Not known: any KL on real data, any audit at k < 39, any RQ6 result, any delay.
