@@ -205,7 +205,7 @@ def test_data_lost_after_a_syn_is_lost_from_the_syn_on(tmp_path):
     assert (g["kind"].tolist(), g["ts0"].tolist(), g["ts1"].tolist()) == ([0], [T + 1], [T + 9])
 
 
-@pytest.mark.parametrize("old", [2, 3])        # without t_first; without the gap row of an incomplete message
+@pytest.mark.parametrize("old", [2, 3, 5])     # without t_first; without an incomplete gap row; without SYN on other ports
 def test_a_cache_of_another_format_is_refused_and_parsed_again(tmp_path, old):
     pc = [("a", write(tmp_path / "a.pcap", [frame(T + 1)]), IPS, [DEV_MAC])]
     tags, out = {"protocol_sha256": "p", "git_sha": "g"}, tmp_path / "c"
@@ -836,6 +836,50 @@ def test_h2_copy_from_another_mac_is_no_retransmission():
     assert run_h2(rows, 0, 45) == (True, None)
 
 
+# ---- new connections with the same numbers ----
+
+def S(t, **kw):
+    """The mq arguments of a SYN of the device."""
+    return {"t": t, "seq": 999, "flags": SYN, **kw}
+
+
+def D(t, **kw):
+    """The mq arguments of a data segment of the device."""
+    return {"t": t, "payload": b"zz", "seq": 1000, **kw}
+
+
+@pytest.mark.parametrize("port", [1883, 9999])
+@pytest.mark.parametrize("segments,want", [
+    ([S(1), D(2), S(3)], 1),
+    ([S(1), S(3), D(4)], 0),                                      # no data between
+    ([S(1), D(2), S(3, seq=5000)], 0),                            # another number
+    # the other 4-tuple has data of its own before its first SYN: another device port, address, peer and peer port
+    ([S(1), D(2), D(2.5, sport=40001), S(3, sport=40001)], 0),
+    ([S(1), D(2), D(2.5, src=DEV_IP + 1), S(3, src=DEV_IP + 1)], 0),
+    ([S(1), D(2), D(2.5, dst=BRK_IP + 9), S(3, dst=BRK_IP + 9)], 0),
+    ([S(1), D(2), D(2.5, dport=8884), S(3, dport=8884)], 0),
+    ([S(1), D(2, sport=40001), S(3)], 0),                         # data of another connection
+    ([S(1), D(2), S(3), D(4), S(5)], 2),                          # three connections
+    ([S(1), D(2), S(3), S(4)], 1),                                # repeated after the new start
+    ([S(1), D(2), S(2.5, seq=5000), S(3)], 1),                    # a SYN with another number between
+    ([S(1), D(2), S(3, smac=ATT_MAC)], 0),                        # the SYN of another sender
+    ([S(1), D(2, smac=ATT_MAC), S(3)], 0),                        # the data of another sender
+    ([S(1, payload=b"zz"), S(3, payload=b"zz")], 0),             # a SYN with data, sent twice
+], ids=["data-between", "no-data", "new-number", "new-port", "new-address", "new-peer",
+        "new-peer-port", "data-elsewhere", "three", "repeated", "other-between",
+        "syn-of-another-mac", "data-of-another-mac", "syn-with-data"])
+def test_a_reused_start_is_a_syn_with_the_same_number_after_data(tmp_path, port, segments, want):
+    ips = [DEV_IP, DEV_IP + 1]
+    ev = parsed(tmp_path, [mq(**{"dport": port, **s}) for s in segments], ips)
+    assert H.reused_starts(ev, ips, DEV_MAC).sum() == want
+
+
+def test_reused_starts_take_the_time_order_not_the_file_order(tmp_path):
+    frames = [mq(**S(1)), mq(**S(3)), mq(**D(2))]
+    ev = H.parse_events(write(tmp_path / "a.pcap", frames), IPS, [DEV_MAC])
+    assert ev["ts"][H.reused_starts(ev, IPS, DEV_MAC)].tolist() == [T + 3]
+
+
 # ---- H3 ----
 
 def test_h3_delay_must_exceed_the_reference():
@@ -921,9 +965,12 @@ def test_summarise_counts_ties_twice_and_flags_case_studies():
     rows += [("arp_spoofing", "harm", "H1")] * 4
     df = pd.DataFrame(rows, columns=["family", "status", "first_sign"])
     df["h3_time_s"] = [5.0, None, None, None, 6.0, 7.0, 8.0, None, None, None, None]     # also without a harm point
+    df["h2_reused_starts"] = [1, 0, 2, 0, 0, 0, 3, 5, 0, 0, 0]
     out = H.summarise(df).set_index("family")
     assert out.loc["recon"].to_dict() == {"n_streams": 7, "n_harm": 5, "n_none": 1, "n_not_assessable": 1,
-                                          "first_H1": 4, "first_H2": 5, "h3_signs": 4, "case_study": False}
+                                          "first_H1": 4, "first_H2": 5, "h3_signs": 4,
+                                          "h2_reused_starts": 6, "case_study": False}
+    assert out["h2_reused_starts"].to_dict() == {"arp_spoofing": 5, "malformed_mqtt": 0, "recon": 6}
     assert out.loc["arp_spoofing", "case_study"] and out.loc["malformed_mqtt", "n_streams"] == 0
     assert list(out.index) == ["arp_spoofing", "malformed_mqtt", "recon"]
 
@@ -1390,6 +1437,42 @@ def test_a_resume_stops_if_the_streams_table_on_disk_has_other_bytes(world, monk
     with pytest.raises(SystemExit, match="harm_streams.csv on disk differs from this run"):
         go()
     assert path.read_bytes() == other and not (tmp / "out" / "harm_families.csv").exists()
+
+
+def append(path, frames):
+    """Add records after the last one of a pcap, so that the first record stays."""
+    extra = write(path.with_suffix(".add"), frames).read_bytes()[24:]
+    with open(path, "ab") as f:
+        f.write(extra)
+
+
+def test_run_counts_reused_starts_and_changes_no_sign(world):
+    """The end of each attack is at T + 60. d00: one start at +3, one at the end, one after it. d06: one. d07: two in the
+    benign capture."""
+    go, _, tmp = world
+    go("before")
+
+    def start(t, i):
+        return frame(T + t, seq=999, flags=SYN, src=dev(i)["ip"], smac=dev(i)["mac"])
+
+    pcap = tmp / "data" / "WiFI_and_MQTT" / "attacks" / "PCAP" / "train"
+    append(pcap / "Recon-Port_Scan_train.pcap",
+           [start(1, 0), segment(T + 2, 0, 1000), start(3, 0), segment(T + 59, 0, 1000), start(60, 0),
+            segment(T + 60.5, 0, 1000), start(61, 0), start(1, 6), segment(T + 2, 6, 1000), start(3, 6)])
+    append(pcap / "Benign_train.pcap",
+           [start(-800, 7), segment(T - 799, 7, 1000), start(-798, 7), segment(T - 797, 7, 1000), start(-796, 7)])
+    go("after")
+    old, new = (pd.read_csv(tmp / n / "harm_streams.csv", dtype=str).set_index("device_id") for n in ("before", "after"))
+    assert (old["h2_reused_starts"] == "0").all() and set(old["h2_reused_starts_ref"].dropna()) == {"0"}
+    assert new["h2_reused_starts"][new["h2_reused_starts"] != "0"].to_dict() == {"d00": "2", "d06": "1"}
+    ref = new["h2_reused_starts_ref"].dropna()
+    assert ref[ref != "0"].to_dict() == {"d07": "2"}
+    assert new.index[new["h2_reused_starts_ref"].isna()].tolist() == ["d38"]      # no benign reference
+    signs = ["status", "reason", "harm_s", "first_sign", "signs_apply", "h2_threshold", "h2_n_blocks",
+             *(f"{s}_{k}" for s in ("h1", "h2", "h3") for k in ("applies", "time_s"))]
+    pd.testing.assert_frame_equal(old[signs], new[signs])
+    fam = pd.read_csv(tmp / "after" / "harm_families.csv").set_index("family")
+    assert fam["h2_reused_starts"].to_dict() == {"arp_spoofing": 0, "malformed_mqtt": 0, "recon": 3}
 
 
 def test_signs_apply_lists_a_sign_that_has_no_harm_time(world, monkeypatch):

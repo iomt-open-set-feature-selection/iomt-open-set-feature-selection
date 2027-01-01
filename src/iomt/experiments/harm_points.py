@@ -1,8 +1,8 @@
 """Harm points of the counted attack streams (protocol/harm_rules.md, "rules" below).
 
 Step 1: one streaming pass over each pcap, kept as device events, plus the three event counters. parse_events keeps the frames that belong to a device (the device_mask rule) and adds, per MQTT PUBLISH or PUBACK on
-port 1883, one extra row with payload_len 0 (so a message row is never a TCP segment). A packet row to port 1883 also has a
-mark: SYN, FIN, data that is only whole messages other than PUBLISH, or data that an earlier connection on the port may have
+port 1883, one extra row with payload_len 0 (so a message row is never a TCP segment). Each TCP packet row with the SYN flag
+has the SYN mark. A packet row to port 1883 also has the other marks: FIN, data that is only whole messages other than PUBLISH, or data that an earlier connection on the port may have
 sent (stale: it is not framed).
 Rows are not sorted: the counters sort by (ts, file_order). Cache: data/interim/harm/<capture>.npz.
 
@@ -13,6 +13,11 @@ signed in their own changelog row. It stops before any sign if a capture file is
 delay_origin_t of the feature tables index. The extraction runs once (rules section 7): it stops before any read of a
 capture if one of the two tables is at HEAD or harm_families.csv is on disk. That table is written last: harm_streams.csv
 alone on disk is a run that stopped between the two. The run then computes again and stops unless the bytes are equal.
+
+A limit of H2: the connection is the 4-tuple. A device can connect again with the same 4-tuple and first sequence number.
+Its new data then counts as retransmission, which can give a false H2 sign. harm_streams.csv counts such starts in
+h2_reused_starts (attack capture, up to the end) and h2_reused_starts_ref (benign reference). harm_families.csv has the
+sum of h2_reused_starts. These upper limits change no sign.
 
     python -m iomt.experiments.harm_points [--jobs N] [--force]
 """
@@ -53,7 +58,7 @@ GAP_DTYPE = np.dtype([("ts0", "f8"), ("ts1", "f8"), ("sip", "u4"), ("sport", "u2
                       ("nbytes", "u4"), ("kind", "u1")])
 MQTT_PORT = 1883       # H1 and H3 read only what the device sends to this port
 UNOBSERVED_US = 300_000_000    # a longer stretch without any frame in a capture was not observed
-CACHE_FORMAT = 5               # of the npz; a cache of another format is parsed again, never read
+CACHE_FORMAT = 6               # of the npz; a cache of another format is parsed again, never read
 PUBLISH, PUBACK = 3, 4
 MAX_MSG = 1 << 20      # a longer MQTT message ends framing for that direction
 MAX_PEND = 256         # more held out-of-order segments than this (or MAX_PEND_BYTES) means the missing bytes are lost
@@ -387,6 +392,8 @@ def parse_events(pcap_path, device_ips, device_macs, stats=None):
                 more += len(own)
                 if len(spans) + more > MAX_STREAMS:
                     raise ValueError(f"{pcap_path}: more than {MAX_STREAMS} streams to port {MQTT_PORT}")
+            elif isinstance(l4, dpkt.tcp.TCP) and l4.flags & dpkt.tcp.TH_SYN:
+                mark = SYN_SEGMENT                   # on every port: see reused_starts
             rows.append((ts, fo, eth.type or 0, smac, dmac, ipver, sip, dip, proto, sport, dport, spa, tpa,
                          seq, plen, 0, 0, 0, 0, mark))
             if isinstance(l4, dpkt.tcp.TCP) and MQTT_PORT in (sport, dport):
@@ -472,6 +479,25 @@ def retransmissions(ev, ips, mac):
     # harm_rules section 3, H2: "same connection" is the same 4-tuple
     key = pd.DataFrame({c: ev[c][idx] for c in ("src_ip", "dst_ip", "sport", "dport", "tcp_seq")})
     out[idx[key.duplicated().to_numpy()]] = True
+    return out
+
+
+def reused_starts(ev, ips, mac):
+    """Bool per row: a device SYN with the number of an earlier device SYN on the same 4-tuple, with device data on that 4-tuple
+    after the latest such SYN, in the order (ts, file_order). H2 can take the data that follows for retransmissions. A SYN that
+    only arrives late after data looks the same, so the number is an upper limit. It changes no sign: read it beside the H2
+    count, as a limit of that count."""
+    out = np.zeros(len(ev), dtype=bool)
+    idx = np.flatnonzero(_from_device(ev, ips, mac) & (ev["proto"] == 6) & (ev["sport"] > 0))
+    idx = idx[np.lexsort((ev["file_order"][idx], ev["ts"][idx]))]
+    tuple4 = ["src_ip", "dst_ip", "sport", "dport"]
+    d = pd.DataFrame({c: ev[c][idx] for c in (*tuple4, "tcp_seq")})
+    d["data"] = (ev["payload_len"][idx] > 0).astype(np.int64)
+    d["upto"] = d.groupby(tuple4)["data"].cumsum()     # data segments of the 4-tuple, this row included
+    syn = (ev["mark"][idx] & SYN_SEGMENT) != 0
+    s = d[syn]
+    latest = s.groupby([*tuple4, "tcp_seq"])["upto"].shift()
+    out[idx[syn]] = (s["upto"] - s["data"] > latest).to_numpy()      # false where there is no earlier SYN
     return out
 
 
@@ -668,6 +694,7 @@ def reference(ev, ips, mac, span, silences):
             # benign gaps longer than 3 medians per observed hour; read beside an H1 harm, changes no sign
             "h1_gaps_per_hour": None if median is None or observed <= 0 else long * 3_600_000_000 / observed,
             "h2_n_blocks": len(blocks),
+            "h2_reused_starts": int(reused_starts(ev, ips, mac).sum()),
             "h2_thr": max(H2_FLOOR, int(nearest_rank(counts, PERCENTILE))) if len(blocks) else None,
             "h3_n": len(delays),
             "h3_p999_us": int(nearest_rank(delays, PERCENTILE)) if len(delays) else None}
@@ -829,6 +856,7 @@ def summarise(df):
                      "n_not_assessable": n["not_assessable"],
                      **{f"first_{s}": int(g["first_sign"].str.contains(s).sum()) for s in ("H1", "H2")},
                      "h3_signs": int(g["h3_time_s"].notna().sum()),       # whether or not the stream has a harm point
+                     "h2_reused_starts": int(g["h2_reused_starts"].sum()),       # changes no sign: see reused_starts
                      "case_study": n["harm"] < CASE_STUDY_BELOW})
     return pd.DataFrame(rows)
 
@@ -950,11 +978,14 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
             "h1_median_gap": None if r.get("h1_median_us") is None else r["h1_median_us"] / 1e6, "h1_n": r.get("h1_n"),
             "h1_benign_gaps_per_hour": r.get("h1_gaps_per_hour"), "mqtt_unclear": _hidden(_unclear(ev, ips), onset, end),
             "h2_threshold": r.get("h2_thr"), "h2_n_blocks": r.get("h2_n_blocks"),
+            "h2_reused_starts": int((_us(ev["ts"][reused_starts(ev, ips, mac)]) <= end).sum()),
+            "h2_reused_starts_ref": r.get("h2_reused_starts"),
             "h3_p999": None if r.get("h3_p999_us") is None else r["h3_p999_us"] / 1e6, "h3_n": r.get("h3_n"),
             "mqtt_gaps_window": gaps_win, "mqtt_unframed_window": unframed_win,
             "mqtt_unframed_before_onset": unframed_before, "mqtt_gaps_ref": gaps_ref, "mqtt_unframed_ref": unframed_ref,
             "capture_sha256": meta["tags"]["sha256"], "benign_sha256": bmeta["tags"]["sha256"]})
-    df = pd.DataFrame(rows).astype({c: "Int64" for c in ("h1_n", "h2_threshold", "h2_n_blocks", "h3_n")})
+    df = pd.DataFrame(rows).astype(
+        {c: "Int64" for c in ("h1_n", "h2_threshold", "h2_n_blocks", "h2_reused_starts_ref", "h3_n")})
 
     tags = {"protocol_sha256": psha, "harm_rules_sha256": rules_sha, "git_sha": rev}
     ensure(outdir)
