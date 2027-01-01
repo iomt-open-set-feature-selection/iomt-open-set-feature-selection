@@ -282,7 +282,7 @@ The IAT run (A10 part o) also comes after step 8. See step 8c.
 
 ### Step 8c. IAT check
 
-The `IAT check code,` row in `protocol/CHANGELOG.md` must be signed. It gives the SHA-256 of `src/iomt/experiments/iat_check.py`.
+The `IAT check code,` row in `protocol/CHANGELOG.md` must be signed. It gives the SHA-256 of `src/iomt/experiments/iat_check.py`. The `Primary test code,` row must be signed too.
 
 Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`.
 

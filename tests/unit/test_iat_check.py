@@ -93,6 +93,7 @@ def test_the_selector_index_shares_no_draws():
 
 ROW = ("| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A10 part o). SHA-256 {}. "
        "| y | {} | none |\n")
+PRIMARY_ROW = "| 2027-01-02 | 2 | Primary test code, src/iomt/analysis/primary_test.py. SHA-256 {}. | y | {} | none |\n"
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
 RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10}
 STATS = "src/iomt/analysis/stats.py"
@@ -137,8 +138,7 @@ def built(tmp_path_factory):
     pd.DataFrame([cell, cell | {"analysis": "secondary", "n": 99}]).to_csv(root / I.RQ1_CSV, index=False)
     code = I.__loader__.get_data(I.__file__).decode("utf-8")
     put(root, I.MODULE, code)
-    put(root, "protocol/CHANGELOG.md", HEAD + ROW.format(P.sha256(root / I.MODULE), "A, B"))
-    commit(root)
+    changelog(root)
     return root
 
 
@@ -168,8 +168,11 @@ def world(built, tmp_path, monkeypatch):
 
 # --- 5: the guards ------------------------------------------------------------------------------
 
-def changelog(root, row=None, approved="A, B"):
+def changelog(root, row=None, approved="A, B", primary="A, B"):
+    """The code row and the primary test row; row="" or primary=None leaves one out."""
     text = ROW.format(P.sha256(root / I.MODULE), approved) if row is None else row
+    if primary:
+        text += PRIMARY_ROW.format(P.sha256(root / PRIMARY), primary)
     put(root, "protocol/CHANGELOG.md", HEAD + text)
     commit(root)
 
@@ -178,6 +181,12 @@ def module_changed(root, path=I.MODULE):
     with open(root / path, "a", encoding="utf-8") as f:
         f.write("# later edit\n")
     commit(root)
+
+
+def new_primary_code(root):
+    """primary_test.py changes after stats_rq1.csv, and its row gets the new hash."""
+    module_changed(root, PRIMARY)
+    changelog(root)
 
 
 def never_committed(path):
@@ -221,6 +230,11 @@ GUARDS = {
     "unsigned code row": (lambda r: changelog(r, approved="A"), "not approved by A and B"),
     "module changed after the row": (module_changed, "exactly one hash"),
     "module not committed": (never_committed(I.MODULE), "iat_check.py is not committed"),
+    "primary_test.py not committed": (never_committed(PRIMARY), "primary_test.py is not committed at HEAD"),
+    "no primary test row": (lambda r: changelog(r, primary=None), "exactly one Primary test code row"),
+    "unsigned primary test row": (lambda r: changelog(r, primary="A"), "the Primary test code row is not approved"),
+    "primary_test.py changed after its row": (lambda r: module_changed(r, PRIMARY),
+                                              "the Primary test code row must hold exactly one hash"),
     "statistics row not at HEAD": (never_committed(I.RQ1_CSV), "stats_rq1.csv is not committed"),
     "no statistics row committed": (uncommitted(I.RQ1_CSV), "stats_rq1.csv is not committed"),
     "delays not committed": (uncommitted(I.DELAY_CSV), "delay.csv is not committed"),
@@ -251,7 +265,7 @@ GUARDS = {
                                            "stats_rq1.csv was not made from attacks.csv at HEAD"),
     "statistics of an older stats.py": (lambda r: module_changed(r, STATS),
                                         "stats_rq1.csv was not made from stats.py at HEAD"),
-    "statistics of an older primary_test.py": (lambda r: module_changed(r, PRIMARY),
+    "statistics of an older primary_test.py": (new_primary_code,
                                                "stats_rq1.csv was not made from primary_test.py at HEAD"),
     "statistics of an unknown commit": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40),
                                         "stats_rq1.csv: git_sha h{40} is not a commit in the history of HEAD"),
