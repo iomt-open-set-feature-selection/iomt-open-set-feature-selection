@@ -93,8 +93,10 @@ def run_h3(rows, start, end, silences=(), **kw):
     return rel(H.h3(events(*rows), IPS, ref(**kw), us(start), us(end), list(silences)))
 
 
-def benign(rows, stop=100, silences=()):
-    return H.reference(events(*rows) if isinstance(rows, list) else rows, IPS, DEV_MAC, (T, T + stop), list(silences))
+def benign(rows, stop=100, silences=(), first=0):
+    """The earliest record is at T; first is the time of the first record in the file, from T."""
+    ev = events(*rows) if isinstance(rows, list) else rows
+    return H.reference(ev, IPS, DEV_MAC, (T, T + stop), list(silences), T + first)
 
 
 # ---- onset and end ----
@@ -288,10 +290,21 @@ def test_h2_threshold_floor_is_1_and_blocks_are_full_blocks_with_a_segment():
     assert (r["h2_n_blocks"], r["h2_thr"]) == (101, 7)
 
 
-def test_h2_reference_blocks_start_at_the_earliest_record_of_the_capture():
+def test_h2_reference_blocks_start_at_the_first_record_of_the_file_not_at_the_earliest():
     ev = [tcp(T + 8, 1), tcp(T + 12, 1), tcp(T + 19, 1)]         # from T: 0 and 2 retransmissions; from T + 8: 1 and 1
-    r = benign(ev)
-    assert (r["h2_n_blocks"], r["h2_thr"]) == (2, 2)
+    for first, thr in ((0, 2), (8, 1)):
+        r = benign(ev, first=first)
+        assert (r["h2_n_blocks"], r["h2_thr"]) == (2, thr)
+    assert benign(ev, stop=27.9, first=8)["h2_n_blocks"] == 1                     # [18, 28) is not full
+    assert benign(ev, silences=silent((20, 400)), first=8)["h2_n_blocks"] == 1    # [18, 28) was not observed
+    assert benign([tcp(T + 1, 5)], first=8)["h2_n_blocks"] == 0                   # before the first record: in no block
+    r = benign([tcp(T + 1, 5), tcp(T + 2, 5), *ev], first=8)
+    assert (r["h2_n_blocks"], r["h2_thr"]) == (2, 1)
+
+
+def test_the_observed_hours_start_at_the_earliest_record():
+    rows = [pub(T + t) for t in (*range(11), 13, 14, 24, 25)]     # one long gap
+    assert benign(rows, stop=7200, first=3600)["h1_gaps_per_hour"] == 0.5
 
 
 def test_a_tcp_block_needs_a_device_tcp_segment_with_payload():
@@ -1237,7 +1250,8 @@ def world(repo, tmp_path):
     """40 counted attacks. d00: 25 QoS 1 publishes with PUBACKs in the reference (from another IP, as cap_ip_mac says).
     d01: 5 publishes, the third lost by the capture. d05: 25 publishes 1 s apart but one 10 s gap. d31: a TCP segment
     every 10 s for 1000 s. d02..: a few segments. d38: not in Benign_train. Every capture file is out of time order:
-    its earliest record comes last. The first record of an attack capture is at T + 1.75: time zero of its windows and
+    its earliest record comes last. In Benign_train it is also off the 10 s grid of the first record: only that grid gives d31
+    its 100 blocks. The first record of an attack capture is at T + 1.75: time zero of its windows and
     seconds, after its earliest record (T + 0.5).
 
     d02, d03, d04 (attack): lost data before and after the onset; a direction unframed before the onset; one unframed
@@ -1250,7 +1264,7 @@ def world(repo, tmp_path):
     root = tmp_path / "data"
     pcap = root / "WiFI_and_MQTT" / "attacks" / "PCAP" / "train"
     other = dict(src=0x0A000063, dst=0x0A000064, smac=0xAA0000000063, dmac=0xAA0000000064)
-    benign = [frame(T - 5000, **other)]
+    benign = [frame(T - 5005, **other)]
     for k in range(25):
         benign += [mqtt_publish(T - 4000 + k, 0, 1000 + 9 * k, k + 1, ip=D00_BENIGN_IP),
                    mqtt_puback(T - 4000 + k + 0.25, 0, 5000 + 4 * k, k + 1, ip=D00_BENIGN_IP)]
@@ -1340,7 +1354,7 @@ def test_run_end_to_end(world, repo):
     assert d5.h1_n == 25 and not d5.h1_applies and d5.reason == "no sign applies"
     # data that can hide a PUBLISH from the onset to the end: lost bytes (d02, d05), bytes that are no message (d04)
     assert df.index[df["mqtt_unclear"]].tolist() == ["d02", "d04", "d05"]
-    # silences of the benign capture: 1000, 975.75, 957 and 900 s of 4900 s
+    # silences of the benign capture: 1005, 975.75, 957 and 900 s of 4905 s
     assert d5.h1_benign_gaps_per_hour == pytest.approx(3600 / 1067.25) and d0.h1_benign_gaps_per_hour == 0
     assert df.loc["d01", "mqtt_gaps_ref"] == 1 and df["mqtt_gaps_ref"].sum() == 1
     assert (df["harm_rules_sha256"] == P.sha256(repo / "protocol" / "harm_rules.md")).all()

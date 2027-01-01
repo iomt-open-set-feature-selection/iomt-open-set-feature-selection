@@ -668,9 +668,10 @@ def _delays(ev, ips):
     return _us(t), _us(t + d)
 
 
-def reference(ev, ips, mac, span, silences):
+def reference(ev, ips, mac, span, silences, t_first):
     """The device's benign reference from the Benign_train events (span: earliest and latest record), or None if the device
-    sent no IPv4 packet there."""
+    sent no IPv4 packet there. The H2 blocks start at t_first, the first record of the file, as the attack windows do. A record
+    before it is in no block."""
     sent = _from_device(ev, ips, mac)
     if not sent.any():
         return None
@@ -683,11 +684,12 @@ def reference(ev, ips, mac, span, silences):
     limit, u = H1_FACTOR * (median or 0), _unclear(ev, ips)
     over = (all_gaps > limit) & ~_unobserved(t[:-1], t[:-1] + limit, silences)
     long = sum(not _hidden(u, p, p + limit) for p in t[:-1][over])
-    n = max(0, (stop - start) // H2_BLOCK_US)
+    first = int(_us(t_first))
+    n = max(0, (stop - first) // H2_BLOCK_US)
     seg = sent & (ev["proto"] == 6) & (ev["sport"] > 0) & (ev["payload_len"] > 0)
-    blocks = np.unique(_block_of(ev["ts"][seg], start, n))
-    blocks = blocks[~_unobserved(start + blocks * H2_BLOCK_US, start + (blocks + 1) * H2_BLOCK_US, silences)]
-    counts = np.bincount(_block_of(ev["ts"][retransmissions(ev, ips, mac)], start, n), minlength=n)[blocks]
+    blocks = np.unique(_block_of(ev["ts"][seg], first, n))
+    blocks = blocks[~_unobserved(first + blocks * H2_BLOCK_US, first + (blocks + 1) * H2_BLOCK_US, silences)]
+    counts = np.bincount(_block_of(ev["ts"][retransmissions(ev, ips, mac)], first, n), minlength=n)[blocks]
     p, a = _delays(ev, ips)
     delays = (a - p)[~_unobserved(p, a, silences)]
     return {"h1_n": len(t), "h1_median_us": median,
@@ -950,7 +952,7 @@ def run(root=None, cache=HARM_DIR, outdir=AGG, jobs=None, force=False):
     refs = {}
     for dev in sorted(targets[BENIGN]):
         ips = device_ips_in(inv, hosts[dev], BENIGN)
-        refs[dev] = (reference(bev, ips, macs[dev], bspan, bsil), framing_marks(bgaps, ips)[:2])
+        refs[dev] = (reference(bev, ips, macs[dev], bspan, bsil, bmeta["t_first"]), framing_marks(bgaps, ips)[:2])
 
     rows = []
     for a in attacks:
