@@ -103,12 +103,11 @@ def test_fewer_than_6_devices_make_no_claim():
 
 
 def test_two_sums_are_equal_within_the_tolerance():
-    """In exact arithmetic, three of these d add to 0. Thus a change of their signs keeps the observed sum."""
-    d = [.1, .2, -.3, .4, .4, .4]
-    got = C.decide(values_of(d, list("abcdef")))
-    exact = np.array([1, 2, -3, 4, 4, 4])       # the same case in integers
-    ways = np.array(np.meshgrid(*[[1, -1]] * 6)).reshape(6, -1).T
-    assert got["p"] == np.mean(ways @ exact >= exact.sum())
+    """All d are positive, so only the observed signs reach the observed sum: p = 1/64, not 0.
+
+    The matrix product and sum() can differ in the last bit of the same number."""
+    got = C.decide(values_of([.2, .4, .5, .3, .3, .1], list("abcdef")))
+    assert (got["p"], got["claim"]) == (1 / 64, True)
 
 
 def rho_rows(detector, family, delay_39, selector="mi", k=6):
