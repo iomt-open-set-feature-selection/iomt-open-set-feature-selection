@@ -7,10 +7,11 @@ result of the primary from the committed stats_rq1.csv.
     python -m iomt.experiments.contiguous_check run [--jobs N]    # -> contiguous_check.csv, contiguous_check_rho.csv
 
 The command checks these points before it reads a stream. The guard of stats_inputs passes: the delay command can run.
-The "Contiguous check code," row of this file and the statistics row have both signatures. delay.csv, stats_rho.csv
-and stats_rq1.csv are committed and current. The two tables of this command do not exist. The installed versions are
-those of requirements.txt. stats_rq1.csv and stats_rho.csv come from one commit. stats_rq1.csv has one primary row for
-each selector and k, with all PRIMARY_COLUMNS. If one point fails, the command stops.
+The "Contiguous check code," row of this file, the "Statistics code," row and the "Primary test code," row have both
+signatures. delay.csv, stats_rho.csv and stats_rq1.csv are committed and current. The two tables of this command do
+not exist. The installed versions are those of requirements.txt. stats_rq1.csv and stats_rho.csv come from one commit.
+stats_rq1.csv has one primary row for each selector and k, with all PRIMARY_COLUMNS. If one point fails, the command
+stops.
 
 Passes and delay checkpoints go to results/raw/contiguous_check, so a stopped run resumes at the same commit. The
 files have the names of the primary files. The folder and the tag calibration_method keep the two sets apart.

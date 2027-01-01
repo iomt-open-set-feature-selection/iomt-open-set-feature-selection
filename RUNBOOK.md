@@ -312,7 +312,7 @@ Stops and recovery:
 
 Run this step only if the CHANGELOG row for the decision on A9 section 8(e) says yes. The Change cell of that row must not start with `Contiguous check code,`.
 
-The `Contiguous check code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/contiguous_check.py`.
+The `Contiguous check code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/contiguous_check.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
 
 Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`. Do not commit while this step runs.
 
@@ -331,14 +331,15 @@ Stops and recovery:
 - A stopped run: run the command again at the same commit. It does not repeat the saved passes or delays. After a new commit, it computes all of them again.
 - A message about the `Contiguous check code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
 - A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
 - `is not committed at HEAD`: commit the file that the message names.
 - `versions differ from requirements.txt`: use the Python environment of step 4.
 - `stats_rq1.csv: not exactly one primary row for each selector and k`: a row or a column is missing or double. Restore the file from the commit of step 8b. Commit. Then run this step again.
 - `results/aggregated/stats_rho.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
-  - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
+  - The message can also name `run_length_k_pairs.csv`, `attacks.csv`, `stats.py` or `primary_test.py`.
   - Do not run step 8b again. Find the commit that changed the file.
   - If the change was a mistake, restore the file that the message names, not `stats_rho.csv`: `git checkout <git_sha of stats_rho.csv> -- <path of the file>`. Commit. Then run this step again.
-  - If you restore `stats.py`, its signed row must hold the hash of the restored file.
+  - If you restore `stats.py` or `primary_test.py`, its signed row must hold the hash of the restored file.
   - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
 - `stats_rq1.csv and results/aggregated/stats_rho.csv are not from one commit`: restore both files from the commit of step 8b. Commit. Then run this step again.
 - `delay.csv was not made from run_length_k.csv at HEAD`: do the recovery of step 8b. Then run this step again.
@@ -359,6 +360,8 @@ python -m iomt.experiments.closed_set_accuracy run
 ```
 
 Commit: `closed_set_accuracy.csv` and `closed_set_accuracy_correlation.csv` in `results/aggregated/`.
+
+Write "at least" before a flagged median, and note below the table: "Blink_Camera and Singcall have no benign test windows."
 
 Stops and recovery:
 
@@ -389,6 +392,8 @@ python -m iomt.experiments.deployment_pareto run
 ```
 
 Commit: `results/aggregated/deployment_pareto.csv`.
+
+In the paper, write "at least" before a median with a True `median_at_least` or `median_39_at_least` value.
 
 Stops and recovery:
 
@@ -444,6 +449,8 @@ python -m iomt.experiments.reference_table run
 ```
 
 Commit: `results/aggregated/reference_subsets.csv`.
+
+The column `n_draws_equal` counts the draws with the same rounded median rho as the selector.
 
 Stops and recovery:
 
