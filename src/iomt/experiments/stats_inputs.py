@@ -62,8 +62,12 @@ def guard(module: str, row: str, outputs, inputs=()) -> dict:
 
 
 def _at_least(delay: pd.Series, censored: pd.Series):
-    """True if the median changes when each censored delay becomes infinity. Blank without a delay."""
-    return pd.NA if delay.empty else bool(delay.mask(censored, float("inf")).median() != delay.median())
+    """True if the median changes when each censored delay becomes infinity. Blank without a delay.
+
+    Both medians are rounded to 12 decimals, as other ties are."""
+    if delay.empty:
+        return pd.NA
+    return bool(round(delay.mask(censored, float("inf")).median(), 12) != round(delay.median(), 12))
 
 
 def medians(rho: pd.DataFrame, cfg) -> pd.DataFrame:
