@@ -75,7 +75,7 @@ flowchart LR
     subgraph B1[Person B: audit + selection]
         CSV[released CSVs] --> LEAK[results/audit/leakage.md]
         ST --> RANK[selection/rank]
-        CSV --> CLS[closedset/baselines]
+        ST --> CLS[closed-set accuracy<br/>A10 part a]
         RAMP[ramps/ramp] --> SPL
         ST --> SC[audit/splice_classifier]
         ST --> AC[audit/autocorr]
