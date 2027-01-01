@@ -2,13 +2,11 @@
 
 Closed-set accuracy at each k: the number the field reports, and the contrast for RQ1.
 
-| Planned file | Does |
-|---|---|
-| `baselines.py` | Trains LightGBM and an MLP on the top-k features of each ranking; reports window-level accuracy and macro-F1 on a shuffled split |
+A10 section a replaces the first plan for this folder (`baselines.py` with LightGBM and an MLP, and `closedset.csv`). We do not write these two files.
 
-**Outputs:** `results/aggregated/closedset.csv` with selector, held-out family, k, model, seed, accuracy, macro-F1.
+Rules of A10 section a, in short:
 
-Rules:
-
-- Use the same rankings and k grid as the delay sweep, so RQ1 compares like with like.
-- Can start in week 1 on the released CSVs.
+- A random forest for each selector, held-out family and k. It trains on our own windows and not on the released CSVs.
+- It trains on the train captures and is tested on the test captures. There is no shuffled split.
+- It uses the same rankings and k grid as the delays, so RQ1 compares like with like.
+- It is computed only after the delays exist.
