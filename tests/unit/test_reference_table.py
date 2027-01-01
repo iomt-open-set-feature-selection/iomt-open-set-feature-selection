@@ -20,7 +20,7 @@ from iomt.validity import run_length_k as K
 INDEX = {"draw_01": 5, "number_only": 25}
 ROW_NAMES = {RT.MODULE: "Reference table code", SI.STATS: "Statistics code", SI.PRIMARY: "Primary test code"}
 CELL = ["n_admitted", "n_censored_both", "n", "ratio_median"]
-COUNTS = ["n_draws_smaller", "n_draws_with_value"]
+COUNTS = ["n_draws_smaller", "n_draws_equal", "n_draws_with_value"]
 TAGS = ["protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"]
 
 
@@ -94,7 +94,7 @@ def test_the_151_rows_by_hand(cfg):
     assert (out[mine].n_draws_with_value == 20).all()
     # the third selector has median 14 at k = 30; the draws have 2, 4, ..., 40, so six are smaller and one is equal
     third = out[(out.selector == cfg["selection"]["selectors"][2]) & (out.k == 30)]
-    assert third[["ratio_median", "n_draws_smaller"]].values.tolist() == [[14.0, 6]]
+    assert third[["ratio_median", "n_draws_smaller", "n_draws_equal"]].values.tolist() == [[14.0, 6, 1]]
     assert out[~mine][COUNTS].isna().all().all()
 
 
@@ -106,9 +106,10 @@ def test_smaller_is_strict_after_rounding_and_needs_a_pair():
     assert 0.3 < 0.1 + 0.2                                              # without rounding, draw_01 is smaller
     out = RT.count_draws(pd.DataFrame(given, columns=["selector", "k", "ratio_median"]),
                          ["mi", "lgbm_importance"], [f"draw_0{d}" for d in range(1, 5)])
-    got = {(r.selector, r.k): (r.n_draws_smaller, r.n_draws_with_value) for r in out.itertuples()}
-    assert got["mi", 6] == (1, 3) and got["mi", 12] == (3, 4)
-    assert got["lgbm_importance", 6][0] is pd.NA and got["lgbm_importance", 6][1] == 3     # no median: no count
+    got = {(r.selector, r.k): (r.n_draws_smaller, r.n_draws_equal, r.n_draws_with_value) for r in out.itertuples()}
+    assert got["mi", 6] == (1, 1, 3) and got["mi", 12] == (3, 0, 4)        # at k = 6, draw_01 is equal after rounding
+    assert got["lgbm_importance", 6][0] is pd.NA and got["lgbm_importance", 6][1] is pd.NA
+    assert got["lgbm_importance", 6][2] == 3                                            # no median: no count
     assert all(pd.isna(v) for key, v2 in got.items() if key[0].startswith(("draw_", "number")) for v in v2)
 
 
@@ -253,6 +254,7 @@ def test_delay_run_then_the_command(world):
     assert out.n_draws_with_value.iloc[0] == int(not np.isnan(draw))
     if not np.isnan(mine):
         assert out.n_draws_smaller.iloc[0] == int(round(draw, 12) < round(mine, 12))
+        assert out.n_draws_equal.iloc[0] == int(round(draw, 12) == round(mine, 12))
     assert set(out.git_sha) == {head} and set(out.protocol_sha256) == {P.sha256()}
     assert set(out.plan_sha256) == {W.PLAN} and set(out.a10_sha256) == {W.A10}
     with pytest.raises(SystemExit, match="reference_subsets.csv exists"):

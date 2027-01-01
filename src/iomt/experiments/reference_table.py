@@ -4,7 +4,8 @@
 
 Held-out family recon, seed 0, conformal_e, recon attacks. A pair is matched if it passes A9 section 5 on the seed 0
 values. n_draws_smaller counts the draws with a median rho strictly smaller than that of the selector, after rounding to
-12 decimals. It does not count a draw without a pair. The table is descriptive: there is no test.
+12 decimals. n_draws_equal counts the draws with a median equal to that of the selector, after the same rounding.
+Neither count includes a draw without a pair. The table is descriptive: there is no test.
 
 The command stops unless these points hold:
 - stats_inputs.guard passes, with delay_reference.csv as an input;
@@ -99,16 +100,18 @@ def _rho(cfg, delays, pairs, attacks, names: list, ks: list) -> pd.DataFrame:
 
 
 def count_draws(table: pd.DataFrame, selectors: list, draws: list) -> pd.DataFrame:
-    """Add n_draws_smaller and n_draws_with_value to the selector rows. Both stay blank on the other rows."""
+    """Add n_draws_smaller, n_draws_equal and n_draws_with_value to the selector rows. All stay blank on other rows."""
     values = table.ratio_median.round(12)          # equal medians tie
     drawn = table.selector.isin(draws)
-    smaller, with_value = [], []
+    smaller, equal, with_value = [], [], []
     for row, value in zip(table.itertuples(), values):
         of_k = values[drawn & (table.k == row.k)].dropna()
         mine = row.selector in selectors
         smaller.append(int((of_k < value).sum()) if mine and not np.isnan(value) else None)
+        equal.append(int((of_k == value).sum()) if mine and not np.isnan(value) else None)
         with_value.append(len(of_k) if mine else None)
     return table.assign(n_draws_smaller=pd.array(smaller, dtype="Int64"),
+                        n_draws_equal=pd.array(equal, dtype="Int64"),
                         n_draws_with_value=pd.array(with_value, dtype="Int64"))
 
 
