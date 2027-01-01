@@ -5,10 +5,11 @@ cell comes from the committed stats_rq1.csv. The check is descriptive: there is 
 
     python -m iomt.experiments.iat_check run [--jobs N]    # -> results/aggregated/iat_check.csv, iat_check_rho.csv
 
-The command checks these points before it reads a stream. The delay command can run. The "IAT check code," row of
-this file and the "Primary test code," row of primary_test.py have both signatures. delay.csv and stats_rq1.csv are
-committed and current: delay.csv was made from the per-k tables at HEAD. stats_rq1.csv was made from the inputs, stats.py and primary_test.py at HEAD. iat_check.csv does
-not exist, and iat_check_rho.csv is not committed.
+The command checks these points before it reads a stream. The delay command can run. These three rows have both
+signatures: "IAT check code," for this file, "Statistics code," for stats.py and "Primary test code," for
+primary_test.py. delay.csv and stats_rq1.csv are committed and current. delay.csv was made from the per-k tables at
+HEAD. stats_rq1.csv was made from the inputs, stats.py and primary_test.py at HEAD. iat_check.csv does not exist, and
+iat_check_rho.csv is not committed.
 If one point fails, the command stops.
 
 Passes and delay checkpoints go to results/raw/iat_check, so a stopped run resumes at the same commit.
@@ -74,7 +75,7 @@ def guard() -> dict:
     """Stop unless a real run is allowed; return the tags of this run."""
     tags = D.guard()
     rev = tags["git_sha"]
-    for path, name in ((MODULE, "IAT check code"), (PRIMARY, "Primary test code")):
+    for path, name in ((MODULE, "IAT check code"), (STATS, "Statistics code"), (PRIMARY, "Primary test code")):
         code = K._head(rev, path)
         if code is None:
             raise SystemExit(f"{path} is not committed at HEAD")

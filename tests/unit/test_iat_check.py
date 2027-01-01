@@ -93,6 +93,7 @@ def test_the_selector_index_shares_no_draws():
 
 ROW = ("| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A10 part o). SHA-256 {}. "
        "| y | {} | none |\n")
+STATS_ROW = "| 2027-01-02 | 2 | Statistics code, src/iomt/analysis/stats.py. SHA-256 {}. | y | {} | none |\n"
 PRIMARY_ROW = "| 2027-01-02 | 2 | Primary test code, src/iomt/analysis/primary_test.py. SHA-256 {}. | y | {} | none |\n"
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
 RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10}
@@ -168,9 +169,11 @@ def world(built, tmp_path, monkeypatch):
 
 # --- 5: the guards ------------------------------------------------------------------------------
 
-def changelog(root, row=None, approved="A, B", primary="A, B"):
-    """The code row and the primary test row; row="" or primary=None leaves one out."""
+def changelog(root, row=None, approved="A, B", primary="A, B", statistics="A, B"):
+    """The three code rows; row="", statistics=None or primary=None leaves one out."""
     text = ROW.format(P.sha256(root / I.MODULE), approved) if row is None else row
+    if statistics:
+        text += STATS_ROW.format(P.sha256(root / STATS), statistics)
     if primary:
         text += PRIMARY_ROW.format(P.sha256(root / PRIMARY), primary)
     put(root, "protocol/CHANGELOG.md", HEAD + text)
@@ -181,6 +184,12 @@ def module_changed(root, path=I.MODULE):
     with open(root / path, "a", encoding="utf-8") as f:
         f.write("# later edit\n")
     commit(root)
+
+
+def new_statistics_code(root):
+    """stats.py changes after stats_rq1.csv, and its row gets the new hash."""
+    module_changed(root, STATS)
+    changelog(root)
 
 
 def new_primary_code(root):
@@ -230,6 +239,11 @@ GUARDS = {
     "unsigned code row": (lambda r: changelog(r, approved="A"), "not approved by A and B"),
     "module changed after the row": (module_changed, "exactly one hash"),
     "module not committed": (never_committed(I.MODULE), "iat_check.py is not committed"),
+    "stats.py not committed": (never_committed(STATS), "stats.py is not committed at HEAD"),
+    "no Statistics code row": (lambda r: changelog(r, statistics=None), "exactly one Statistics code row"),
+    "unsigned Statistics code row": (lambda r: changelog(r, statistics="A"), "the Statistics code row is not approved"),
+    "stats.py changed after its row": (lambda r: module_changed(r, STATS),
+                                       "the Statistics code row must hold exactly one hash"),
     "primary_test.py not committed": (never_committed(PRIMARY), "primary_test.py is not committed at HEAD"),
     "no primary test row": (lambda r: changelog(r, primary=None), "exactly one Primary test code row"),
     "unsigned primary test row": (lambda r: changelog(r, primary="A"), "the Primary test code row is not approved"),
@@ -263,7 +277,7 @@ GUARDS = {
                                          "stats_rq1.csv was not made from delay.csv at HEAD"),
     "statistics of an older attacks.csv": (column(D.ATTACKS_CSV, "capture_id", "other", slice(1)),
                                            "stats_rq1.csv was not made from attacks.csv at HEAD"),
-    "statistics of an older stats.py": (lambda r: module_changed(r, STATS),
+    "statistics of an older stats.py": (new_statistics_code,
                                         "stats_rq1.csv was not made from stats.py at HEAD"),
     "statistics of an older primary_test.py": (new_primary_code,
                                                "stats_rq1.csv was not made from primary_test.py at HEAD"),
