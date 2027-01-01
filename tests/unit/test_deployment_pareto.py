@@ -265,7 +265,9 @@ def built(tmp_path_factory):
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10,
             "git_sha": W.git(root, "rev-parse", "HEAD")}
     delays, pairs, attacks = (pd.read_csv(root / path, dtype=dict.fromkeys(K.TEXT_TAGS, str)) for path in S.INPUTS)
-    S.attack_rho(delays, pairs, attacks, W.test_cfg()).assign(**tags).to_csv(root / SI.RHO_CSV, index=False)
+    # no censored k = 39 delay: the written table then has both flag values, and only k = 6 has a True one
+    S.attack_rho(delays, pairs, attacks, W.test_cfg()).assign(censored_39=False, **tags).to_csv(root / SI.RHO_CSV,
+                                                                                               index=False)
     timing_csv(root, [39, 6], [3.5, 1.25])
     changelog(root, "Deployment Pareto code", "Statistics code", "Primary test code")
     return root
@@ -290,6 +292,7 @@ def test_the_command_writes_the_table_once(world):
         "run_date", "on_front", "protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"]
     assert out[["selector", "family", "k"]].values.tolist() == [["mi", "recon", 39], ["mi", "recon", 6]]
     assert out.latency_ms.tolist() == [3.5, 1.25] and set(out.devices) == {"a;b"}
+    assert out.median_at_least.tolist() == [False, True] and out.median_39_at_least.tolist() == [False, False]
 
     delays = pd.read_csv(world / D.table_paths(False)[0].relative_to(world))
     delays = delays[(delays.detector == "conformal_e") & (delays.family == "recon")]

@@ -9,6 +9,7 @@ The table is descriptive: there is no test and no figure.
 
 median_at_least and median_39_at_least come from stats_inputs.medians. True means that the true median can be higher.
 Then the paper writes "at least" before that median.
+on_front uses the median as it is. With a True flag, the true delay can be longer, and the front can change.
 
 The match of attacks is for each k (A10), so the k values of one selector can have different attacks.
 Thus a k on the front is not always faster on the attacks that two k values share.
@@ -80,7 +81,9 @@ def false_alarm_rate(pooled: pd.DataFrame, devices: list) -> float:
 
 
 def front(rows: pd.DataFrame) -> pd.Series:
-    """True for a k on the Pareto front of its selector, blank for a k with a blank measure."""
+    """True for a k on the Pareto front of its selector, blank for a k with a blank measure.
+
+    It uses the median as it is. With a True median_at_least, the true delay can be longer, and the front can change."""
     on = pd.Series(pd.NA, index=rows.index, dtype="boolean")
     measured = rows.rename(columns={"median_delay_s": "delay_s"}).dropna(subset=latency.COLUMNS)
     for _, t in measured.groupby("selector"):
