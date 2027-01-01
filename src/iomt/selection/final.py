@@ -104,20 +104,26 @@ def choose(finals: list, kl, cfg) -> Final | None:
     return by_set[best.features]
 
 
-def final_choice(scored: list, selectors: dict, measure, kl, practice: S.Practice, cfg) -> dict:
-    """size -> Choice.
-
-    scored: Result.scored of the search. selectors: named_sets. measure: list of (features, seed) -> list of Measure, in
-    the same order. kl: (features, names of attacks) -> KL_score with seed 0 on these attacks."""
-    everything = tuple(sorted(practice.attacks))
-    full, seeds = tuple(features_for(cfg)), P.require(cfg, "selection.seeds")
-    top = {k: [s.features for s in top_sets(scored, k, lambda f: kl(f, everything), cfg)] for k in Q.SIZES}
-    sets = list(dict.fromkeys([full, *(s for k in Q.SIZES for s in [*top[k], *selectors[k].values()])]))
+def all_seeds(sets: list, measure, cfg) -> dict:
+    """features -> its Measure over all seeds. measure: list of (features, seed) -> list of Measure, in that order."""
+    seeds = P.require(cfg, "selection.seeds")
     jobs = [(s, seed) for s in sets for seed in seeds]
     done = measure(jobs)
     if [(m.features, m.seeds) for m in done] != [(s, (seed,)) for s, seed in jobs]:
         raise ValueError("measure did not return the sets and seeds that were asked")
-    pooled = {s: S.pool(done[i * len(seeds):(i + 1) * len(seeds)]) for i, s in enumerate(sets)}
+    return {s: S.pool(done[i * len(seeds):(i + 1) * len(seeds)]) for i, s in enumerate(sets)}
+
+
+def final_choice(scored: list, selectors: dict, measure, kl, practice: S.Practice, cfg) -> dict:
+    """size -> Choice.
+
+    scored: Result.scored of the search. selectors: named_sets. measure: as in all_seeds.
+    kl: (features, names of attacks) -> KL_score with seed 0 on these attacks."""
+    everything = tuple(sorted(practice.attacks))
+    full = tuple(features_for(cfg))
+    top = {k: [s.features for s in top_sets(scored, k, lambda f: kl(f, everything), cfg)] for k in Q.SIZES}
+    sets = list(dict.fromkeys([full, *(s for k in Q.SIZES for s in [*top[k], *selectors[k].values()])]))
+    pooled = all_seeds(sets, measure, cfg)
 
     out = {}
     for k in Q.SIZES:
