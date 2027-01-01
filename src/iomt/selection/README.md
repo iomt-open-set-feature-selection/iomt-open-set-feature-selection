@@ -7,7 +7,7 @@ Ranks features with three selectors, holding out the family under test.
 | `rank.py` | For each selector × held-out family, ranks all 45 features using the other families only |
 | `selectors.py` | Mutual information (multi-class), LightGBM importance, binary mutual information (benign vs attack) |
 
-**Inputs:** released CSVs or re-extracted windows, `protocol.selection`.
+**Inputs:** the feature tables re-extracted from the pcaps, `protocol.selection`.
 
 **Outputs:** `results/rankings/{selector}__holdout-{family}.json` in the `ARCHITECTURE.md` §4.2 schema. One ranking gives every k.
 
