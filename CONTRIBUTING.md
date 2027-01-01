@@ -13,7 +13,7 @@
 | `streams/`: pcaps to per-device streams | `ramps/`, `audit/`: ramps, leakage, splice classifier, block size |
 | `detectors/`, `validity/`: e-detector, CUSUM, threshold, run-length audit | `selection/`, `closedset/`: three selectors, closed-set baselines |
 | `experiments/`: RQ1 delay curves, harm case study | `info/`: RQ2 KL estimation and add-back |
-| `analysis/stats.py`, `replication/` | `analysis/rq3.py` |
+| `replication/` | `analysis/stats.py`, `analysis/rq3.py` |
 | RQ5 if it runs | RQ4 if it runs |
 
 Writing: A drafts the introduction, stream and detector methods, RQ1 results, limitations. B drafts related work, selection and KL methods, RQ2 and RQ3 results, discussion.

@@ -1,0 +1,105 @@
+version_pair,setting,dataset,selector,k,quantity,first,second,class
+A_before/B,hand,"11 Holm, diff, weak cell of 10",benign_variance,18,reject_diff,True,False,holm_p1
+A_before/B,hand,"11 Holm, diff, weak cell of 10",benign_variance,18,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/A_after,hand,"11 Holm, diff, weak cell of 10",benign_variance,18,reject_diff,True,False,holm_p1
+A_before/A_after,hand,"11 Holm, diff, weak cell of 10",benign_variance,18,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/B,hand,"11 Holm, equiv, weak cell of 9",benign_variance,18,reject_equiv,True,False,holm_p1
+A_before/B,hand,"11 Holm, equiv, weak cell of 9",benign_variance,18,claim,"small difference, not attributed to the features; inside the margin","small difference, not attributed to the features",holm_p1
+A_before/A_after,hand,"11 Holm, equiv, weak cell of 9",benign_variance,18,reject_equiv,True,False,holm_p1
+A_before/A_after,hand,"11 Holm, equiv, weak cell of 9",benign_variance,18,claim,"small difference, not attributed to the features; inside the margin","small difference, not attributed to the features",holm_p1
+A_before/B,corner,84,lgbm_importance,18,reject_diff,True,False,holm_p1
+A_before/B,corner,84,lgbm_importance,18,claim,earlier,not shown,holm_p1
+A_before/A_after,corner,84,lgbm_importance,18,reject_diff,True,False,holm_p1
+A_before/A_after,corner,84,lgbm_importance,18,claim,earlier,not shown,holm_p1
+A_before/B,corner,377,mi,24,reject_diff,True,False,holm_p1
+A_before/B,corner,377,mi,24,claim,earlier,not shown,holm_p1
+A_before/A_after,corner,377,mi,24,reject_diff,True,False,holm_p1
+A_before/A_after,corner,377,mi,24,claim,earlier,not shown,holm_p1
+A_before/B,corner,958,benign_variance,6,reject_diff,True,False,holm_p1
+A_before/B,corner,958,benign_variance,6,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/A_after,corner,958,benign_variance,6,reject_diff,True,False,holm_p1
+A_before/A_after,corner,958,benign_variance,6,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/B,corner,961,random,6,reject_equiv,True,False,holm_p1
+A_before/B,corner,961,random,6,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,961,random,6,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,961,random,6,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,1080,lgbm_importance,9,reject_diff,True,False,holm_p1
+A_before/B,corner,1080,lgbm_importance,9,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/A_after,corner,1080,lgbm_importance,9,reject_diff,True,False,holm_p1
+A_before/A_after,corner,1080,lgbm_importance,9,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/B,corner,1499,binary_mi,9,reject_diff,True,False,holm_p1
+A_before/B,corner,1499,binary_mi,9,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/A_after,corner,1499,binary_mi,9,reject_diff,True,False,holm_p1
+A_before/A_after,corner,1499,binary_mi,9,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/B,corner,1515,mi,9,reject_diff,True,False,holm_p1
+A_before/B,corner,1515,mi,9,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/A_after,corner,1515,mi,9,reject_diff,True,False,holm_p1
+A_before/A_after,corner,1515,mi,9,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/B,corner,1869,mi,12,reject_diff,True,False,holm_p1
+A_before/B,corner,1869,mi,12,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/A_after,corner,1869,mi,12,reject_diff,True,False,holm_p1
+A_before/A_after,corner,1869,mi,12,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/B,corner,2042,binary_mi,9,reject_equiv,True,False,holm_p1
+A_before/B,corner,2042,binary_mi,9,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,2042,binary_mi,9,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,2042,binary_mi,9,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,2452,random,9,reject_diff,True,False,holm_p1
+A_before/B,corner,2452,random,9,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/A_after,corner,2452,random,9,reject_diff,True,False,holm_p1
+A_before/A_after,corner,2452,random,9,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/B,corner,2516,benign_variance,18,reject_equiv,True,False,holm_p1
+A_before/B,corner,2516,benign_variance,18,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,2516,benign_variance,18,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,2516,benign_variance,18,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,2699,binary_mi,9,reject_equiv,True,False,holm_p1
+A_before/B,corner,2699,binary_mi,9,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,2699,binary_mi,9,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,2699,binary_mi,9,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,2702,benign_variance,24,reject_equiv,True,False,holm_p1
+A_before/B,corner,2702,benign_variance,24,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,2702,benign_variance,24,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,2702,benign_variance,24,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,2736,mi,12,reject_diff,True,False,holm_p1
+A_before/B,corner,2736,benign_variance,24,reject_diff,True,False,holm_p1
+A_before/B,corner,2736,mi,12,claim,later,not shown,holm_p1
+A_before/B,corner,2736,benign_variance,24,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/A_after,corner,2736,mi,12,reject_diff,True,False,holm_p1
+A_before/A_after,corner,2736,benign_variance,24,reject_diff,True,False,holm_p1
+A_before/A_after,corner,2736,mi,12,claim,later,not shown,holm_p1
+A_before/A_after,corner,2736,benign_variance,24,claim,"small difference, not attributed to the features; inside the margin",inside the margin,holm_p1
+A_before/B,corner,2805,random,12,reject_diff,True,False,holm_p1
+A_before/B,corner,2805,random,12,claim,earlier,not shown,holm_p1
+A_before/A_after,corner,2805,random,12,reject_diff,True,False,holm_p1
+A_before/A_after,corner,2805,random,12,claim,earlier,not shown,holm_p1
+A_before/B,corner,3040,mi,30,reject_equiv,True,False,holm_p1
+A_before/B,corner,3040,mi,30,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,3040,mi,30,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,3040,mi,30,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,3059,random,6,reject_equiv,True,False,holm_p1
+A_before/B,corner,3059,random,6,claim,inside the margin,not shown,holm_p1
+A_before/A_after,corner,3059,random,6,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,3059,random,6,claim,inside the margin,not shown,holm_p1
+A_before/B,corner,3350,lgbm_importance,12,reject_diff,True,False,holm_p1
+A_before/B,corner,3350,lgbm_importance,12,claim,later,not shown,holm_p1
+A_before/A_after,corner,3350,lgbm_importance,12,reject_diff,True,False,holm_p1
+A_before/A_after,corner,3350,lgbm_importance,12,claim,later,not shown,holm_p1
+A_before/B,corner,3438,random,12,reject_equiv,True,False,holm_p1
+A_before/B,corner,3438,random,12,claim,"small difference, not attributed to the features; inside the margin","small difference, not attributed to the features",holm_p1
+A_before/A_after,corner,3438,random,12,reject_equiv,True,False,holm_p1
+A_before/A_after,corner,3438,random,12,claim,"small difference, not attributed to the features; inside the margin","small difference, not attributed to the features",holm_p1
+A_before/B,corner,3846,mi,30,reject_diff,True,False,holm_p1
+A_before/B,corner,3846,mi,30,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/A_after,corner,3846,mi,30,reject_diff,True,False,holm_p1
+A_before/A_after,corner,3846,mi,30,claim,"small difference, not attributed to the features",not shown,holm_p1
+A_before/B,corner,3905,random,18,reject_diff,True,False,holm_p1
+A_before/B,corner,3905,random,18,claim,earlier,not shown,holm_p1
+A_before/A_after,corner,3905,random,18,reject_diff,True,False,holm_p1
+A_before/A_after,corner,3905,random,18,claim,earlier,not shown,holm_p1
+A_before/B,seeds,83,mi,12,reject_equiv,True,False,holm_p1
+A_before/B,seeds,83,lgbm_importance,30,reject_equiv,True,False,holm_p1
+A_before/B,seeds,83,mi,12,claim,inside the margin,not shown,holm_p1
+A_before/B,seeds,83,lgbm_importance,30,claim,inside the margin,not shown,holm_p1
+A_before/A_after,seeds,83,mi,12,reject_equiv,True,False,holm_p1
+A_before/A_after,seeds,83,lgbm_importance,30,reject_equiv,True,False,holm_p1
+A_before/A_after,seeds,83,mi,12,claim,inside the margin,not shown,holm_p1
+A_before/A_after,seeds,83,lgbm_importance,30,claim,inside the margin,not shown,holm_p1
