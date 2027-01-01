@@ -9,8 +9,8 @@ Result: every difference in the hand cases and random settings has a class. Ever
 | Version | Commit | File | Blob |
 |---|---|---|---|
 | A_before | ecd34c6b7430c18e87944447ccac8a1b2ac9a327 | src/iomt/analysis/stats.py | ec3a18377ab96cfbc7c902db9fe67055fe9e9955 |
-| A_after | 3fa6d5ffcb1aeff3e29add4e86752b50ef481a1c | src/iomt/analysis/stats.py | 5e6bdc5ffb17d1f8a77e740f1e5a1087f0578768 |
-| B | 70875e373236a7dee7a2c806bffd1d36e4a0607e | src/iomt/analysis/primary_test.py | b3c4ce90381ea69376cd3edd80c99c4d3c28fa1a |
+| A_after | 9c7f90655dfd9856d83751a34dbe80af2728a8e8 | src/iomt/analysis/stats.py | 15f001b68402bae7ce262f5e5a0b4f12097de7d8 |
+| B | 904785b3f704b0a2a5a28ccd8fb5f3a5b94528e5 | src/iomt/analysis/primary_test.py | c321659d5e69f80f5b39cf38f830c920d153211e |
 
 Python 3.11.9, numpy 2.4.6, scipy 1.17.1, pandas 3.1.0.
 protocol.yaml SHA-256 `cbaf65851cc9350a717a0796b483c3c415807558841fb92dfcca93eb60f27fe9`.
@@ -31,7 +31,7 @@ The script copies `matched` from the input to B. The equality of `matched` says 
 | seeds | 400 |
 
 The first 200 corner datasets and hand case 10 have bootstrap intervals. Elsewhere the script compares no
-interval: A uses `n_boot=0` and B uses one draw. Floats agree to a relative 1e-09. Counts, flags, decisions and words
+interval: A and B use `n_boot=0`. Floats agree to a relative 1e-09. Counts, flags, decisions and words
 agree exactly. The versions call the same scipy function, and the script sends equal series to it once.
 
 A writes no claim. The script derives it from the decisions of A with the claim table of A10.
@@ -41,9 +41,8 @@ value and A's own estimate function. A_before gives no attainable p for a rerun.
 decisions and claims of the reruns only between A_after and B.
 
 A pair compares only the columns that both sides have. B does not have these columns, so only the pair
-A_before/A_after compares them: attacks, devices, n_admitted, n_devices, n_low_ceiling, n_not_confirmed, p_device, p_device_holm, p_diff_worst, p_diff_worst_holm, p_equiv_worst, p_equiv_worst_holm, tested_diff, tested_equiv.
+A_before/A_after compares them: attacks, devices, n_admitted, n_devices, n_low_ceiling, n_not_confirmed, p_device, p_device_holm, p_diff_worst, p_diff_worst_holm, p_equiv_worst, p_equiv_worst_holm.
 Only the pair A_after/B compares these columns: rr_den_claim, rr_den_hl_rho, rr_den_min_p_diff, rr_den_min_p_equiv, rr_den_reject_diff, rr_den_reject_equiv, rr_den_testable_diff, rr_den_testable_equiv, rr_num_claim, rr_num_hl_rho, rr_num_min_p_diff, rr_num_min_p_equiv, rr_num_reject_diff, rr_num_reject_equiv, rr_num_testable_diff, rr_num_testable_equiv.
-The class interval_below_5 needs the interval that A's own function gives for the same pairs.
 In the tables of 30 cells, no pair compares these columns:
 `min_p_device` of A_after, `method` and `n_unmatched` of B.
 B's reruns also give counts, zeros, ties, quartiles and an interval. No pair compares these rerun columns.
@@ -52,16 +51,8 @@ B's reruns also give counts, zeros, ties, quartiles and an interval. No pair com
 
 | Versions | Quantity | Class | Values | First example |
 |---|---|---|---|---|
-| A_after/B | ci_high | interval_below_5 | 531 | corner dataset 0, cell mi/9: nan against 1.4977521625192354 |
-| A_after/B | ci_high | one_device_interval | 509 | hand case 10 one device, cell mi/30: 1.9155408290138962 against nan |
-| A_after/B | ci_low | interval_below_5 | 531 | corner dataset 0, cell mi/9: nan against 1.4772281280426756 |
-| A_after/B | ci_low | one_device_interval | 509 | hand case 10 one device, cell mi/30: 1.9155408290138962 against nan |
-| A_after/B | p_diff_holm | untested_blank_or_1 | 23,009 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
-| A_after/B | p_equiv_holm | untested_blank_or_1 | 23,009 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
-| A_after/B | rr_den_p_diff_holm | untested_blank_or_1 | 27,965 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
-| A_after/B | rr_den_p_equiv_holm | untested_blank_or_1 | 27,965 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
-| A_after/B | rr_num_p_diff_holm | untested_blank_or_1 | 28,139 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
-| A_after/B | rr_num_p_equiv_holm | untested_blank_or_1 | 28,139 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
+| A_before/A_after | ci_high | one_device_interval | 509 | hand case 10 one device, cell mi/30: 1.9155408290138962 against nan |
+| A_before/A_after | ci_low | one_device_interval | 509 | hand case 10 one device, cell mi/30: 1.9155408290138962 against nan |
 | A_before/A_after | claim | holm_p1 | 26 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/18: 'small difference, not attributed to the features; inside the margin' against 'inside the margin' |
 | A_before/A_after | p_device_holm | holm_p1 | 121,832 | hand case 2 twelve positive pairs, cell mi/30: 0.234375 against 1.0 |
 | A_before/A_after | p_diff_holm | holm_p1 | 12,569 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/24: 0.021484375 against 1.0 |
@@ -74,35 +65,25 @@ B's reruns also give counts, zeros, ties, quartiles and an interval. No pair com
 | A_before/A_after | rr_den_p_equiv_holm | holm_p1 | 12,778 | hand case 11 Holm, equiv, weak cell of 9, cell benign_variance/24: 0.021484375 against 1.0 |
 | A_before/A_after | rr_num_p_diff_holm | holm_p1 | 14,023 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/24: 0.021484375 against 1.0 |
 | A_before/A_after | rr_num_p_equiv_holm | holm_p1 | 12,835 | hand case 11 Holm, equiv, weak cell of 9, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | ci_high | interval_below_5 | 531 | corner dataset 0, cell mi/9: nan against 1.4977521625192354 |
 | A_before/B | ci_high | one_device_interval | 509 | hand case 10 one device, cell mi/30: 1.9155408290138962 against nan |
-| A_before/B | ci_low | interval_below_5 | 531 | corner dataset 0, cell mi/9: nan against 1.4772281280426756 |
 | A_before/B | ci_low | one_device_interval | 509 | hand case 10 one device, cell mi/30: 1.9155408290138962 against nan |
 | A_before/B | claim | holm_p1 | 26 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/18: 'small difference, not attributed to the features; inside the margin' against 'inside the margin' |
 | A_before/B | p_diff_holm | holm_p1 | 12,569 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | p_diff_holm | untested_blank_or_1 | 23,009 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
 | A_before/B | p_equiv_holm | holm_p1 | 11,088 | hand case 11 Holm, equiv, weak cell of 9, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | p_equiv_holm | untested_blank_or_1 | 23,009 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
 | A_before/B | reject_diff | holm_p1 | 15 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/18: True against False |
 | A_before/B | reject_equiv | holm_p1 | 11 | hand case 11 Holm, equiv, weak cell of 9, cell benign_variance/18: True against False |
 | A_before/B | rr_den_p_diff_holm | holm_p1 | 14,097 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | rr_den_p_diff_holm | untested_blank_or_1 | 27,965 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
 | A_before/B | rr_den_p_equiv_holm | holm_p1 | 12,778 | hand case 11 Holm, equiv, weak cell of 9, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | rr_den_p_equiv_holm | untested_blank_or_1 | 27,965 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
 | A_before/B | rr_num_p_diff_holm | holm_p1 | 14,023 | hand case 11 Holm, diff, weak cell of 10, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | rr_num_p_diff_holm | untested_blank_or_1 | 28,139 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
 | A_before/B | rr_num_p_equiv_holm | holm_p1 | 12,835 | hand case 11 Holm, equiv, weak cell of 9, cell benign_variance/24: 0.021484375 against 1.0 |
-| A_before/B | rr_num_p_equiv_holm | untested_blank_or_1 | 28,139 | hand case 1 five positive pairs, cell mi/24: nan against 1.0 |
 | A_before/A_after | attacks with a low ceiling, 8(g) | known defect of A_before | 1 | hand case 13 ceiling: 1 against 5 |
 
 ## Classes
 
 | Class | Plan text | What differs |
 |---|---|---|
-| holm_p1 | A9 section 7, "Testability", gives no rule for the p that enters Holm. | One version enters the real p and the other enters p = 1. The authors decide this together. |
-| untested_blank_or_1 | A9 section 7: "with fewer it is reported descriptively (median, IQR, n) with no test." | A leaves the Holm value blank and B writes 1. |
-| interval_below_5 | A9 section 8(f): "The Hodges-Lehmann estimate with its device-cluster bootstrap CI, for every test." | With n below 5, B gives an interval and A does not. A's interval function gives the values of B. |
-| one_device_interval | A9 section 7 asks for a 90% device-cluster bootstrap interval. It does not settle one device. | A gives a zero-width interval and B a blank. The authors decide this together. |
+| holm_p1 | A9 section 7, "Testability", gives no rule for the p that enters Holm. | One version enters the real p and the other enters p = 1. |
+| one_device_interval | A9 section 7 asks for a 90% device-cluster bootstrap interval. It does not settle one device. | A_before gives a zero-width interval and the other version a blank. |
 
 The script accepts the class holm_p1 only with these conditions. The pair has A_before. Raw p, attainable p and flags
 agree. The family has a tested cell that is not testable. Both adjusted values equal the Holm values that the script
@@ -219,16 +200,16 @@ A class name follows a quantity if the difference has a class.
 | missing seed | refused | refused | refused | - |
 | duplicate row | refused | refused | refused | - |
 | no k = 39 arm | refused | refused | refused | - |
-| one arm missing at one k | refused | refused | accepted | - |
+| one arm missing at one k | refused | refused | refused | - |
 | two censoring values | refused | refused | refused | - |
-| delay later than the censoring value | accepted | accepted | accepted | A_before/B: n_cens_k_only (1 against 0), rr_num_p_diff (4.320463057827488e-08 against 4.0661424565988155e-08), rr_num_p_equiv (0.9999999783976847 against 0.9999999796692877), d_k (696.0 against 736.0), n_missed_k (1 against 0), cens_k (True against False), rho (3.3142857142857145 against 3.5047619047619047); A_after/B: n_cens_k_only (1 against 0), rr_num_p_diff (4.320463057827488e-08 against 4.0661424565988155e-08), rr_num_p_equiv (0.9999999783976847 against 0.9999999796692877), rr_num_min_p_diff (4.320463057827488e-08 against 4.0661424565988155e-08), rr_num_min_p_equiv (2.160231528913744e-08 against 2.0330712282994078e-08), d_k (696.0 against 736.0), n_missed_k (1 against 0), cens_k (True against False), rho (3.3142857142857145 against 3.5047619047619047); A_before/A_after: p_device_holm, holm_p1 (0.14033204943141772 against 1.0) |
+| delay later than the censoring value | accepted | accepted | accepted | A_before/B: equal; A_after/B: equal; A_before/A_after: p_device_holm, holm_p1 (0.14033204943141772 against 1.0) |
 | duplicate attack in a cell | accepted | accepted | refused | A_before/A_after: p_device_holm, holm_p1 (0.14033204943141772 against 1.0) |
 | grid that is not 30 cells | accepted | accepted | refused | A_before/A_after: p_device_holm (0.046777349810472574 against 1.0) |
 
-For a delay later than the censoring value, A uses the censoring value and B keeps the delay. This input does not occur
-in real tables. The delay code writes such a delay as blank (`src/iomt/experiments/delay.py`, lines 115 to 117).
+For a delay later than the censoring value, A and B use the censoring value. This input does not occur in real tables.
+The delay code writes such a delay as blank (`src/iomt/experiments/delay.py`, lines 115 to 117).
 
 ## Files
 
-- `primary_test_comparison_counts.csv` SHA-256 `8b2ecb91ba36a877df0aebea8571e7628ecbfa2a7caf65792f246a10bf649dc4`
+- `primary_test_comparison_counts.csv` SHA-256 `4b9ab586e2fc95b59cbeaa82816d53d0c1eae7d08d75f3f799ceab69052bc2c3`
 - `primary_test_comparison_decisions.csv` SHA-256 `8f14430d24957815cde3b15d5dcf3c1faf95a5ca66bc4757103d2bf519c6955d`

@@ -8,6 +8,8 @@ and unchanged, the delays were made from the per-k tables at HEAD, and that outp
 rule. The second analysis drops the capture files that the splice check calls not_at_chance.
 
 In every test cell, ratio = numerator arm / denominator arm: k / 39 (RQ1) or first / second selector (RQ3).
+The 30 primary cells take their test from iomt.analysis.primary_test; cell() gives their other columns and all other
+cells.
 Comments that start with "Open:" mark a point the plan does not fix; each takes the more cautious reading.
 """
 from __future__ import annotations
@@ -28,6 +30,7 @@ import yaml
 from scipy.stats import binomtest, chi2, wilcoxon
 
 from iomt import protocol as P
+from iomt.analysis import primary_test
 from iomt.validity import run_length_k as K
 
 PRIMARY_DETECTOR, PRIMARY_FAMILY = "conformal_e", "recon"
@@ -243,7 +246,7 @@ def cell(t, threshold, test=True, n_boot=N_BOOT, min_nonzero=0, extras=True) -> 
            "tost_ties_high": ties_high, **dict.fromkeys([*P_COLUMNS, *MIN_P.values()], np.nan)}
     if not (tested_diff or tested_tost):
         return row
-    if n_boot:
+    if n_boot and row["n_devices"] > 1:     # one device: every resample is the same, so no interval
         row["hl_ci_low"], row["hl_ci_high"] = np.exp(hl_interval(d, u.device_id, n_boot))
     if tested_diff:
         row["p_diff"], row["min_p_diff"] = signed_rank(d), attainable_p(d)
@@ -326,14 +329,25 @@ def rq1_cell(rho, detector, selector, family, k) -> pd.DataFrame:
 
 
 def primary(rho, cfg, n_boot=N_BOOT, min_nonzero=0, extras=True) -> pd.DataFrame:
-    """The 30 pre-declared tests: conformal_e, recon, every selector and k < 39. The Holm family is always 30."""
+    """The 30 pre-declared tests: conformal_e, recon, every selector and k < 39. The Holm family is always 30.
+
+    Every column that primary_test.primary returns comes from it, without two: its claim does not know the splice check
+    (A10 e; see second_analysis), and its method names only one of the two tests. cell() and correct() give the rest."""
     _, selectors, ks = _grid(cfg)
     m = len(selectors) * len(ks)
     rows = [{"detector": PRIMARY_DETECTOR, "selector": s, "family": PRIMARY_FAMILY, "k": k}
-            | cell(rq1_cell(rho, PRIMARY_DETECTOR, s, PRIMARY_FAMILY, k), _threshold(cfg, m), n_boot=n_boot,
+            | cell(rq1_cell(rho, PRIMARY_DETECTOR, s, PRIMARY_FAMILY, k), _threshold(cfg, m), n_boot=0,
                    min_nonzero=min_nonzero, extras=extras)
             for s, k in product(selectors, ks)]
-    return correct(rows, m, cfg)
+    ours = correct(rows, m, cfg)
+    if not ((rho.detector == PRIMARY_DETECTOR) & (rho.family == PRIMARY_FAMILY)).any():
+        return ours         # no pair at all: every cell is descriptive, and primary_test needs at least one pair
+    theirs = primary_test.primary(rho, cfg, n_boot=n_boot, min_nonzero=min_nonzero).drop(columns=["claim", "method"])
+    keys = ["selector", "k"]
+    both = ours[keys].merge(theirs, on=keys, validate="one_to_one")     # keeps the row order of ours
+    if not len(both) == len(theirs) == m:
+        raise ValueError("primary_test does not give one row for each cell")
+    return ours.assign(**both)
 
 
 def rq1(rho, cfg, n_boot=N_BOOT) -> pd.DataFrame:
@@ -630,6 +644,7 @@ def run(n_boot=N_BOOT, jobs=4) -> None:
     K.check_ready(rev, True)            # src, protocol, the pinned rankings, results/audit and results/stage1
     a10 = K.require_signed(rev)
     K._signed_sha(rev, K._head(rev, "src/iomt/analysis/stats.py"), "Statistics code")
+    K._signed_sha(rev, K._head(rev, "src/iomt/analysis/primary_test.py"), "Primary test code")
     for path in K._git("ls-tree", "--name-only", rev, "results/aggregated/").split():
         if path.startswith("results/aggregated/stats_") and path.endswith(".csv"):    # on disk only: a rerun repairs it
             raise SystemExit(f"{path.split('/')[-1]} is at HEAD: a repeat needs a new dated amendment")

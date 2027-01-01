@@ -37,8 +37,8 @@ from iomt.paths import REPO_ROOT, RESULTS, STAGE1
 from iomt.validity import run_length_k as K
 
 A_BEFORE = "ecd34c6b7430c18e87944447ccac8a1b2ac9a327"
-A_AFTER = "3fa6d5ffcb1aeff3e29add4e86752b50ef481a1c"      # the Holm commit on a/statistics
-B_SHA = "70875e373236a7dee7a2c806bffd1d36e4a0607e"
+A_AFTER = "9c7f90655dfd9856d83751a34dbe80af2728a8e8"      # the last version of A with its own primary test
+B_SHA = "904785b3f704b0a2a5a28ccd8fb5f3a5b94528e5"
 A_PATH, B_PATH = "src/iomt/analysis/stats.py", "src/iomt/analysis/primary_test.py"
 PAIRS = (("A_before", "B"), ("A_after", "B"), ("A_before", "A_after"))
 
@@ -59,23 +59,18 @@ SHAPES = ("matched", "unmatched", "n1_4", "n5_13", "one_device", "rho1", "three_
 CEILINGS = ("ceiling_exact", "ceiling_low", "ceiling_low_by_floor")
 REQUIRED = SHAPES + ("censored_k_only", "censored_39_only", "censored_both") + CEILINGS
 
-HOLM, UNTESTED, SHORT, ONE_DEVICE = "holm_p1", "untested_blank_or_1", "interval_below_5", "one_device_interval"
+HOLM, ONE_DEVICE = "holm_p1", "one_device_interval"
 UNEXPLAINED = "unexplained"
 CLASSES = {
     HOLM: ('A9 section 7, "Testability", gives no rule for the p that enters Holm.',
-           "One version enters the real p and the other enters p = 1. The authors decide this together."),
-    UNTESTED: ('A9 section 7: "with fewer it is reported descriptively (median, IQR, n) with no test."',
-               "A leaves the Holm value blank and B writes 1."),
-    SHORT: ('A9 section 8(f): "The Hodges-Lehmann estimate with its device-cluster bootstrap CI, for every test."',
-            "With n below 5, B gives an interval and A does not. A's interval function gives the values of B."),
+           "One version enters the real p and the other enters p = 1."),
     ONE_DEVICE: ("A9 section 7 asks for a 90% device-cluster bootstrap interval. It does not settle one device.",
-                 "A gives a zero-width interval and B a blank. The authors decide this together."),
+                 "A_before gives a zero-width interval and the other version a blank."),
 }
 # Columns that only one side of a pair can have. B has no worst case and no device row. A_before gives no attainable p
-# for a rerun. The short_ci columns hold the interval that A's function gives below 5 pairs.
-ONE_SIDED = {"n_devices", "n_admitted", "n_low_ceiling", "n_not_confirmed", "devices", "attacks", "tested_diff",
-             "tested_equiv", "p_diff_worst", "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device",
-             "p_device_holm", "min_p_device", "short_ci_low", "short_ci_high"} | {
+# for a rerun.
+ONE_SIDED = {"n_devices", "n_admitted", "n_low_ceiling", "n_not_confirmed", "devices", "attacks", "p_diff_worst",
+             "p_equiv_worst", "p_diff_worst_holm", "p_equiv_worst_holm", "p_device", "p_device_holm", "min_p_device"} | {
     f"rr_{arm}_{c}" for arm in ("num", "den") for c in
     ("min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "reject_diff", "reject_equiv", "hl_rho", "claim")}
 # columns of the 30 cells that no pair compares
@@ -88,10 +83,6 @@ A_NAMES = {"n": "n", "zeros": "n_zero", "ties": "n_tied", "share_rho_1": "share_
            "n_not_confirmed": "n_not_confirmed", "devices": "devices", "attacks": "attacks",
            "tested_diff": "tested_diff", "tested_tost": "tested_equiv", "testable_diff": "testable_diff",
            "testable_tost": "testable_equiv"}
-B_NAMES = ["n", "n_zero", "n_tied", "share_rho1", "n_zero_equiv", "n_tied_equiv", "n_both_censored", "n_cens_k_only",
-           "n_cens_39_only", "q25_rho", "median_rho", "q75_rho", "hl_rho", "ci_low", "ci_high", "p_diff", "p_equiv",
-           "min_p_diff", "min_p_equiv", "testable_diff", "testable_equiv", "p_diff_holm", "p_equiv_holm",
-           "reject_diff", "reject_equiv", "claim"]
 RERUNS = {"without_k_only": "rr_num", "without_39_only": "rr_den"}
 
 
@@ -124,11 +115,16 @@ def versions() -> dict:
 
 
 def check_sources() -> None:
-    """Both A versions import protocol and run_length_k from this tree, so only stats.py may differ."""
+    """Both A versions import protocol and run_length_k from this tree, so only stats.py may differ.
+
+    No A version imports primary_test.py. That file must be the pinned version of B."""
+    if K._git("rev-parse", f"HEAD:{B_PATH}") != K._git("rev-parse", f"{B_SHA}:{B_PATH}"):
+        raise SystemExit(f"{B_PATH} at HEAD is not the version at {B_SHA[:7]}")
     for sha in filter(None, (A_BEFORE, A_AFTER)):
         other = set(K._git("diff", "--name-only", sha, "HEAD", "--", "src", "protocol/protocol.yaml").split())
-        if other - {A_PATH}:
-            raise SystemExit(f"HEAD and {sha[:7]} differ outside stats.py: {sorted(other - {A_PATH})}")
+        if other - {A_PATH, B_PATH}:
+            raise SystemExit(f"HEAD and {sha[:7]} differ outside stats.py and primary_test.py: "
+                             f"{sorted(other - {A_PATH, B_PATH})}")
 
 
 # --- one table per version, with common column names --------------------------------------------
@@ -153,34 +149,35 @@ def a_name(column: str) -> str:
     return column.replace("tost", "equiv")
 
 
-def a_table(S, rho, cfg, n_boot=0) -> pd.DataFrame:
-    t = S.primary(rho, cfg, n_boot).set_index(["selector", "k"])
-    out = t[list(A_NAMES)].rename(columns=A_NAMES)
-    out["n_zero_equiv"] = t.tost_zeros_low + t.tost_zeros_high
-    out["n_tied_equiv"] = t[["tost_ties_low", "tost_ties_high"]].max(axis=1)
+def common(t) -> pd.DataFrame:
+    """The columns of a table of 30 cells under common names. A and B use the same names."""
+    out = t[[c for c in A_NAMES if c in t.columns]].rename(columns=A_NAMES)
+    for column in ("tost_zeros_low", "tost_zeros_high", "tost_ties_low", "tost_ties_high"):
+        out[a_name(column)] = t[column]
     for column in t.columns:
         if column.startswith(("p_", "min_p_")):
             out[a_name(column)] = t[column]
     out["reject_diff"] = t.diff_result == "H0 rejected"
     out["reject_equiv"] = t.tost_result == "equivalent"
+    return out
+
+
+def a_table(S, rho, cfg, n_boot=0) -> pd.DataFrame:
+    out = common(S.primary(rho, cfg, n_boot).set_index(["selector", "k"]))
     out["claim"] = [a_claim(row) for row in out.itertuples()]
 
     # what A does not write itself, from A's own functions on the same pairs
     used = rho[(rho.detector == S.PRIMARY_DETECTOR) & (rho.family == S.PRIMARY_FAMILY) & rho.matched
                & ~(rho.censored_k & rho.censored_39)]
     reruns = "rr_num_min_p_diff" in out         # A_before gives no attainable p for a rerun
-    intervals, estimates = {}, {"num": {}, "den": {}}
+    estimates = {"num": {}, "den": {}}
     for key, c in used.groupby(["selector", "k"]):
         d = S._r(np.log(c.rho.to_numpy(float)))
-        if n_boot and len(d) < S.MIN_N:
-            intervals[key] = np.exp(S.hl_interval(d, c.device_id, n_boot))
         if reruns:
             for arm, one, other in (("num", c.censored_k, c.censored_39), ("den", c.censored_39, c.censored_k)):
                 kept = d[~(one & ~other).to_numpy(bool)]
                 if len(kept):
                     estimates[arm][key] = float(np.exp(S.hodges_lehmann(kept)))
-    if n_boot:
-        out[["short_ci_low", "short_ci_high"]] = [intervals.get(key, (math.nan, math.nan)) for key in out.index]
     for arm in estimates if reruns else ():
         rerun = pd.DataFrame({"hl_rho": [estimates[arm].get(key, math.nan) for key in out.index]}, index=out.index)
         for test in ("diff", "equiv"):
@@ -191,29 +188,23 @@ def a_table(S, rho, cfg, n_boot=0) -> pd.DataFrame:
     return out
 
 
-def b_pairs(rho) -> pd.DataFrame:
-    out = rho.rename(columns={"device_id": "device", "censored_k": "cens_k", "censored_39": "cens_39"})
-    return out.assign(both_censored=out.cens_k & out.cens_39)
-
-
 def b_runs(delays, pairs, attacks) -> pd.DataFrame:
-    """The delay rows under B's column names, with the matched flag of A9 section 5."""
+    """The delay rows with the capture file and the matched flag of A9 section 5."""
     key = ["device_id", "detector", "selector", "held_out_family", "k"]
     t = (delays.merge(pairs[key + ["status"]], on=key, how="left")
          .merge(attacks[["attack_id", "capture_id"]], on="attack_id", how="left"))
-    return t.assign(matched=t.status == "matched").rename(
-        columns={"device_id": "device", "capture_id": "capture", "censoring_value_s": "censoring_s"})
+    return t.assign(matched=t.status == "matched")
 
 
-def b_table(B, rho, cfg) -> pd.DataFrame:
-    pairs = b_pairs(rho)
-    out = B.primary(pairs, cfg).set_index(["selector", "k"])[B_NAMES]
-    B.BOOTSTRAPS = 1            # no interval of a rerun is compared
-    for name, t in B.censoring_reruns(pairs, cfg).items():
-        t = t.set_index(["selector", "k"])
+def b_table(B, rho, cfg, n_boot=0) -> pd.DataFrame:
+    t = B.primary(rho, cfg, n_boot=n_boot).set_index(["selector", "k"])
+    out = common(t).assign(claim=t.claim)
+    for name, r in B.censoring_reruns(rho, cfg, n_boot=0).items():     # no interval of a rerun is compared
+        r = r.set_index(["selector", "k"])
+        rerun = common(r).assign(claim=r.claim)
         for column in ("hl_rho", "claim", *(c.format(test) for test in ("diff", "equiv") for c in (
                 "p_{}", "p_{}_holm", "min_p_{}", "testable_{}", "reject_{}"))):
-            out[f"{RERUNS[name]}_{column}"] = t[column]
+            out[f"{RERUNS[name]}_{column}"] = rerun[column]
     return out
 
 
@@ -222,11 +213,7 @@ def tables(vers, rhos, cfg, n_boot) -> dict:
     out = {}
     for name, V in vers.items():
         rho = rhos[name] if isinstance(rhos, dict) else rhos
-        if name == "B":
-            V.BOOTSTRAPS = n_boot or 1
-            t = b_table(V, rho, cfg)
-        else:
-            t = a_table(V, rho, cfg, n_boot)
+        t = (b_table if name == "B" else a_table)(V, rho, cfg, n_boot)
         out[name] = t if n_boot else t.drop(columns=["ci_low", "ci_high"])
     return out
 
@@ -271,7 +258,7 @@ def compare(x: pd.DataFrame, y: pd.DataFrame, pair) -> list[dict]:
         raise ValueError(f"columns on one side only: {sorted(alone - ONE_SIDED)}")
     shared = [c for c in x.columns if c in y.columns]
     found = {c: [i for i, (a, b) in enumerate(zip(x[c], y[c])) if not same(a, b)] for c in shared}
-    real_p, against_b = pair[0] == "A_before", pair[1] == "B"
+    real_p = pair[0] == "A_before"
     cls = {}
 
     for column in (c for c in shared if c.endswith("_holm") and found[c]):
@@ -284,12 +271,9 @@ def compare(x: pd.DataFrame, y: pd.DataFrame, pair) -> list[dict]:
         want_y = holm_ref(np.where(testable | np.isnan(p), p, 1.0).tolist())
         for i in found[column]:
             a, b = x[column].iloc[i], y[column].iloc[i]
-            if against_b and math.isnan(x[raw].iloc[i]) and math.isnan(p[i]):
-                if math.isnan(a) and b == 1:
-                    cls[column, i] = UNTESTED
-            elif (real_p and mixed and all(same(x[c].iloc[i], y[c].iloc[i]) for c in (raw, min_col, flag)
-                                           if c in x and c in y)
-                  and same(a, want_x[i]) and same(b, want_y[i])):
+            if (real_p and mixed and all(same(x[c].iloc[i], y[c].iloc[i]) for c in (raw, min_col, flag)
+                                         if c in x and c in y)
+                    and same(a, want_x[i]) and same(b, want_y[i])):
                 cls[column, i] = HOLM
 
     for test in ("diff", "equiv"):
@@ -305,16 +289,12 @@ def compare(x: pd.DataFrame, y: pd.DataFrame, pair) -> list[dict]:
                 and all(t.claim.iloc[i] == a_claim(t.iloc[i]) for t in (x, y))):
             cls["claim", i] = HOLM
 
-    if against_b:
+    if real_p:
         for column in (c for c in ("ci_low", "ci_high") if c in shared):
             for i in found[column]:
                 a, b = x.iloc[i], y.iloc[i]
-                if a.n != b.n:
-                    continue
-                if a.n < 5 and math.isnan(a[column]) and same(a.get(f"short_{column}", math.nan), b[column]):
-                    cls[column, i] = SHORT
-                elif (a.n >= 5 and a.n_devices == 1 and math.isnan(b[column])
-                      and same(a.ci_low, a.hl_rho) and same(a.ci_high, a.hl_rho)):
+                if (a.n == b.n and a.n >= 5 and a.n_devices == 1 and math.isnan(b[column])
+                        and same(a.ci_low, a.hl_rho) and same(a.ci_high, a.hl_rho)):
                     cls[column, i] = ONE_DEVICE
 
     return [{"cell": x.index[i], "quantity": c, "class": cls.get((c, i), UNEXPLAINED), "x": _plain(x[c].iloc[i]),
@@ -327,7 +307,7 @@ def hand_cases() -> list:
     """(name, cells in grid order, n_boot, expected). A cell: ratios, and positions num, den, unmatched.
 
     expected: group -> {cell: {quantity: value}}. Groups: "all"; "old" (A_before) and "new" (A_after, B) for the two
-    Holm rules; "A" (both A versions) and "B"."""
+    Holm rules and the two one-device rules."""
     nan, erfc = math.nan, math.erfc
     one = lambda ratios, **kw: [dict(ratios=list(ratios), **kw)]
     cases = [
@@ -344,9 +324,11 @@ def hand_cases() -> list:
                           p_equiv=erfc(math.sqrt(11 / 2)) / 2, testable_equiv=True, reject_equiv=True,
                           claim="inside the margin")}}),
         ("6 thirteen pairs at 1.25", one([1.25] * 13), 0,
-         {"all": {0: dict(n_zero_equiv=13, p_equiv=1.0, testable_equiv=False, reject_equiv=False)}}),
+         {"all": {0: dict(equiv_zeros_low=0, equiv_zeros_high=13, p_equiv=1.0, testable_equiv=False,
+                          reject_equiv=False)}}),
         ("6 thirteen pairs at 0.8", one([0.8] * 13), 0,
-         {"all": {0: dict(n_zero_equiv=13, p_equiv=1.0, testable_equiv=False, reject_equiv=False)}}),
+         {"all": {0: dict(equiv_zeros_low=13, equiv_zeros_high=0, p_equiv=1.0, testable_equiv=False,
+                          reject_equiv=False)}}),
         ("7 logs ln2 x (1, 2, 4)", one([2.0, 4.0, 16.0]), 0,
          {"all": {0: dict(hl_rho=2 ** 2.25, p_diff=nan, p_equiv=nan)}}),
         ("8 censoring", one(2.0 + 0.1 * np.arange(14), num=(0, 1, 2), den=(0, 3)), 0,
@@ -358,8 +340,8 @@ def hand_cases() -> list:
                           claim="descriptive only: not testable at this n")}}),
         ("10 one device", one(np.exp(0.1 * np.arange(1, 13)), one_device=True), 200,
          {"all": {0: dict(hl_rho=math.exp(0.65))},
-          "A": {0: dict(ci_low=math.exp(0.65), ci_high=math.exp(0.65))},
-          "B": {0: dict(ci_low=nan, ci_high=nan)}}),
+          "old": {0: dict(ci_low=math.exp(0.65), ci_high=math.exp(0.65))},
+          "new": {0: dict(ci_low=nan, ci_high=nan)}}),
         ("12 unmatched pairs", one(1.5 + 0.1 * np.arange(14), unmatched=(0, 1, 2)), 0,
          {"all": {0: dict(n=11, p_diff=2 / 2 ** 11)}}),
     ]
@@ -378,10 +360,10 @@ def hand_cases() -> list:
         cases.append((f"11 Holm, {test}, weak cell of {weak_n}", cells, 0, {
             "all": {0: {holm: 30 * strong_p, reject: True},
                     19: {p: weak_p, f"testable_{test}": False, reject: False},
-                    20: {p: edge_p, f"testable_{test}": True}},
+                    20: {p: edge_p, f"testable_{test}": True},
+                    21: {holm: nan}},
             "old": {19: {holm: 11 * weak_p}, 20: {holm: 10 * edge_p, reject: True}},
-            "new": {19: {holm: 1.0}, 20: {holm: 11 * edge_p, reject: False}},
-            "A": {21: {holm: nan}}, "B": {21: {holm: 1.0}}}))
+            "new": {19: {holm: 1.0}, 20: {holm: 11 * edge_p, reject: False}}}))
     return cases
 
 
@@ -394,7 +376,7 @@ def cells_to_rho(cells, cfg) -> pd.DataFrame:
     return _rho_columns(pd.DataFrame(rows))
 
 
-GROUPS = {"A_before": ("all", "old", "A"), "A_after": ("all", "new", "A"), "B": ("all", "new", "B")}
+GROUPS = {"A_before": ("all", "old"), "A_after": ("all", "new"), "B": ("all", "new")}
 
 
 def run_hand(vers, cfg, part) -> list[dict]:
@@ -553,15 +535,14 @@ def vary_observable(delays, rng) -> pd.DataFrame:
 def ceilings_in(rows) -> dict:
     """Pairs of attack and arm at the limit 1.25, below it, and below it only because of the floor to 10 s."""
     low = rows.ceiling < 1.25
-    out = dict(zip(CEILINGS, (rows.ceiling == 1.25, low, low & (rows.observable_s / rows.d_39 >= 1.25))))
+    out = dict(zip(CEILINGS, (rows.ceiling == 1.25, low, low & (rows.observable_s / rows.delay_39_s >= 1.25))))
     return {name: int(hit.sum()) for name, hit in out.items() if hit.any()}
 
 
 def pair_rows(rhos) -> dict:
     """version -> its pair rows under common names, indexed for the comparison."""
     key = ["detector", "selector", "family", "k", "attack_id"]
-    return {name: (t if name == "B" else t.rename(columns=PAIR_NAMES)).set_index(key)[PAIR_COLUMNS].sort_index()
-            for name, t in rhos.items()}
+    return {name: t.rename(columns=PAIR_NAMES).set_index(key)[PAIR_COLUMNS].sort_index() for name, t in rhos.items()}
 
 
 def seeds_dataset(vers, cfg, i) -> tuple[dict, dict]:
@@ -690,7 +671,7 @@ def bad_inputs(vers, cfg) -> list[tuple]:
         for name, V in vers.items():
             try:
                 rho = make(name, V)
-                V.primary(b_pairs(rho), c) if name == "B" else V.primary(rho, c, n_boot=0)
+                V.primary(rho, c, n_boot=0)
             except Exception:   # any stop of the version counts as a refusal; "no fault" shows the call works
                 continue
             rhos[name] = rho
@@ -704,7 +685,6 @@ def bad_inputs(vers, cfg) -> list[tuple]:
                 results[f"{x}/{y}"] = list(first.values())
         return fault, {name: "accepted" if name in rhos else "refused" for name in vers}, results
 
-    vers["B"].BOOTSTRAPS = 1
     out = [outcome(fault, lambda name, V: V.prepare(b_runs(d, pairs, attacks)) if name == "B"
                    else V.attack_rho(d, pairs, attacks, cfg), with_rows=True) for fault, d in faults.items()]
     rho = vers["A_before"].attack_rho(delays, pairs, attacks, cfg)
@@ -838,7 +818,7 @@ The script copies `matched` from the input to B. The equality of `matched` says 
 {_table(["Setting", "Datasets"], [(s, f"{n:,}") for s, (n, _) in SETTINGS.items()])}
 
 The first {INTERVALS} corner datasets and hand case 10 have bootstrap intervals. Elsewhere the script compares no
-interval: A uses `n_boot=0` and B uses one draw. Floats agree to a relative {TOL}. Counts, flags, decisions and words
+interval: A and B use `n_boot=0`. Floats agree to a relative {TOL}. Counts, flags, decisions and words
 agree exactly. The versions call the same scipy function, and the script sends equal series to it once.
 
 A writes no claim. The script derives it from the decisions of A with the claim table of A10.
@@ -848,10 +828,9 @@ value and A's own estimate function. A_before gives no attainable p for a rerun.
 decisions and claims of the reruns only between A_after and B.
 
 A pair compares only the columns that both sides have. B does not have these columns, so only the pair
-A_before/A_after compares them: {", ".join(sorted(c for c in ONE_SIDED if not c.startswith(("rr_", "short_"))
+A_before/A_after compares them: {", ".join(sorted(c for c in ONE_SIDED if not c.startswith("rr_")
                                                   and c not in NOT_COMPARED["A_after"]))}.
 Only the pair A_after/B compares these columns: {", ".join(sorted(c for c in ONE_SIDED if c.startswith("rr_")))}.
-The class {SHORT} needs the interval that A's own function gives for the same pairs.
 In the tables of 30 cells, no pair compares these columns:
 `{"`, `".join(NOT_COMPARED["A_after"])}` of A_after, `{"` and `".join(NOT_COMPARED["B"])}` of B.
 B's reruns also give counts, zeros, ties, quartiles and an interval. No pair compares these rerun columns.
@@ -907,8 +886,8 @@ A class name follows a quantity if the difference has a class.
 
 {_table(["Input", *names, "Results of the versions that accept it"], bad_rows)}
 
-For a delay later than the censoring value, A uses the censoring value and B keeps the delay. This input does not occur
-in real tables. The delay code writes such a delay as blank (`src/iomt/experiments/delay.py`, lines 115 to 117).
+For a delay later than the censoring value, A and B use the censoring value. This input does not occur in real tables.
+The delay code writes such a delay as blank (`src/iomt/experiments/delay.py`, lines 115 to 117).
 
 ## Files
 
