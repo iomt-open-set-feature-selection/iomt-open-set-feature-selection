@@ -20,7 +20,7 @@ from iomt.selection import rank
 from iomt.streams.pcap_parse import out_path
 from iomt.validity import run_length_k as K
 from test_feature_tables import ATT, ATT_IP, packets
-from test_stats_inputs import OWN, STATISTICS, changelog, commit, put, row, table
+from test_stats_inputs import OWN, PRIMARY_TEST, STATISTICS, changelog, commit, put, row, table
 
 HOSTS = {"a": ("00:00:00:00:00:0a", 10), "b": ("00:00:00:00:00:0b", 11), "c": ("00:00:00:00:00:0c", 12)}
 INV = {"hosts": [{"device_id": d, "mac": mac, "main_ip": f"192.168.137.{n}", "usable": True}
@@ -116,7 +116,8 @@ def build(root):
     W.git(root, "config", "core.autocrlf", "true")
     put(root, C.MODULE, "x = 1\n")
     put(root, SI.STATS, "x = 2\n")
-    changelog(root, row(root, OWN), row(root, STATISTICS))
+    put(root, SI.PRIMARY, "x = 4\n")
+    changelog(root, row(root, OWN), row(root, STATISTICS), row(root, PRIMARY_TEST))
     table(root, SI.DELAY_CSV)
     commit(root)
     tags = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10,

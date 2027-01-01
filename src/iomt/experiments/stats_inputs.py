@@ -13,6 +13,7 @@ from iomt.validity import run_length_k as K
 DELAY_CSV = "results/aggregated/delay.csv"
 RHO_CSV = "results/aggregated/stats_rho.csv"
 STATS = "src/iomt/analysis/stats.py"
+PRIMARY = "src/iomt/analysis/primary_test.py"
 
 
 def guard(module: str, row: str, outputs, inputs=()) -> dict:
@@ -25,7 +26,7 @@ def guard(module: str, row: str, outputs, inputs=()) -> dict:
     All paths are relative to the repository root."""
     tags = D.guard()
     rev = tags["git_sha"]
-    for path, name in ((module, row), (STATS, "Statistics code")):
+    for path, name in ((module, row), (STATS, "Statistics code"), (PRIMARY, "Primary test code")):
         code = K._head(rev, path)
         if code is None:
             raise SystemExit(f"{path} is not committed at HEAD")
@@ -46,7 +47,7 @@ def guard(module: str, row: str, outputs, inputs=()) -> dict:
     for path in (RHO_CSV, *inputs):
         if made[path] not in history:
             raise SystemExit(f"{path}: git_sha {made[path]} is not a commit in the history of HEAD")
-    other = [path.split("/")[-1] for path in (*S.INPUTS, STATS)
+    other = [path.split("/")[-1] for path in (*S.INPUTS, STATS, PRIMARY)
              if K._head(made[RHO_CSV], path) != K._head(rev, path)]
     if other:
         raise SystemExit(f"{RHO_CSV} was not made from {' and '.join(other)} at HEAD: "

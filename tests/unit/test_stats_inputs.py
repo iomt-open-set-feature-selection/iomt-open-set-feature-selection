@@ -12,7 +12,8 @@ from iomt.validity import run_length_k as K
 
 MODULE = "src/iomt/experiments/closed_set_accuracy.py"
 OWN, STATISTICS = "Closed-set accuracy code", "Statistics code"
-FILES = {OWN: MODULE, STATISTICS: SI.STATS}
+PRIMARY_TEST = "Primary test code"
+FILES = {OWN: MODULE, STATISTICS: SI.STATS, PRIMARY_TEST: SI.PRIMARY}
 EXTRA = "results/aggregated/delay_reference.csv"
 TABLES = (SI.DELAY_CSV, SI.RHO_CSV, EXTRA)
 OUTPUTS = ("results/aggregated/closed_set_accuracy.csv", "results/aggregated/closed_set_accuracy_correlation.csv")
@@ -58,7 +59,8 @@ def world(tmp_path, monkeypatch):
     W.git(tmp_path, "config", "core.autocrlf", "true")
     put(tmp_path, MODULE, "x = 1\n")
     put(tmp_path, SI.STATS, "x = 2\n")
-    changelog(tmp_path, row(tmp_path, OWN), row(tmp_path, STATISTICS))
+    put(tmp_path, SI.PRIMARY, "x = 4\n")
+    changelog(tmp_path, row(tmp_path, OWN), row(tmp_path, STATISTICS), row(tmp_path, PRIMARY_TEST))
     table(tmp_path, SI.DELAY_CSV)
     commit(tmp_path)
     table(tmp_path, SI.RHO_CSV)
@@ -128,7 +130,13 @@ def only_at_head(path):
 def new_statistics_code(root):
     """stats.py changes after stats_rho.csv, and its row gets the new hash."""
     put(root, SI.STATS, "x = 3\n")
-    changelog(root, row(root, OWN), row(root, STATISTICS))
+    changelog(root, row(root, OWN), row(root, STATISTICS), row(root, PRIMARY_TEST))
+
+
+def new_primary_code(root):
+    """primary_test.py changes after stats_rho.csv, and its row gets the new hash."""
+    put(root, SI.PRIMARY, "x = 5\n")
+    changelog(root, row(root, OWN), row(root, STATISTICS), row(root, PRIMARY_TEST))
 
 
 def name(path):
@@ -147,6 +155,14 @@ GUARDS = {
     "statistics row not signed": (lambda r: changelog(r, row(r, OWN), row(r, STATISTICS, "A")),
                                   f"the {STATISTICS} row is not approved"),
     "stats.py changed after its row": (changed(SI.STATS), f"the {STATISTICS} row must hold exactly one hash"),
+    "primary_test.py not committed": (never_committed(SI.PRIMARY), r"primary_test\.py is not committed at HEAD$"),
+    "no primary test row": (lambda r: changelog(r, row(r, OWN), row(r, STATISTICS)),
+                            f"exactly one {PRIMARY_TEST} row"),
+    "primary test row not signed": (
+        lambda r: changelog(r, row(r, OWN), row(r, STATISTICS), row(r, PRIMARY_TEST, "A")),
+        f"the {PRIMARY_TEST} row is not approved"),
+    "primary_test.py changed after its row": (changed(SI.PRIMARY),
+                                              f"the {PRIMARY_TEST} row must hold exactly one hash"),
     **{f"{name(p)} uncommitted": (uncommitted(p), f"{name(p)} is not committed at HEAD and unchanged") for p in TABLES},
     "stats_rho.csv missing": (never_committed(SI.RHO_CSV), "stats_rho.csv is not committed at HEAD and unchanged"),
     **{f"{name(p)} with another {c}": (cells(p, c, "0" * 64), f"{name(p)}: {c} is not the current one")
@@ -166,6 +182,8 @@ GUARDS = {
     "statistics of an older attacks.csv": (changed(D.ATTACKS_CSV),
                                            "stats_rho.csv was not made from attacks.csv at HEAD"),
     "statistics of an older stats.py": (new_statistics_code, "stats_rho.csv was not made from stats.py at HEAD"),
+    "statistics of an older primary_test.py": (new_primary_code,
+                                               "stats_rho.csv was not made from primary_test.py at HEAD"),
     "input of an unknown commit": (cells(EXTRA, "git_sha", "h" * 40, slice(None)),
                                    "delay_reference.csv: git_sha h{40} is not a commit in the history"),
     "last output on disk": (lambda r: put(r, OUTPUTS[-1], "x\n"),
