@@ -331,7 +331,8 @@ def rq1_cell(rho, detector, selector, family, k) -> pd.DataFrame:
 def primary(rho, cfg, n_boot=N_BOOT, min_nonzero=0, extras=True) -> pd.DataFrame:
     """The 30 pre-declared tests: conformal_e, recon, every selector and k < 39. The Holm family is always 30.
 
-    Every column that primary_test.primary returns comes from it. cell() and correct() give the other columns."""
+    Every column that primary_test.primary returns comes from it, without two: its claim does not know the splice check
+    (A10 e; see second_analysis), and its method names only one of the two tests. cell() and correct() give the rest."""
     _, selectors, ks = _grid(cfg)
     m = len(selectors) * len(ks)
     rows = [{"detector": PRIMARY_DETECTOR, "selector": s, "family": PRIMARY_FAMILY, "k": k}
@@ -339,7 +340,7 @@ def primary(rho, cfg, n_boot=N_BOOT, min_nonzero=0, extras=True) -> pd.DataFrame
                    min_nonzero=min_nonzero, extras=extras)
             for s, k in product(selectors, ks)]
     ours = correct(rows, m, cfg)
-    theirs = primary_test.primary(rho, cfg, n_boot=n_boot, min_nonzero=min_nonzero)
+    theirs = primary_test.primary(rho, cfg, n_boot=n_boot, min_nonzero=min_nonzero).drop(columns=["claim", "method"])
     keys = ["selector", "k"]
     both = ours[keys].merge(theirs, on=keys, validate="one_to_one")     # keeps the row order of ours
     if not len(both) == len(theirs) == m:

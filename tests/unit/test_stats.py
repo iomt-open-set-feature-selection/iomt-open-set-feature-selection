@@ -275,10 +275,11 @@ def test_holm_over_all_cells_has_its_own_threshold(cfg, planted):
 @pytest.mark.parametrize("min_nonzero, captures", [(0, range(7)), (11, [0])])       # recon_0 alone: 8 attacks
 def test_primary_takes_the_columns_of_primary_test(cfg, planted, monkeypatch, min_nonzero, captures):
     rho = planted[3][planted[3].capture_id.isin([f"attacks/train/recon_{c}" for c in captures])]
-    theirs = primary_test.primary(rho, cfg, n_boot=20, min_nonzero=min_nonzero)
+    theirs = primary_test.primary(rho, cfg, n_boot=20, min_nonzero=min_nonzero).drop(columns=["claim", "method"])
     monkeypatch.setattr(S, "hl_interval", lambda *a: pytest.fail("a second interval was computed"))
     ours = S.primary(rho, cfg, n_boot=20, min_nonzero=min_nonzero)
     pd.testing.assert_frame_equal(ours[theirs.columns], theirs, check_exact=True)
+    assert not {"claim", "method"} & set(ours)        # a claim needs the splice check (A10 e)
     assert theirs.tested_diff.sum() == theirs.hl_ci_low.notna().sum() == (0 if min_nonzero else 30)
 
 
