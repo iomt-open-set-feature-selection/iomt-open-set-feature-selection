@@ -285,9 +285,9 @@ def test_the_command_writes_the_table_once(world):
     DP.main(["run"])
     out = pd.read_csv(world / DP.OUT, dtype=dict.fromkeys(K.TEXT_TAGS, str))
     assert out.columns.tolist() == [
-        "selector", "family", "k", "median_delay_s", "n_attacks", "n_censored", "n_censored_both",
-        "median_delay_39_same_attacks_s", "devices", "false_alarms_per_hour", "latency_ms", "cpu", "run_date",
-        "on_front", "protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"]
+        "selector", "family", "k", "median_delay_s", "median_at_least", "n_attacks", "n_censored", "n_censored_both",
+        "median_delay_39_same_attacks_s", "median_39_at_least", "devices", "false_alarms_per_hour", "latency_ms", "cpu",
+        "run_date", "on_front", "protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"]
     assert out[["selector", "family", "k"]].values.tolist() == [["mi", "recon", 39], ["mi", "recon", 6]]
     assert out.latency_ms.tolist() == [3.5, 1.25] and set(out.devices) == {"a;b"}
 

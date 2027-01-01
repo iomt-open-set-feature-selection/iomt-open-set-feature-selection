@@ -7,6 +7,9 @@ The false alarm rate is from run_length_k.csv, on the devices of these attacks. 
 on_front compares the k values of one selector. A k without a matched attack has blank cells and is not compared.
 The table is descriptive: there is no test and no figure.
 
+median_at_least and median_39_at_least come from stats_inputs.medians. True means that the true median can be higher.
+Then the paper writes "at least" before that median.
+
 The match of attacks is for each k (A10), so the k values of one selector can have different attacks.
 Thus a k on the front is not always faster on the attacks that two k values share.
 
