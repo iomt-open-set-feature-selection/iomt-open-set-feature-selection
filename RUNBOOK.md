@@ -286,7 +286,7 @@ Run this step after step 8b. Before it, check these points:
 sha256sum -c results/aggregated/placebo_onsets_seed_mean.sha256
 ```
 
-If the result is not `OK`, restore `results/raw/delay/` from the safe copy and check again. Do this before you run the rule: a run with a lost or different file makes no chance claim (A13 section 3), and this result is final.
+If the result is not `OK`, restore `results/raw/delay/` from the safe copy and check again. Do this before you run the rule. With a lost or different file, the command makes no chance claim (A13 section 3). That result is final.
 
 ```
 python -m iomt.experiments.chance_rule run

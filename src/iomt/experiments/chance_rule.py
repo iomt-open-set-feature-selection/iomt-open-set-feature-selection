@@ -11,8 +11,8 @@ file. A k < 39 row uses the matched attacks of the cell. The columns of found al
 placebo onset. chance_rule_attacks.csv gives r, u and d of each counted recon attack, so that a reader can calculate p
 again. chance_rule.csv has the result in one row.
 
-If the seed-mean file is missing or its SHA-256 is not the recorded one, the command writes the three tables and makes
-no chance claim (A13 section 3). That result is final.
+If the seed-mean file is missing or has another SHA-256 than the record, the command makes no chance claim
+(A13 section 3). It still writes the three tables. That result is final.
 """
 from __future__ import annotations
 

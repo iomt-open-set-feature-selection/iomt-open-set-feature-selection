@@ -70,7 +70,7 @@ def test_an_attack_without_an_onset_has_no_u_and_is_left_out():
     assert out.n_onsets.tolist() == [1, 1, 1, 1, 1, 0]
     assert np.isnan(out.u.iloc[5]) and np.isnan(out.d.iloc[5])
     got = C.decide(out)
-    assert (got["n_counted"], got["n_no_onset"], got["n_attacks"], got["n_devices"], got["n_captures"]) == (6, 1, 5, 5, 5)
+    assert [got[c] for c in ("n_counted", "n_no_onset", "n_attacks", "n_devices", "n_captures")] == [6, 1, 5, 5, 5]
     assert np.isnan(got["p"]) and not got["claim"]
 
 
@@ -197,9 +197,9 @@ PART_L = {"x1": (True, 2.0, False, 4, (1, 1), (.5, .7), (.25, .25), 1.0, 4),
           "x6": (True, 4.0, False, 5, (1, 1), (.2, .2), (.5, 1), NAN, 0)}
 
 
-def part_l_inputs():
+def part_l_inputs(cases=PART_L):
     delays, placebo, rho, placebo_rho = [], [], [], []
-    for a, (matched, ratio, both, n, det, alarm, le, p_rho, kept) in PART_L.items():
+    for a, (matched, ratio, both, n, det, alarm, le, p_rho, kept) in cases.items():
         for selector, k in (("mi", 6), ("none", 39)):
             for seed in (0, 1):
                 unit = {"attack_id": a, "family": "recon", "detector": "conformal_e", "selector": selector, "k": k,
@@ -246,6 +246,13 @@ def test_part_l_by_hand():
     assert empty.n_attacks == 0 and np.isnan(empty.real_found) and pd.isna(empty.onsets_kept_min)
 
 
+def test_the_kept_onsets_use_all_matched_attacks():
+    """x2 is censored in both arms, so it is in no rho median. It still gives the smallest number of kept onsets."""
+    delays, placebo, placebo_rho, rho = part_l_inputs({"x1": PART_L["x1"], "x2": PART_L["x2"][:-1] + (1,)})
+    cell = C.part_l(delays, placebo, placebo_rho, rho, P.load()).set_index(["selector", "k"]).loc[("mi", 6)]
+    assert (cell.n_real_rho, cell.onsets_kept_min, cell.onsets_kept_median) == (1, 1, 2.5)
+
+
 # --- the command, after a real synthetic delay run ----------------------------------------------------
 
 A13_ROW = "A13"
@@ -285,7 +292,7 @@ def patch(mp, root):
 def built(tmp_path_factory):
     """As in a real run: the per-k tables and the signed code, then the delays and the record, then stats_rho.csv.
 
-    attack_rho needs two things that the delay world does not have: capture_id, and alarm counts that give the status."""
+    attack_rho needs two things that the delay world does not have: capture_id and consistent alarm counts."""
     root = W.build(tmp_path_factory.mktemp("chance"))
     attacks = pd.read_csv(root / D.ATTACKS_CSV)
     attacks.assign(capture_id=attacks.attack_id).to_csv(root / D.ATTACKS_CSV, index=False)
@@ -357,7 +364,8 @@ def test_the_command_writes_the_three_tables_with_the_rule_last(world, monkeypat
         assert got.d[attack] == round(.5 - got.u[attack], 12)
 
     rule = read(world, C.OUT)
-    assert rule[["n_counted", "n_no_onset", "n_attacks", "n_devices", "n_captures"]].values.tolist() == [[2, 0, 2, 2, 2]]
+    counts = ["n_counted", "n_no_onset", "n_attacks", "n_devices", "n_captures"]
+    assert rule[counts].values.tolist() == [[2, 0, 2, 2, 2]]
     assert rule.p.isna().all() and not rule.claim.any() and rule.result[0] == "no claim: fewer than 6 devices"
     assert "claim: False. no claim: fewer than 6 devices" in capsys.readouterr().out
     part = read(world, C.PART_L)
@@ -446,7 +454,8 @@ def new_text(root, path):
 GUARDS = {
     "the code row is not signed": (lambda r: changelog(r, {C.ROW: "A"}), f"the {C.ROW} row is not approved"),
     "no code row": (lambda r: changelog(r, {C.ROW: None}), f"exactly one {C.ROW} row"),
-    "the module changed after its row": (lambda r: new_text(r, C.MODULE), f"the {C.ROW} row must hold exactly one hash"),
+    "the module changed after its row": (lambda r: new_text(r, C.MODULE),
+                                         f"the {C.ROW} row must hold exactly one hash"),
     "the A13 row is not signed": (lambda r: changelog(r, {A13_ROW: "A"}), "the A13 row is not approved"),
     "no A13 row": (lambda r: changelog(r, {A13_ROW: None}), "exactly one A13 row"),
     "the A13 text changed after its row": (lambda r: new_text(r, C.A13), "the A13 row must hold exactly one hash"),
