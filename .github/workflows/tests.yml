@@ -1,0 +1,31 @@
+# Runs the tests that need no data on each pull request and on main.
+# Gates 1 and 2 need the stream files. A and B run all gate tests on their own computers.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    runs-on: windows-latest  # some tests check spawned Windows processes
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # some tests read older commits
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11.9"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest tests/unit tests/checks -q -rs -p no:cacheprovider
