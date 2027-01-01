@@ -61,11 +61,20 @@ def guard(module: str, row: str, outputs, inputs=()) -> dict:
     return tags
 
 
+def _at_least(delay: pd.Series, censored: pd.Series):
+    """True if the median changes when each censored delay becomes infinity. Blank without a delay."""
+    return pd.NA if delay.empty else bool(delay.mask(censored, float("inf")).median() != delay.median())
+
+
 def medians(rho: pd.DataFrame, cfg) -> pd.DataFrame:
     """One conformal_e row for each selector, family and k, from the rows of stats_rho.csv.
 
     k < 39: the matched attacks. k = 39: all counted attacks of the family, with the same values for each selector.
-    The one k = 39 arm is censored in "both" arms when it is censored. A cell without an attack has blank medians."""
+    The one k = 39 arm is censored in "both" arms when it is censored. A cell without an attack has blank medians.
+
+    median_at_least and median_39_at_least: True means that the true median can be higher, because a censored delay is
+    only a lower bound. Then the paper writes "at least" before the value. Rule: replace each censored delay by
+    infinity. The flag is True if the median changes. A cell without an attack has blank flags."""
     low = rho[rho.detector == S.PRIMARY_DETECTOR]
     # the k = 39 delay of an attack repeats over selectors and k
     full = low.drop_duplicates("attack_id")
@@ -78,9 +87,11 @@ def medians(rho: pd.DataFrame, cfg) -> pd.DataFrame:
         else:
             t = low[low.matched & (low.selector == selector) & (low.family == family) & (low.k == k)]
         rows.append({"selector": selector, "family": family, "k": k,
-                     "median_delay_s": t.delay_k_s.median(), "n_attacks": len(t),
+                     "median_delay_s": t.delay_k_s.median(),
+                     "median_at_least": _at_least(t.delay_k_s, t.censored_k), "n_attacks": len(t),
                      "n_censored": int(t.censored_k.sum()),
                      "n_censored_both": int((t.censored_k & t.censored_39).sum()),
                      "median_delay_39_same_attacks_s": t.delay_39_s.median(),
+                     "median_39_at_least": _at_least(t.delay_39_s, t.censored_39),
                      "devices": ";".join(sorted(set(t.device_id)))})
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows).astype({"median_at_least": "boolean", "median_39_at_least": "boolean"})
