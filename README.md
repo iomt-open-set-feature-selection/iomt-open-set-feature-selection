@@ -109,7 +109,7 @@ KL_S(P_attack ‖ P_benign)  ≤  KL_full(P_attack ‖ P_benign)
 
 1. **Delay-cost curves.** The first measurement of time-to-detect against feature count on per-device IoMT streams, at audited false-alarm rates, with pairs matched to each other, across five selectors (four plus a random baseline) and three detector types.
 2. **Information loss vs unused signal.** A decomposition of the delay cost into KL lost on the subset and KL lost by the detector's score, checked by an add-back ablation.
-3. **An audited per-device stream benchmark** built from the CICIoMT2024 packet captures. It includes a leakage audit of the released CSVs (including the 10-vs-100-packet window artefact), splice-artefact controls, measured autocorrelation and the chosen block size, with code released.
+3. **An audited per-device stream benchmark** built from the CICIoMT2024 packet captures. It includes an audit of where the released CSVs are used, splice-artefact controls, measured autocorrelation and the chosen block size, with code released.
 
 ---
 
@@ -165,7 +165,7 @@ Every class is reported, whatever the result.
 
 - **Splice-point classifier.** It tests the captures against placebo splices, with a stated power check. If a capture is not at chance, the primary analysis is repeated without it, and a claim must hold in both (A10 §e).
 - **Autocorrelation and block size.** Measure within-stream autocorrelation and group windows into blocks. Delay grows by about one block length, so blocks are kept as short as the autocorrelation allows.
-- **Leakage audit** of the released CSVs: duplicates, overlapping windows, and the window-size artefact.
+- **Leakage audit** (A10 §k): confirm where the code uses the released CSVs, and compare our streams with the defects that IoT-PRISM reports. Result: `results/audit/leakage.md`.
 
 ### 8.4 Detectors (Person A)
 
@@ -308,7 +308,7 @@ Co-first authors, equal contribution. Effort 1–5, novelty 0–3, visibility 1�
 | **Total A** | **22** | **9** | **15** | |
 | **Total B** | **22** | **9** | **17** | |
 
-**Critical path:** stream construction (A). While streams are being built, B starts the leakage audit and the selection pipeline on the released CSVs, so no one waits.
+**Critical path:** stream construction (A). The selection pipeline (B) uses the feature tables re-extracted from the pcaps, so it starts after them.
 
 **Writing split:** A writes the detectors, RQ1 and validity sections. B writes the theory (§3), RQ2, RQ3 and the related work. Both write the introduction and conclusion.
 
@@ -358,7 +358,7 @@ Co-first authors, equal contribution. Effort 1–5, novelty 0–3, visibility 1�
 │   ├── rq1_delay/            # A
 │   ├── rq2_kl/               # B: KL_S, KL_score, bootstrap, add-back ablation
 │   ├── rq3_selectors/        # B
-│   └── stats/                # A: mixed-effects, Wilcoxon + Holm, equivalence
+│   └── stats/                # B: mixed-effects, Wilcoxon + Holm, equivalence
 └── paper/                    # manuscript, figures
 ```
 
