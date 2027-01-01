@@ -54,6 +54,10 @@ def test_an_attack_without_an_onset_is_left_out():
     assert claims(study([.1] * 8 + [nan], list(range(8)) + [0], m=[100] * 8 + [0]))
     # the only attack of the sixth device has no onset, so 5 devices are left
     assert not claims(study([.1] * 5 + [nan], range(6), m=[100] * 5 + [0]))
+    # version 35 also leaves out an attack with fewer than 10 onsets
+    for onsets, claim in ((9, False), (10, True)):
+        a = study([.1] * 6, range(6), m=[100] * 5 + [onsets])
+        assert C.chance(a, 35, np.ones(6, bool)) == claim and claims(a)
 
 
 def test_committed_rates_give_the_numbers_of_section_7():
