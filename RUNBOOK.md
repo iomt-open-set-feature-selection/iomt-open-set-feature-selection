@@ -351,7 +351,7 @@ Stops and recovery:
 
 ### Step 8e. Closed-set accuracy
 
-The `Closed-set accuracy code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/closed_set_accuracy.py`.
+The `Closed-set accuracy code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/closed_set_accuracy.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
 
 Run this step after you commit `stats_*.csv`. It needs the parsed packets (`IOMT_INTERIM`). Do not commit while this step runs.
 
@@ -363,10 +363,14 @@ Commit: `closed_set_accuracy.csv` and `closed_set_accuracy_correlation.csv` in `
 
 Write "at least" before a flagged median, and note below the table: "Blink_Camera and Singcall have no benign test windows."
 
+Give the count `n_k_at_least` or `n_k_same_attacks_at_least` beside its Spearman value when the count is above 0.
+
 Stops and recovery:
 
 - A stopped run: run the command again at the same commit. It does not repeat the saved fits in `results/raw/closed_set_accuracy/`.
 - A message about the `Closed-set accuracy code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
 - `was not made from ... at HEAD: do not repeat a run, see RUNBOOK.md`: do the recovery of step 8d for this message. Then run this step again.
 - `attacker frames do not match the index`, or `an attacker window is empty`: the packets are not those of the index. Use the packets of the handoff.
 - `train and test rows do not have the same labels`: do not continue. A class has no rows.
@@ -385,7 +389,7 @@ python -m iomt.experiments.latency
 
 Commit: `results/aggregated/latency.csv`.
 
-The `Deployment Pareto code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/deployment_pareto.py`. Run the next command after you commit `stats_*.csv`.
+The `Deployment Pareto code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/deployment_pareto.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too. `on_front` uses each median as it is, so with a flagged median the front can change. Run the next command after you commit `stats_*.csv`.
 
 ```
 python -m iomt.experiments.deployment_pareto run
@@ -398,6 +402,8 @@ In the paper, write "at least" before a median with a True `median_at_least` or 
 Stops and recovery:
 
 - A message about the `Deployment Pareto code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
 - `was not made from ... at HEAD: do not repeat a run, see RUNBOOK.md`: do the recovery of step 8d for this message. Then run this step again.
 - `changed since the commit of latency.csv: time it again`: the timed code changed. Measure the latency again and commit the new table.
 - `latency.csv: not the machine of A10`: measure the latency on the machine of A10.
@@ -440,7 +446,7 @@ Stops and recovery:
 
 Run this step only if part m runs (the CHANGELOG row for part m).
 
-The `Reference table code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/reference_table.py`.
+The `Reference table code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/reference_table.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
 
 Run this step after you commit `stats_*.csv` and `delay_reference.csv`. Do not run step 9 again after step 10.
 
@@ -455,6 +461,8 @@ The column `n_draws_equal` counts the draws with the same rounded median rho as 
 Stops and recovery:
 
 - A message about the `Reference table code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
 - `was not made from ... at HEAD: do not repeat a run, see RUNBOOK.md`: do the recovery of step 8d for this message. Use the table that the message names.
 - `the pass is not in the history of delay_reference.csv`: step 9 ran again after step 10. Restore the copy of the passes that step 10 used.
 - `the saved pass is not usable`: a file of the passes changed. Restore the copy of the passes that step 10 used.
