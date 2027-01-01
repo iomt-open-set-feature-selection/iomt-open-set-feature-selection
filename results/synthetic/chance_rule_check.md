@@ -96,7 +96,7 @@ Shifts are in standard deviations of the simulated block score. The audit part n
 | Version | Name | First run: values | First run | Second run: values | Second run |
 |---|---|---|---|---|---|
 | 4 | device flips, a miss counts half (the backup rule) | false claims, largest (A3, n=23) 0.0345; power at P60 1.0000 | PASS | false claims, largest (A2, n=23) 0.0305; power at P60 1.0000 | PASS |
-| 21 | device flips of the rank against chance, half ties (the A13 rule) | false claims, largest (A3, n=23) 0.0425; power at P60 1.0000 | PASS | false claims, largest (A2, n=31) 0.0415; power at P60 1.0000 | PASS |
+| 21 | device flips of the rank against chance, half ties (the A13 rule) | false claims, largest (A3, n=23) 0.0425; power at P60 1.0000 | PASS | false claims, largest (A1, n=31) 0.0415; power at P60 1.0000 | PASS |
 | 22 | version 21 with a rank for each seed | false claims, largest (A3, n=23) 0.0400; power at P60 1.0000; power at P120 above version 21 0.0025 | FAIL | false claims, largest (A2, n=31) 0.0370; power at P60 1.0000; power at P120 above version 21 -0.0005 | not judged (failed the first run); these values fail |
 | 23 | alarms before the attacker stops | false claims, largest (A1, n=31) 0.0250; power at P60 1.0000; power at P120 0.9995 | PASS | false claims, largest (A2, n=31) 0.0235; power at P60 1.0000; power at P120 0.9990 | PASS |
 | 24 | version 22 with delays cut at the attacker stop | false claims, largest (A1, n=31) 0.0240; power at P60 1.0000; power at P120 0.9995 | PASS | false claims, largest (A2, n=31) 0.0235; power at P60 1.0000; power at P120 0.9990 | PASS |
@@ -104,7 +104,7 @@ Shifts are in standard deviations of the simulated block score. The audit part n
 | 29 | agreement of the seeds | false claims, largest (A3, n=31) 0.0110; power at P60 0.9925 | PASS | false claims, largest (A3, n=31) 0.0105; power at P60 0.9930 | PASS |
 | 30 | version 21 that also holds without each capture | false claims, largest (A4, n=31) 0.0055; power at P60 0.9995 | PASS | false claims, largest (A3, n=31) 0.0080; power at P60 1.0000 | PASS |
 | 31 | version 21, blocked if the controls react | false claims, largest (A3, n=23) 0.0385; share of the claims of 21 kept at P60 0.9475 | PASS | false claims, largest (A3, n=31) 0.0395; share of the claims of 21 kept at P60 0.9545 | PASS |
-| 32 | version 21, blocked by alarms before the attack | false claims, largest (A3, n=23) 0.0370; share of the claims of 21 kept at P60 0.8245 | PASS | false claims, largest (A3, n=23) 0.0360; share of the claims of 21 kept at P60 0.8360 | PASS |
+| 32 | version 21, blocked by alarms before the attack | false claims, largest (A3, n=23) 0.0370; share of the claims of 21 kept at P60 0.8245 | PASS | false claims, largest (A1, n=31) 0.0360; share of the claims of 21 kept at P60 0.8360 | PASS |
 | 33 | earlier windows of the same capture | false claims, largest (A0, n=31) 0.0475; power at P60 1.0000 | PASS | false claims, largest (A4, n=31) 0.0550; power at P60 1.0000 | PASS |
 | 35 | version 21, attacks with 10 or more onsets | false claims, largest (A5, n=31) 0.0375; power at A5P 1.0000 | PASS | false claims, largest (A5, n=31) 0.0375; power at A5P 1.0000 | PASS |
 

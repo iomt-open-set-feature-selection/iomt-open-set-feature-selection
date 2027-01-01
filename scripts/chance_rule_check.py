@@ -572,7 +572,8 @@ def judge(c, seed, rule):
     """[(condition, value, "<=" or ">=", limit)] of a version with a limit."""
     rate = lambda setting, r=rule, n=31: c[seed, setting, r, n][0] / c[seed, setting, r, n][1]
     sets = ("A5",) if rule == 35 else NULL + SHIFT if rule in (31, 32, 33) else NULL
-    worst, where, n = max((rate(s, n=n), s, n) for s in sets for n in (31, 23))
+    # on a tie the first setting in order is named
+    worst, where, n = max(((rate(s, n=n), s, n) for s in sets for n in (31, 23)), key=lambda x: x[0])
     out = [(f"false claims, largest ({where}, n={n})", worst, "<=", limit(c[seed, sets[0], rule, 31][1]))]
     if rule in (31, 32):                      # these versions claim only if 21 claims
         base = rate("P60", 21)

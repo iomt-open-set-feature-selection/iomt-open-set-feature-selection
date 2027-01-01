@@ -75,6 +75,7 @@ def test_committed_rates_give_the_numbers_of_section_7():
     passed = {seed: [r for r in C.JUDGED if C.passes(C.judge(c, seed, r))] for seed in C.SEEDS}
     assert len(C.JUDGED) == 12 and len(passed[first]) == 11 and passed[first] == passed[second]
     assert 22 not in passed[first]
+    assert C.judge(c, second, 21)[0][0] == "false claims, largest (A1, n=31)"          # a tie with A2, as in the run
     assert C.markdown(c) == (C.OUT / C.MD).read_text(encoding="utf-8")
 
 
