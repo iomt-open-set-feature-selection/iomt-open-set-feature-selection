@@ -1,18 +1,21 @@
 """Is detection with 39 features better than chance? The one secondary test of A13, and its table (section 6).
 
     python -m iomt.experiments.chance_rule run   # -> results/aggregated/chance_part_l.csv, chance_rule*.csv
+    python -m iomt.experiments.chance_rule run --file-lost   # only if the seed-mean file is lost for good
 
 The command stops unless the guard of stats_inputs.py passes with the "Chance rule code" row. The A13 row must have
 both signatures. delay.csv, delay_placebo.csv, delay_placebo_rho.csv and the hash record of the seed-mean file must
-be committed. The delay tables and the seed-mean file must come from one commit.
+be committed. The delay tables and the seed-mean file must come from one commit. The hash record must have the same
+bytes as in the commit that last changed delay.csv. A record of a later commit does not count.
 
 chance_part_l.csv has one row for k = 39 and one row for each primary cell. It is descriptive and uses no seed-mean
-file. A k < 39 row uses the matched attacks of the cell. The columns of found alarms and shares use the attacks with a
-placebo onset. chance_rule_attacks.csv gives r, u and d of each counted recon attack, so that a reader can calculate p
-again. chance_rule.csv has the result in one row.
+file. A k < 39 row uses the matched attacks of the cell. real_found uses all attacks of the row. placebo_found and
+the shares at or below real use the attacks with a placebo onset. chance_rule_attacks.csv gives r, u and d of each
+counted recon attack, so that a reader can calculate p again. chance_rule.csv has the result in one row.
 
-If the seed-mean file is missing or has another SHA-256 than the record, the command makes no chance claim
-(A13 section 3). It still writes the three tables. That result is final.
+If the seed-mean file is missing or has another SHA-256 than the record, the command stops. Restore the file.
+If the file is lost for good, --file-lost writes the three tables and makes no chance claim (A13 section 3).
+That result is final.
 """
 from __future__ import annotations
 
@@ -100,6 +103,11 @@ def part_l(delays, placebo, placebo_rho, rho, cfg) -> pd.DataFrame:
     both arms. The placebo median also leaves out the attacks without a kept onset."""
     unit = ["attack_id", "selector", "k"]
     low = [t[(t.detector == S.PRIMARY_DETECTOR) & (t.family == S.PRIMARY_FAMILY)] for t in (delays, placebo)]
+    keys = [*unit, "seed"]      # a mean would leave out a missing seed or a blank share without a message
+    if len(low[0][keys].merge(low[1][keys], on=keys)) != len(low[0]):
+        raise SystemExit(f"{PLACEBO_CSV} does not have a row for each attack, arm and seed of {SI.DELAY_CSV}")
+    if low[1][low[1].n_onsets > 0][["alarm_share", "share_le_real"]].isna().any(axis=None):
+        raise SystemExit(f"{PLACEBO_CSV}: a placebo share is blank")
     found = low[0].groupby(unit).detected_within_horizon.mean()
     seeds = low[1].groupby(unit)[["n_onsets", "alarm_share", "share_le_real"]].mean()
     shares = seeds.join(found).reset_index()
@@ -111,10 +119,11 @@ def part_l(delays, placebo, placebo_rho, rho, cfg) -> pd.DataFrame:
         else:
             cell = S.rq1_cell(rho, S.PRIMARY_DETECTOR, selector, S.PRIMARY_FAMILY, k)
             ids = cell.attack_id
-        t = shares[(shares.selector == selector) & (shares.k == k) & shares.attack_id.isin(ids) & (shares.n_onsets > 0)]
+        every = shares[(shares.selector == selector) & (shares.k == k) & shares.attack_id.isin(ids)]
+        t = every[every.n_onsets > 0]
         q25, median, q75 = t.share_le_real.quantile([.25, .5, .75])
         row = {"selector": selector, "family": S.PRIMARY_FAMILY, "k": k, "n_attacks": len(ids),
-               "n_attacks_with_onsets": len(t), "real_found": t.detected_within_horizon.mean(),
+               "n_attacks_with_onsets": len(t), "real_found": every.detected_within_horizon.mean(),
                "placebo_found": t.alarm_share.mean(), "share_le_real_q25": q25, "share_le_real_median": median,
                "share_le_real_q75": q75}
         if k < K.K_FULL:
@@ -138,10 +147,13 @@ def recorded_sha(rev: str) -> str:
     line = re.fullmatch(rf"([0-9a-f]{{64}}) [ *]{re.escape(SEED_MEAN)}\r?\n?", text)
     if not line:
         raise SystemExit(f"{RECORD} is not the sha256sum line of {SEED_MEAN}")
+    made = K._git("log", "-1", "--format=%H", rev, "--", SI.DELAY_CSV)
+    if K._head(made, RECORD) != K._head(rev, RECORD):
+        raise SystemExit(f"{RECORD} is not the record of commit {made}, the last one that changed {SI.DELAY_CSV}")
     return line[1]
 
 
-def run(cfg) -> None:
+def run(cfg, file_lost: bool = False) -> None:
     tags = SI.guard(MODULE, ROW, (PART_L, ATTACKS, OUT), (PLACEBO_CSV, PLACEBO_RHO_CSV))
     rev = tags["git_sha"]
     a13 = K._signed_sha(rev, K._head(rev, A13) or b"", "A13")
@@ -156,10 +168,15 @@ def run(cfg) -> None:
     except FileNotFoundError:
         data = None
     got = "" if data is None else hashlib.sha256(data).hexdigest()
+    why = "is missing" if data is None else "does not have the recorded SHA-256"
+    if file_lost and got == want:
+        raise SystemExit(f"{SEED_MEAN} has the recorded SHA-256: run the command without --file-lost")
+    if not file_lost and got != want:
+        raise SystemExit(f"{SEED_MEAN} {why}: restore the file. Use --file-lost only if the file is lost for good")
 
     rho = S.attack_rho(delays, pairs, attacks, cfg)
     r = attack_r(rho)
-    if got == want:
+    if not file_lost:
         onsets = pd.read_csv(io.BytesIO(data), dtype=dict.fromkeys(K.TEXT_TAGS, str))
         for column in ("protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"):
             if set(onsets[column]) != set(delays[column]):
@@ -168,7 +185,6 @@ def run(cfg) -> None:
         check_counts(values, placebo)
         result = decide(values)
     else:
-        why = "is missing" if data is None else "does not have the recorded SHA-256"
         values = r.assign(n_onsets=np.nan, u=np.nan, d=np.nan)[
             ["attack_id", "device_id", "capture_id", "n_onsets", "r", "u", "d"]]
         result = {"n_counted": len(r), "claim": False,
@@ -185,8 +201,8 @@ def run(cfg) -> None:
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Is detection with 39 features better than chance? (A13)")
     ap.add_argument("cmd", choices=["run"])
-    ap.parse_args(argv)
-    run(P.load())
+    ap.add_argument("--file-lost", action="store_true", help="the seed-mean file is lost: write no chance claim")
+    run(P.load(), ap.parse_args(argv).file_lost)
 
 
 if __name__ == "__main__":

@@ -230,7 +230,7 @@ def test_part_l_by_hand():
     rows = out.set_index(["selector", "k"])
     cell = rows.loc[("mi", 6)]
     assert (cell.n_attacks, cell.n_attacks_with_onsets) == (5, 4)            # x4 is not matched; x3 has no onset
-    assert cell.real_found == (1 + 0 + .5 + 1) / 4
+    assert cell.real_found == (1 + 0 + 0 + .5 + 1) / 5                        # x3 counts here, but in no share
     assert cell.placebo_found == pytest.approx((.6 + 0 + .9 + .2) / 4)
     assert cell[["share_le_real_q25", "share_le_real_median", "share_le_real_q75"]].tolist() == [.4375, .625, .8125]
     assert (cell.n_real_rho, cell.real_rho_median) == (4, 3.5)              # without x2
@@ -238,12 +238,26 @@ def test_part_l_by_hand():
     assert (cell.onsets_kept_min, cell.onsets_kept_median) == (0, 1)        # 4, 2, 0, 1, 0
     full = rows.loc[("none", 39)]
     assert (full.n_attacks, full.n_attacks_with_onsets) == (6, 5)
-    assert full.real_found == (1 + 0 + 0 + .5 + 1) / 5
+    assert full.real_found == (1 + 0 + 0 + 0 + .5 + 1) / 6
     assert full.share_le_real_median == .75 - .25          # 0, .25, .5, .75 and 1
     assert full[["n_real_rho", "real_rho_median", "n_placebo_rho", "placebo_rho_median", "onsets_kept_min",
                  "onsets_kept_median"]].isna().all()
     empty = rows.loc[("binary_mi", 6)]
     assert empty.n_attacks == 0 and np.isnan(empty.real_found) and pd.isna(empty.onsets_kept_min)
+
+
+@pytest.mark.parametrize("case", ["one seed", "one attack", "blank alarm_share", "blank share_le_real"])
+def test_part_l_stops_on_an_incomplete_placebo_table(case):
+    delays, placebo, placebo_rho, rho = part_l_inputs()
+    first = (placebo.attack_id == "x1") & (placebo.family == "recon") & (placebo.k == 39)
+    if case.startswith("blank"):
+        placebo.loc[first & (placebo.seed == 1), case.split()[1]] = NAN
+        message = "a placebo share is blank"
+    else:
+        placebo = placebo[~(first & (placebo.seed == 1) if case == "one seed" else first)]
+        message = "does not have a row for each attack, arm and seed"
+    with pytest.raises(SystemExit, match=message):
+        C.part_l(delays, placebo, placebo_rho, rho, P.load())
 
 
 def test_the_kept_onsets_use_all_matched_attacks():
@@ -323,17 +337,17 @@ def world(built, tmp_path, monkeypatch):
     return root
 
 
-def run():
-    C.run(W.test_cfg())
+def run(file_lost=False):
+    C.run(W.test_cfg(), file_lost)
 
 
 def read(root, path):
     return pd.read_csv(root / path)
 
 
-def refused(root, message):
+def refused(root, message, file_lost=False):
     with pytest.raises(SystemExit, match=message):
-        run()
+        run(file_lost)
     assert not any((root / p).exists() for p in OUTPUTS)
 
 
@@ -390,10 +404,11 @@ LOST = {"one more byte": (lambda p: append(p, b"\n"), "does not have the recorde
 
 
 @pytest.mark.parametrize("case", LOST)
-def test_a_changed_or_missing_file_gives_part_l_and_no_claim(world, case, capsys):
+def test_a_changed_or_missing_file_stops_and_with_file_lost_makes_no_claim(world, case, capsys):
     change, why = LOST[case]
     change(world / C.SEED_MEAN)
-    run()
+    refused(world, f"placebo_onsets_seed_mean.csv {why}: restore the file")
+    run(file_lost=True)
     rule = read(world, C.OUT)
     assert not rule.claim.any() and rule.p.isna().all() and rule.n_attacks.isna().all()
     assert rule.result[0] == f"no chance claim (A13 section 3): {C.SEED_MEAN} {why}"
@@ -402,6 +417,61 @@ def test_a_changed_or_missing_file_gives_part_l_and_no_claim(world, case, capsys
     assert len(attacks) == 2 and attacks.r.notna().all() and attacks[["n_onsets", "u", "d"]].isna().all().all()
     part = read(world, C.PART_L)
     assert len(part) == 2 and part.placebo_found.notna().all() and part.share_le_real_median.notna().all()
+
+
+def test_file_lost_stops_if_the_file_is_there(world):
+    refused(world, "has the recorded SHA-256: run the command without --file-lost", file_lost=True)
+
+
+def test_the_command_line_passes_file_lost(monkeypatch):
+    got = []
+    monkeypatch.setattr(C, "run", lambda cfg, file_lost: got.append(file_lost))
+    C.main(["run"])
+    C.main(["run", "--file-lost"])
+    assert got == [False, True]
+
+
+def drop(root, *paths):
+    """As the full reset: remove the files from the commit, keep their bytes for a later commit."""
+    kept = {p: (root / p).read_bytes() for p in paths}
+    W.git(root, "rm", "-q", *paths)
+    W.git(root, "commit", "-q", "-m", "reset")
+    return kept
+
+
+def put(root, kept, path):
+    (root / path).write_bytes(kept[path])
+    commit(root)
+
+
+def test_a_record_replaced_after_the_delay_commit_stops(world):
+    append(world / C.SEED_MEAN, b"\n")
+    record(world)                                   # the new record agrees with the changed file
+    commit(world)
+    refused(world, "is not the record of commit [0-9a-f]{40}, the last one that changed results/aggregated/delay.csv")
+
+
+def test_a_record_of_a_later_commit_than_the_delay_tables_stops(world):
+    kept = drop(world, SI.DELAY_CSV, C.RECORD)
+    put(world, kept, SI.DELAY_CSV)
+    put(world, kept, C.RECORD)
+    refused(world, "is not the record of commit")
+
+
+def test_a_new_run_with_both_in_one_commit_passes_also_after_a_merge(world):
+    """A full reset, then a new run with another placebo file. A later merge of another branch changes nothing."""
+    kept = drop(world, SI.DELAY_CSV, C.RECORD)
+    append(world / C.SEED_MEAN, b"\n")
+    (world / SI.DELAY_CSV).write_bytes(kept[SI.DELAY_CSV])
+    record(world)
+    commit(world)
+    branch = W.git(world, "rev-parse", "--abbrev-ref", "HEAD")
+    W.git(world, "checkout", "-q", "-b", "side", "HEAD~2")
+    W.git(world, "commit", "-q", "--allow-empty", "-m", "side")
+    W.git(world, "checkout", "-q", branch)
+    W.git(world, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    run()
+    assert (world / C.OUT).exists()
 
 
 @pytest.mark.parametrize("case", ["not committed", "changed", "absent", "two spaces of another file"])
@@ -434,8 +504,11 @@ def test_a_delay_table_of_another_commit_stops(world):
 
 
 def test_a_seed_mean_file_of_another_commit_stops(world):
-    edit(world, C.SEED_MEAN, git_sha=W.git(world, "rev-parse", "HEAD~1"))
-    record(world)                                   # the record agrees with the file
+    other = W.git(world, "rev-parse", "HEAD~1")
+    kept = drop(world, SI.DELAY_CSV, C.RECORD)
+    edit(world, C.SEED_MEAN, git_sha=other)
+    (world / SI.DELAY_CSV).write_bytes(kept[SI.DELAY_CSV])
+    record(world)                                   # the record agrees with the file, in the commit of delay.csv
     commit(world)
     refused(world, "placebo_onsets_seed_mean.csv: git_sha is not the one of delay.csv")
 
