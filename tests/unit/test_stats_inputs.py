@@ -253,8 +253,9 @@ def rho_by_hand(tmp_path):
 def test_medians_by_hand(tmp_path):
     cfg, rho = rho_by_hand(tmp_path)
     out = SI.medians(rho, cfg)
-    assert out.columns.tolist() == ["selector", "family", "k", "median_delay_s", "n_attacks", "n_censored",
-                                    "n_censored_both", "median_delay_39_same_attacks_s", "devices"]
+    assert out.columns.tolist() == ["selector", "family", "k", "median_delay_s", "median_at_least", "n_attacks",
+                                    "n_censored", "n_censored_both", "median_delay_39_same_attacks_s",
+                                    "median_39_at_least", "devices"]
     assert len(out) == 2 * 3 * 2                                                # selectors x families x k
     got = {(r.selector, r.family, r.k): (r.median_delay_s, r.n_attacks, r.n_censored, r.n_censored_both,
                                          r.median_delay_39_same_attacks_s, r.devices) for r in out.itertuples()}
@@ -271,3 +272,33 @@ def test_an_empty_cell_keeps_its_row(tmp_path):
     empty = out[out.family == "malformed_mqtt"]
     assert len(empty) == 4 and (empty.n_attacks == 0).all() and (empty.devices == "").all()
     assert empty.median_delay_s.isna().all() and empty.median_delay_39_same_attacks_s.isna().all()
+    assert empty.median_at_least.isna().all() and empty.median_39_at_least.isna().all()
+
+
+#        delays of one cell, which of them are censored, can the true median be higher
+AT_LEAST = {
+    "odd n, the middle one censored": ([10, 20, 30], [0, 1, 0], True),
+    "censored above the middle": ([10, 20, 30], [0, 0, 1], False),
+    "censored below the middle": ([10, 20, 30], [1, 0, 0], True),
+    "even n, one of the two middle ones censored": ([10, 20, 30, 40], [0, 1, 0, 0], True),
+    "a tie keeps the median": ([10, 20, 20], [1, 0, 0], False),
+}
+
+
+@pytest.mark.parametrize("case", AT_LEAST)
+@pytest.mark.parametrize("arm", ["k", "39"])
+def test_at_least_by_hand(case, arm):
+    delays, censored, want = AT_LEAST[case]
+    cfg = W.test_cfg()
+    cfg["selection"] |= {"selectors": ["mi"], "k_grid": [39, 6]}
+    rho = pd.DataFrame({"attack_id": [f"x{i}" for i in range(len(delays))], "device_id": "a", "family": "recon",
+                        "detector": "conformal_e", "selector": "mi", "k": 6, "matched": True,
+                        "delay_k_s": delays, "delay_39_s": delays, "censored_k": False, "censored_39": False})
+    rho[f"censored_{arm}"] = np.array(censored, dtype=bool)                     # only one arm is censored
+    out = SI.medians(rho, cfg).set_index(["family", "k"])
+    assert out.median_at_least.dtype == "boolean" and out.median_39_at_least.dtype == "boolean"
+    flags = ["median_at_least", "median_39_at_least"]
+    assert out.loc[("recon", 6), flags].tolist() == ([want, False] if arm == "k" else [False, want])
+    # the k = 39 row takes the k = 39 arm for both medians
+    assert out.loc[("recon", 39), flags].tolist() == ([want, want] if arm == "39" else [False, False])
+    assert out.loc[("malformed_mqtt", 6), flags].isna().all()                   # no attack: blank
