@@ -10,6 +10,10 @@ closed_set_accuracy.csv has one row for each selector, held-out family and k. cl
 two Spearman values over the k below 39. spearman uses the medians of A10. spearman_same_attacks uses only the attacks
 that have a match at every such k. A value is blank if a median is missing or a series is constant.
 
+median_at_least and median_39_at_least come from stats_inputs.medians. True means that the true median can be higher.
+In the paper text, write "at least" before that median. The note below the table says: "Blink_Camera and Singcall have
+no benign test windows."
+
 One checkpoint for each fit goes to results/raw/closed_set_accuracy, so a stopped run resumes at the same commit
 with the same scikit-learn.
 """
