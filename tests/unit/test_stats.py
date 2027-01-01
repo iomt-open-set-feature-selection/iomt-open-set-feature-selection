@@ -283,6 +283,12 @@ def test_primary_takes_the_columns_of_primary_test(cfg, planted, monkeypatch, mi
     assert theirs.tested_diff.sum() == theirs.hl_ci_low.notna().sum() == (0 if min_nonzero else 30)
 
 
+def test_no_primary_pair_gives_30_descriptive_cells(cfg, planted):
+    out = S.primary(planted[3][planted[3].family != "recon"], cfg, n_boot=20)
+    assert len(out) == 30 and (out.n == 0).all() and (out.diff_result == "descriptive").all()
+    assert out[["p_diff", "p_tost_holm", "hl_ci_low"]].isna().all().all()
+
+
 def test_primary_test_and_cell_agree(cfg, planted):
     """Two implementations check each other. The columns that primary_test does not have stay those of cell()."""
     from test_statistics_reference import random_world

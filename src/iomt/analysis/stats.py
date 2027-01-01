@@ -340,6 +340,8 @@ def primary(rho, cfg, n_boot=N_BOOT, min_nonzero=0, extras=True) -> pd.DataFrame
                    min_nonzero=min_nonzero, extras=extras)
             for s, k in product(selectors, ks)]
     ours = correct(rows, m, cfg)
+    if not ((rho.detector == PRIMARY_DETECTOR) & (rho.family == PRIMARY_FAMILY)).any():
+        return ours         # no pair at all: every cell is descriptive, and primary_test needs at least one pair
     theirs = primary_test.primary(rho, cfg, n_boot=n_boot, min_nonzero=min_nonzero).drop(columns=["claim", "method"])
     keys = ["selector", "k"]
     both = ours[keys].merge(theirs, on=keys, validate="one_to_one")     # keeps the row order of ours
