@@ -127,6 +127,9 @@ def build(root):
     return root
 
 
+CENSORED = {("a", 30), ("b", 24)}        # of mi and recon; a is matched at all k, b is not
+
+
 def rho_frame(cfg):
     """The columns of stats_rho.csv that the medians read: two attacks of each family."""
     rows = []
@@ -137,7 +140,9 @@ def rho_frame(cfg):
                     rows.append({"attack_id": f"{family}__{dev}", "device_id": dev, "family": family,
                                  "selector": selector, "detector": "conformal_e", "k": k,
                                  "matched": not (dev == "b" and k == 6), "delay_k_s": base + 10.0 * i,
-                                 "delay_39_s": base / 2, "censored_k": False, "censored_39": False})
+                                 "delay_39_s": base / 2,
+                                 "censored_k": (selector, family) == ("mi", "recon") and (dev, k) in CENSORED,
+                                 "censored_39": False})
     return pd.DataFrame(rows)
 
 
@@ -302,22 +307,25 @@ def test_a_test_stream_that_differs_from_the_index_stops(world, change, message)
 
 # --- the two Spearman values --------------------------------------------------------------------
 
-def by_hand(delays, falling=(0.9, 0.8, 0.7, 0.6, 0.5, 0.4), extra=()):
+def by_hand(delays, falling=(0.9, 0.8, 0.7, 0.6, 0.5, 0.4), extra=(), censored=()):
     """Return the correlation row of mi and recon. delays: attack -> delay at each k of KS; None is not matched.
 
-    Those rows are of mi and conformal_e. extra: (attack, selector, detector, delays) rows of others."""
+    Those rows are of mi and conformal_e. extra: (attack, selector, detector, delays) rows of others.
+    censored: (attack, k) of each censored delay."""
     cfg = P.load()
     given = [(a, "mi", "conformal_e", values) for a, values in delays.items()] + list(extra)
     rho = pd.DataFrame([{"attack_id": a, "device_id": a, "family": "recon", "selector": selector,
                          "detector": detector, "k": k, "matched": d is not None, "delay_k_s": d or 1.0,
-                         "delay_39_s": 5.0, "censored_k": False, "censored_39": False}
+                         "delay_39_s": 5.0, "censored_k": (a, k) in censored, "censored_39": False}
                         for a, selector, detector, values in given for k, d in zip(KS, values, strict=True)])
     accuracy = pd.DataFrame([{"selector": s, "family": f, "k": k, C.SCORE: value}
                              for s in cfg["selection"]["selectors"] for f in K.families(cfg)
                              for k, value in zip(KS, falling, strict=True)])
     out = C.correlations(accuracy.merge(SI.medians(rho, cfg), on=["selector", "family", "k"]), rho, cfg)
-    assert len(out) == 15 and out.columns.tolist() == ["selector", "family", "spearman", "n_k",
-                                                       "spearman_same_attacks", "n_same_attacks"]
+    assert len(out) == 15 and out.columns.tolist() == ["selector", "family", "spearman", "n_k", "n_k_at_least",
+                                                       "spearman_same_attacks", "n_same_attacks",
+                                                       "n_k_same_attacks_at_least"]
+    assert out.n_k_at_least.dtype == "int64" and out.n_k_same_attacks_at_least.dtype == "int64"
     return out[(out.selector == "mi") & (out.family == "recon")].iloc[0]
 
 
@@ -344,11 +352,29 @@ def test_another_detector_or_selector_does_not_make_an_attack_matched_at_all_k()
     assert got.spearman_same_attacks == pytest.approx(-0.942857, abs=1e-6) and got.n_same_attacks == 1
 
 
+def flagged(got):
+    return got.n_k_at_least, got.n_k_same_attacks_at_least
+
+
+def test_a_flag_that_only_the_first_value_has():
+    """x2 misses one k. At a k that it shares with x1, its censored delay can move the median of the two."""
+    got = by_hand({"x1": RISING, "x2": [1000] * 5 + [None]}, censored=[("x2", KS[0])])
+    assert flagged(got) == (1, 0)
+
+
+def test_a_flag_that_only_the_second_value_has():
+    """x1 has the highest of three delays at its censored k, so only the median of x1 alone can move."""
+    five = [5] * 5 + [None]
+    got = by_hand({"x1": RISING, "x2": five, "x3": five}, censored=[("x1", KS[0])])
+    assert flagged(got) == (0, 1)
+
+
 @pytest.mark.filterwarnings("error")
 def test_one_missing_median_gives_no_value():
-    got = by_hand({"x1": [10, 20, 30, None, 60, 50]})
+    got = by_hand({"x1": [10, 20, 30, None, 60, 50]}, censored=[("x1", KS[0])])
     assert np.isnan(got.spearman) and got.n_k == 5
     assert np.isnan(got.spearman_same_attacks) and got.n_same_attacks == 0
+    assert flagged(got) == (1, 0)                                  # a blank flag counts as not flagged
 
 
 @pytest.mark.filterwarnings("error")
@@ -383,6 +409,9 @@ def test_the_command_writes_both_tables(world, monkeypatch):
     assert mi.median_delay_s[30] == 45 and mi.median_delay_s[6] == 70 and mi.n_attacks[6] == 1
     assert mi.n_test_benign[6] == 96 and mi.n_test_recon[6] == 0 and mi.n_test_arp_spoofing[6] == 16
     assert correlation.spearman.notna().any() and (correlation.n_same_attacks == 1).all()
+    assert mi.median_at_least.to_dict() == {k: k in (30, 24) for k in (*KS, 39)}
+    counts = correlation.set_index(["selector", "family"])[["n_k_at_least", "n_k_same_attacks_at_least"]]
+    assert counts.loc[("mi", "recon")].tolist() == [2, 1] and counts.to_numpy().sum() == 3
 
 
 def test_a_stopped_run_resumes_to_the_same_bytes(world, monkeypatch):

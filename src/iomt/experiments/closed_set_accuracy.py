@@ -14,6 +14,10 @@ median_at_least and median_39_at_least come from stats_inputs.medians. True mean
 In the paper text, write "at least" before that median. The note below the table says: "Blink_Camera and Singcall have
 no benign test windows."
 
+n_k_at_least (for spearman) and n_k_same_attacks_at_least (for spearman_same_attacks) count the k values whose median
+has a True flag. A blank flag does not count. A Spearman value with a count above 0 uses medians that can be higher.
+Thus its order of the k values can change. The paper then gives this count beside the value.
+
 One checkpoint for each fit goes to results/raw/closed_set_accuracy, so a stopped run resumes at the same commit
 with the same scikit-learn.
 """
@@ -146,8 +150,10 @@ def correlations(accuracy: pd.DataFrame, rho: pd.DataFrame, cfg) -> pd.DataFrame
         rows.append({"selector": selector, "family": family,
                      "spearman": _spearman(mine[SCORE], mine.median_delay_s),
                      "n_k": int(mine.median_delay_s.notna().sum()),
+                     "n_k_at_least": int(mine.median_at_least.sum()),        # a blank flag adds nothing
                      "spearman_same_attacks": _spearman(mine[SCORE], fixed.median_delay_s),
-                     "n_same_attacks": int(fixed.n_attacks.iloc[0])})
+                     "n_same_attacks": int(fixed.n_attacks.iloc[0]),
+                     "n_k_same_attacks_at_least": int(fixed.median_at_least.sum())})
     return pd.DataFrame(rows)
 
 
