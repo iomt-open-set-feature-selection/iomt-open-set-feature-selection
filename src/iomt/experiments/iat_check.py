@@ -6,8 +6,8 @@ cell comes from the committed stats_rq1.csv. The check is descriptive: there is 
     python -m iomt.experiments.iat_check run [--jobs N]    # -> results/aggregated/iat_check.csv, iat_check_rho.csv
 
 The command checks these points before it reads a stream. The delay command can run. The "IAT check code," row of
-this file has both signatures. delay.csv and stats_rq1.csv are committed and current: delay.csv was made from the per-k
-tables at HEAD. stats_rq1.csv was made from the inputs, stats.py and primary_test.py at HEAD. iat_check.csv does
+this file and the "Primary test code," row of primary_test.py have both signatures. delay.csv and stats_rq1.csv are
+committed and current: delay.csv was made from the per-k tables at HEAD. stats_rq1.csv was made from the inputs, stats.py and primary_test.py at HEAD. iat_check.csv does
 not exist, and iat_check_rho.csv is not committed.
 If one point fails, the command stops.
 
@@ -74,10 +74,11 @@ def guard() -> dict:
     """Stop unless a real run is allowed; return the tags of this run."""
     tags = D.guard()
     rev = tags["git_sha"]
-    code = K._head(rev, MODULE)
-    if code is None:
-        raise SystemExit(f"{MODULE} is not committed at HEAD")
-    K._signed_sha(rev, code, "IAT check code")
+    for path, name in ((MODULE, "IAT check code"), (PRIMARY, "Primary test code")):
+        code = K._head(rev, path)
+        if code is None:
+            raise SystemExit(f"{path} is not committed at HEAD")
+        K._signed_sha(rev, code, name)
     for path in (DELAY_CSV, RQ1_CSV):
         K.require_committed(rev, K.REPO_ROOT / path)
     audit, delays, rq1 = (D.committed_csv(rev, path) for path in (D.AUDIT_CSV, DELAY_CSV, RQ1_CSV))
