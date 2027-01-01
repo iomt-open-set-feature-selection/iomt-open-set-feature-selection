@@ -266,7 +266,7 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 python -m iomt.analysis.stats
 ```
 
-Commit: `stats_*.csv` in `results/aggregated/`. After this commit, do not edit `src/iomt/analysis/stats.py` before the last step of A10 is finished. The later steps stop if this file changed.
+Commit: `stats_*.csv` in `results/aggregated/`. After this commit, do not edit `src/iomt/analysis/stats.py` or `src/iomt/analysis/primary_test.py`. Wait until the last step of A10 is finished. The later steps stop if one of these files changed.
 
 Stops and recovery:
 
@@ -277,12 +277,13 @@ Stops and recovery:
   - If the code or the data had a defect, write a new dated amendment first (A10, "New run"). Then do the full reset.
 - `is not a commit in the history of HEAD`: `delay.csv` comes from another branch. Go to the branch on which step 8 ran.
 - The message names the `Statistics code` row: the row is missing, is not signed, or has another hash. Correct the row as in items 2 and 3.
+- The message names the `Primary test code` row: handle it in the same way as the `Statistics code` row.
 
 The IAT run (A10 part o) also comes after step 8. See step 8c.
 
 ### Step 8c. IAT check
 
-The `IAT check code,` row in `protocol/CHANGELOG.md` must be signed. It gives the SHA-256 of `src/iomt/experiments/iat_check.py`. The `Primary test code,` row must be signed too.
+The `IAT check code,` row in `protocol/CHANGELOG.md` must be signed. It gives the SHA-256 of `src/iomt/experiments/iat_check.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
 
 Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`.
 
@@ -298,10 +299,10 @@ Stops and recovery:
 
 - A stopped run: run the command again at the same commit.
 - `results/aggregated/stats_rq1.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
-  - The message can also name `run_length_k_pairs.csv`, `attacks.csv` or `stats.py`.
+  - The message can also name `run_length_k_pairs.csv`, `attacks.csv`, `stats.py` or `primary_test.py`.
   - Do not run step 8b again. Find the commit that changed the file.
   - If the change was a mistake, restore the file that the message names, not `stats_rq1.csv`: `git checkout <git_sha of stats_rq1.csv> -- <path of the file>`. Commit. Then run this step again.
-  - If you restore `stats.py`, its signed row must hold the hash of the restored file.
+  - If you restore `stats.py` or `primary_test.py`, its signed row must hold the hash of the restored file.
   - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
 - `delay.csv was not made from run_length_k.csv at HEAD`: do the recovery of step 8b. Then run this step again.
 - `iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
