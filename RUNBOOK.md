@@ -248,7 +248,7 @@ Then make the hash record of the placebo file (A13 section 3). Run this command 
 sha256sum results/raw/delay/placebo_onsets_seed_mean.csv > results/aggregated/placebo_onsets_seed_mean.sha256
 ```
 
-Commit: `delay.csv`, `delay_placebo.csv`, `delay_placebo_rho.csv` and `placebo_onsets_seed_mean.sha256` in `results/aggregated/`.
+Commit: `delay.csv`, `delay_placebo.csv`, `delay_placebo_rho.csv` and `placebo_onsets_seed_mean.sha256` in `results/aggregated/`. Put the four files in one commit: step 8h does not accept a record of a later commit.
 
 Stops and recovery:
 
@@ -274,7 +274,7 @@ Commit: `stats_*.csv` in `results/aggregated/`.
 
 The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
 
-### Step 8c. Chance rule (A13)
+### Step 8h. Chance rule (A13)
 
 Run this step after step 8b. Before it, check these points:
 
@@ -286,10 +286,18 @@ Run this step after step 8b. Before it, check these points:
 sha256sum -c results/aggregated/placebo_onsets_seed_mean.sha256
 ```
 
-If the result is not `OK`, restore `results/raw/delay/` from the safe copy and check again. Do this before you run the rule. With a lost or different file, the command makes no chance claim (A13 section 3). That result is final.
+If the result is not `OK`, restore `results/raw/delay/` from the safe copy and check again. The command stops while the file is missing or different.
+
+Never copy or rename a result table inside the repository.
 
 ```
 python -m iomt.experiments.chance_rule run
+```
+
+Only if no copy of the file with the recorded hash exists, run this command. It makes no chance claim (A13 section 3), and this result is final.
+
+```
+python -m iomt.experiments.chance_rule run --file-lost
 ```
 
 Commit: `chance_part_l.csv`, `chance_rule_attacks.csv` and `chance_rule.csv` in `results/aggregated/`.
@@ -297,9 +305,12 @@ Commit: `chance_part_l.csv`, `chance_rule_attacks.csv` and `chance_rule.csv` in 
 Stops and recovery:
 
 - A message about the `A13,` row or the `Chance rule code,` row: the row is missing or not signed, or the file changed after the signature. Restore the signed file, or sign a new row.
-- `placebo_onsets_seed_mean.sha256 is not committed at HEAD`, or `is not the sha256sum line`: restore the record from the commit of step 8. If step 8 made no record, do not run this step. A and B then decide.
+- `placebo_onsets_seed_mean.sha256 is not committed at HEAD`, `is not the sha256sum line` or `is not the record of commit`: restore the record from the commit of step 8. If that commit has no record, do not run this step. A and B then decide.
+- `restore the file`: copy `results/raw/delay/` back from the safe copy. Then run the command again.
+- `without --file-lost`: the file is correct. Run the command without this option.
 - `is not committed at HEAD and unchanged` for another file: commit the file that the message names.
 - `more than one commit`, `is not the one of delay.csv` or `same number of onsets`: do not continue. The files are not from one run.
+- `does not have a row for each attack` or `a placebo share is blank`: do not continue. `delay_placebo.csv` is not complete.
 - `writing the tables failed`, or a stopped run: close the program that holds a table open. Run the command again.
 - `chance_rule.csv exists`: the step is done. A repeat needs a new dated amendment.
 
