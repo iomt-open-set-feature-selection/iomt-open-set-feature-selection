@@ -16,7 +16,9 @@ Synthetic data only. `scripts/chance_rule_check.py` wrote this file; do not edit
 
 - We wrote the versions, the limits and the choice before the first full run.
 - The choice: version 21 first, then version 4. A version must pass twice. We did not choose by power.
-- Before the run there were only trials of a few studies.
+- Before the choice, we had seen only trials of up to 32 studies and the tests of the program.
+- After the choice and before the full run, we ran one check with 400 studies of A0, P60 and P120. It covered versions 21 and 4.
+- That check compared placebo onsets every 10 blocks with every 40 blocks. Both versions stayed inside the limits. It changed nothing.
 - The first version failed in a trial of 2 studies. Ties counted in full, so the mean share without a signal was 0.88, not 0.5.
 
 ## The 18 versions
