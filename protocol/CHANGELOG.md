@@ -22,6 +22,8 @@ Every change after the freeze gets a line: date, version, what changed, why, who
 | 2026-12-25 | 2 | A10 splice rule, protocol/splice_classifier_rule.yaml (A10 section e). Its SHA-256 is e4e1d0cee7d453637bb2f71b94330ca4ac09dfce8abd2f7b7b1956d8c0c40ca1. | The splice check does not run without this row. | A, B (A: PR #8; B: PR #8) | none (no splice result exists) |
 | 2026-12-25 | 2 | A10, Stage 2 analysis of CICIoMT2024. protocol/analysis_plan_amendment_a10.md gives the rules. Its SHA-256 is 29dd2c1f8874d5f1c31f48f8ca7c86405486655183f495e7319f1d71220b827d. | The per-k run and the later Stage 2 runs do not start without this row. | A, B (A: PR #8; B: PR #8) | none (no delay, RQ6, M9 or harm result exists) |
 | 2026-12-25 | 2 | A10 harm rules, protocol/harm_rules.md. Its SHA-256 is d5f4e3bbf24e48778714bae16b9d916c90f5e826b6513143a02c617888e720d0. | The harm count does not run without this row. | A, B (A: PR #8; B: PR #8) | none (no harm count exists) |
+| 2027-01-01 | 2 | A12, KL prediction of delay inflation (RQ2). protocol/analysis_plan_amendment_a12.md gives the rules. Its SHA-256 is 8d3bac07e6c15cc34d781d39d636468ee7fe0eb648abf9a63a3f0f207ef0a00f. | A10 section b defers this prediction to a later dated amendment. | A, B (A: PR #21; B: PR #21) | none (no KL on real data and no delay exists) |
+| 2027-01-01 | 2 | A12 code, src/iomt/info/kl.py and src/iomt/info/predict.py at commit 898638a0145112ed13dff30bccce08a1f653fb91. | A10 asks for a row with the commit of new analysis code before it runs on real data. | A, B (A: PR #21; B: PR #21) | none (no KL on real data exists) |
 
 All nine amendments are post-hoc. Gates 3, 4 and 5b first failed on 25 Oct 2026. The paper states this. Person A set A8 before a delay result existed.
 
