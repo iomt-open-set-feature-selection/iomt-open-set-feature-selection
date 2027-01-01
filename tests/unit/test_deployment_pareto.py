@@ -238,7 +238,7 @@ def edit_csv(root, path, **columns):
 
 
 def changelog(root, *names):
-    files = {"Deployment Pareto code": DP.MODULE, "Statistics code": SI.STATS}
+    files = {"Deployment Pareto code": DP.MODULE, "Statistics code": SI.STATS, "Primary test code": SI.PRIMARY}
     rows = [f"| 2027-01-02 | 2 | {n}, {files[n]}. SHA-256 {P.sha256(root / files[n])}. | y | A, B | none |\n"
             for n in names]
     put(root, "protocol/CHANGELOG.md", HEAD + "".join(rows))
@@ -247,7 +247,7 @@ def changelog(root, *names):
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
-    """delay_world with its delays, then stats_rho.csv, latency.csv and the two signed code rows."""
+    """delay_world with its delays, then stats_rho.csv, latency.csv and the three signed code rows."""
     root = W.build(tmp_path_factory.mktemp("built"))
     # the statistics need capture ids, and a pair status that agrees with its alarm counts
     edit_csv(root, D.ATTACKS_CSV, capture_id=list(W.ORIGINS))
@@ -257,7 +257,7 @@ def built(tmp_path_factory):
         W.patch(mp, root)
         D.run(W.test_cfg(), jobs=1)
     W.commit(root)
-    for path in (DP.MODULE, DP.LATENCY, SI.STATS):
+    for path in (DP.MODULE, DP.LATENCY, SI.STATS, SI.PRIMARY):
         put(root, path, (REPO_ROOT / path).read_text(encoding="utf-8"))
     for path in CODE[1:]:
         put(root, path, "x = 1\n")
@@ -267,7 +267,7 @@ def built(tmp_path_factory):
     delays, pairs, attacks = (pd.read_csv(root / path, dtype=dict.fromkeys(K.TEXT_TAGS, str)) for path in S.INPUTS)
     S.attack_rho(delays, pairs, attacks, W.test_cfg()).assign(**tags).to_csv(root / SI.RHO_CSV, index=False)
     timing_csv(root, [39, 6], [3.5, 1.25])
-    changelog(root, "Deployment Pareto code", "Statistics code")
+    changelog(root, "Deployment Pareto code", "Statistics code", "Primary test code")
     return root
 
 
