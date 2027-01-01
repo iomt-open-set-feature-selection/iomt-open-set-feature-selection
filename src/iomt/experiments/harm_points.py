@@ -1,9 +1,10 @@
 """Harm points of the counted attack streams (protocol/harm_rules.md, "rules" below).
 
-Step 1: one streaming pass over each pcap, kept as device events, plus the three event counters. parse_events keeps the frames that belong to a device (the device_mask rule) and adds, per MQTT PUBLISH or PUBACK on
-port 1883, one extra row with payload_len 0 (so a message row is never a TCP segment). Each TCP packet row with the SYN flag
-has the SYN mark. A packet row to port 1883 also has the other marks: FIN, data that is only whole messages other than PUBLISH, or data that an earlier connection on the port may have
-sent (stale: it is not framed).
+Step 1: one streaming pass over each pcap, kept as device events, plus the four event counters. parse_events keeps the frames
+that belong to a device (the device_mask rule). It adds one extra row per MQTT PUBLISH or PUBACK on port 1883. That row has
+payload_len 0, so a message row is never a TCP segment. Each TCP packet row with the SYN flag has the SYN mark. A packet row
+to port 1883 can also have three other marks. They are FIN, data that is only whole messages other than PUBLISH, and stale
+data. Stale data is data that an earlier connection on the port may have sent. It is not framed.
 Rows are not sorted: the counters sort by (ts, file_order). Cache: data/interim/harm/<capture>.npz.
 
 Step 2: the signs H1-H3 as pure functions on those events, the harm point and the family summary. `run` writes
@@ -17,7 +18,7 @@ alone on disk is a run that stopped between the two. The run then computes again
 A limit of H2: the connection is the 4-tuple. A device can connect again with the same 4-tuple and first sequence number.
 Its new data then counts as retransmission, which can give a false H2 sign. harm_streams.csv counts such starts in
 h2_reused_starts (attack capture, up to the end) and h2_reused_starts_ref (benign reference). harm_families.csv has the
-sum of h2_reused_starts. These upper limits change no sign.
+sum of h2_reused_starts. These counts are not exact and change no sign.
 
     python -m iomt.experiments.harm_points [--jobs N] [--force]
 """
@@ -483,10 +484,10 @@ def retransmissions(ev, ips, mac):
 
 
 def reused_starts(ev, ips, mac):
-    """Bool per row: a device SYN with the number of an earlier device SYN on the same 4-tuple, with device data on that 4-tuple
-    after the latest such SYN, in the order (ts, file_order). H2 can take the data that follows for retransmissions. A SYN that
-    only arrives late after data looks the same, so the number is an upper limit. It changes no sign: read it beside the H2
-    count, as a limit of that count."""
+    """Bool per row: a device SYN that repeats the number of an earlier device SYN on the same 4-tuple. Device data must come
+    between the latest such SYN and this one, in the order (ts, file_order). H2 can take the data that follows for
+    retransmissions. The count is not exact: a late SYN copy adds one, and an incomplete capture can hide a start. It changes
+    no sign."""
     out = np.zeros(len(ev), dtype=bool)
     idx = np.flatnonzero(_from_device(ev, ips, mac) & (ev["proto"] == 6) & (ev["sport"] > 0))
     idx = idx[np.lexsort((ev["file_order"][idx], ev["ts"][idx]))]

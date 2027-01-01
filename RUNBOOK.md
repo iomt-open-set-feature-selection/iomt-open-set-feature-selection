@@ -309,7 +309,7 @@ python -m iomt.experiments.harm_points
 
 Commit: `harm_streams.csv` and `harm_families.csv` in `results/aggregated/`.
 
-The `h2_reused_starts` columns count connections that start again with the same 4-tuple and sequence number. H2 can read their data as retransmissions, so report these upper limits beside H2.
+The `h2_reused_starts` columns count connections that start again with the same 4-tuple and sequence number. H2 can read their data as retransmissions, so report these counts beside H2. The counts are not exact. A late SYN copy adds one, and an incomplete capture can hide a start.
 
 Stops and recovery:
 

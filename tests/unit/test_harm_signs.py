@@ -893,6 +893,32 @@ def test_reused_starts_take_the_time_order_not_the_file_order(tmp_path):
     assert ev["ts"][H.reused_starts(ev, IPS, DEV_MAC)].tolist() == [T + 3]
 
 
+def test_a_broker_reuses_a_start_with_its_syn_ack(tmp_path):
+    """The device is the broker: it sends from port 1883 to port 40000. Flags 0x12 are SYN and ACK."""
+    port = {"sport": 1883, "dport": 40000}
+    start = {"flags": SYN | dpkt.tcp.TH_ACK, **port}
+    ev = parsed(tmp_path, [mq(**S(1, **start)), mq(**D(2, **port)), mq(**S(3, **start))])
+    assert H.reused_starts(ev, IPS, DEV_MAC).sum() == 1
+
+
+def test_a_syn_with_fin_is_a_start(tmp_path):
+    flags = SYN | dpkt.tcp.TH_FIN          # to port 1883, where the mark keeps both bits
+    ev = parsed(tmp_path, [mq(**S(1, flags=flags)), mq(**D(2)), mq(**S(3, flags=flags))])
+    assert H.reused_starts(ev, IPS, DEV_MAC).sum() == 1
+
+
+def test_reused_starts_take_the_file_order_at_one_time(tmp_path):
+    ev = parsed(tmp_path, [mq(**S(1)), mq(**D(1)), mq(**S(1))])
+    assert ev["file_order"][H.reused_starts(ev, IPS, DEV_MAC)].tolist() == [2]
+
+
+def test_a_start_that_the_capture_lacks_is_not_counted(tmp_path):
+    """A limit of the count: the capture lacks the first SYN. H2 still counts the data sent again."""
+    ev = parsed(tmp_path, [mq(**D(1)), mq(**S(2)), mq(**D(3))])
+    assert H.reused_starts(ev, IPS, DEV_MAC).sum() == 0
+    assert H.retransmissions(ev, IPS, DEV_MAC).sum() == 1
+
+
 # ---- H3 ----
 
 def test_h3_delay_must_exceed_the_reference():
