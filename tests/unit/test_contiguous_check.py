@@ -120,9 +120,10 @@ HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|
 
 
 def changelog(root, own="A, B", statistics="A, B"):
-    """One signed row for the module and one for stats.py; own=None leaves the module row out."""
+    """One signed row for the module, stats.py and primary_test.py; own=None leaves the module row out."""
     rows = [f"| 2027-01-02 | 2 | {name}, {path}. SHA-256 {P.sha256(root / path)}. | y | {who} | none |\n"
-            for name, path, who in ((C.ROW, C.MODULE, own), ("Statistics code", SI.STATS, statistics)) if who]
+            for name, path, who in ((C.ROW, C.MODULE, own), ("Statistics code", SI.STATS, statistics),
+                                    ("Primary test code", SI.PRIMARY, "A, B")) if who]
     put(root, "protocol/CHANGELOG.md", HEAD + "".join(rows))
     commit(root)
 
@@ -136,6 +137,7 @@ def built(tmp_path_factory):
         D.run(W.test_cfg(), jobs=1)
     edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(capture_id="cap_" + t.attack_id), committed=False)
     put(root, SI.STATS, "# stats.py of the world\n")      # in the commit that makes the statistics
+    put(root, SI.PRIMARY, "# primary_test.py of the world\n")
     put(root, "requirements.txt", (K.REPO_ROOT / "requirements.txt").read_text(encoding="utf-8-sig"))
     W.git(root, "add", "src", "requirements.txt")
     W.commit(root)
