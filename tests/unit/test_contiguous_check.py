@@ -19,6 +19,7 @@ from iomt.experiments import delay as D
 from iomt.experiments import stats_inputs as SI
 from iomt.streams import load
 from iomt.validity import run_length_k as K
+from small_grid import small_grid_test
 from test_iat_check import (benign, commit, edit_csv, module_changed, never_committed, only_at_head, put, spy)
 
 
@@ -158,6 +159,7 @@ def world(built, tmp_path, monkeypatch):
     for module, name, value in (
             (K, "CHANGELOG", root / "protocol" / "CHANGELOG.md"),
             (C, "RAW", root / "results" / "raw" / "contiguous_check"),
+            (C.S, "primary_test", small_grid_test()),          # this world has one cell
             (load, "benign_segments", lambda: benign(root)), (K, "device_roles", lambda: {})):
         monkeypatch.setattr(module, name, value)
     with mock.patch.dict(os.environ):       # a pooled run leaves its thread variables set
