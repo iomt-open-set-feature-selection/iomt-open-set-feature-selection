@@ -10,6 +10,7 @@ import pytest
 from scipy.stats import wilcoxon
 
 from iomt import protocol as P
+from iomt.analysis import primary_test
 from iomt.analysis import stats as S
 from iomt.validity import run_length_k as K
 
@@ -112,6 +113,20 @@ def test_hl_interval_equals_plain_resampling():
     draws = np.random.default_rng(S.SEED).integers(len(names), size=(200, len(names)))
     medians = [S.hodges_lehmann(np.concatenate([d[devices == names[i]] for i in row])) for row in draws]
     assert S.hl_interval(d, devices, 200) == pytest.approx(np.percentile(medians, [5, 95]))
+
+
+@pytest.mark.parametrize("devices, num, den, has_interval", [
+    (["a"] * 6, (), (), False),
+    (["a", "b"] * 3, (), (), True),
+    (["a"] * 6 + ["b"], (6,), (), True),    # censored in one arm only, so the attack of b stays
+    (["a"] * 6 + ["b"], (6,), (6,), False),  # the attack of b is censored in both arms, so it is dropped
+])
+def test_no_hl_interval_for_a_cell_on_one_device(devices, num, den, has_interval):
+    t = table([1.1, 1.3, 1.6, 2.0, 2.5, 3.0, 4.0][:len(devices)], num, den, devices)
+    row = S.cell(t, 0.05 / 30, n_boot=200)
+    assert (row["n_censored_both"], row["n_devices"]) == (len(set(num) & set(den)), 2 if has_interval else 1)
+    assert np.isfinite([row["hl_ratio"], row["p_diff"], row["p_tost"]]).all()
+    assert [np.isfinite(row["hl_ci_low"]), np.isfinite(row["hl_ci_high"])] == [has_interval] * 2
 
 
 def test_equal_ratios_tie_and_the_margin_is_a_zero():
@@ -253,6 +268,51 @@ def test_holm_over_all_cells_has_its_own_threshold(cfg, planted):
     assert out.testable_diff.all() and (out.n == 12).all()
     assert np.allclose(out.p_diff_holm, 30 * out.p_diff)
     assert (out.p_diff_holm_all == 1).all()                  # p is under 0.05/30 and above 0.05/270
+
+
+# --- the 30 cells come from primary_test -------------------------------------------------------
+
+@pytest.mark.parametrize("min_nonzero, captures", [(0, range(7)), (11, [0])])       # recon_0 alone: 8 attacks
+def test_primary_takes_the_columns_of_primary_test(cfg, planted, monkeypatch, min_nonzero, captures):
+    rho = planted[3][planted[3].capture_id.isin([f"attacks/train/recon_{c}" for c in captures])]
+    theirs = primary_test.primary(rho, cfg, n_boot=20, min_nonzero=min_nonzero).drop(columns=["claim", "method"])
+    monkeypatch.setattr(S, "hl_interval", lambda *a: pytest.fail("a second interval was computed"))
+    ours = S.primary(rho, cfg, n_boot=20, min_nonzero=min_nonzero)
+    pd.testing.assert_frame_equal(ours[theirs.columns], theirs, check_exact=True)
+    assert not {"claim", "method"} & set(ours)        # a claim needs the splice check (A10 e)
+    assert theirs.tested_diff.sum() == theirs.hl_ci_low.notna().sum() == (0 if min_nonzero else 30)
+
+
+def test_no_primary_pair_gives_30_descriptive_cells(cfg, planted):
+    out = S.primary(planted[3][planted[3].family != "recon"], cfg, n_boot=20)
+    assert len(out) == 30 and (out.n == 0).all() and (out.diff_result == "descriptive").all()
+    assert out[["p_diff", "p_tost_holm", "hl_ci_low"]].isna().all().all()
+
+
+def test_primary_test_and_cell_agree(cfg, planted):
+    """Two implementations check each other. The columns that primary_test does not have stay those of cell()."""
+    from test_statistics_reference import random_world
+
+    _, selectors, ks = S._grid(cfg)
+    base = world(cfg)
+    shared = ["n", "zeros", "hl_ratio", "p_diff", "p_tost", "min_p_diff", "min_p_tost", "testable_diff",
+              "testable_tost", "p_diff_holm", "p_tost_holm", "diff_result", "tost_result"]
+    for rho in [planted[3], *(S.attack_rho(*random_world(cfg, base, seed), cfg) for seed in range(8))]:
+        own = S.correct([{"detector": S.PRIMARY_DETECTOR, "selector": s, "family": S.PRIMARY_FAMILY, "k": k}
+                         | S.cell(S.rq1_cell(rho, S.PRIMARY_DETECTOR, s, S.PRIMARY_FAMILY, k), 0.05 / 30, n_boot=0)
+                         for s, k in product(selectors, ks)], 30, cfg)
+        theirs = primary_test.primary(rho, cfg, n_boot=0)
+        pd.testing.assert_frame_equal(theirs[shared], own[shared], check_dtype=False, rtol=1e-9)
+        rest = [c for c in own if c not in theirs]
+        pd.testing.assert_frame_equal(S.primary(rho, cfg, n_boot=0)[rest], own[rest])
+
+
+@pytest.mark.parametrize("change", [lambda t: t.iloc[1:], lambda t: pd.concat([t, t.iloc[:1]])])
+def test_primary_stops_unless_the_cells_join_one_to_one(cfg, planted, monkeypatch, change):
+    real = primary_test.primary
+    monkeypatch.setattr(primary_test, "primary", lambda *a, **kw: change(real(*a, **kw)))
+    with pytest.raises(ValueError, match="one row for each cell|not unique"):
+        S.primary(planted[3], cfg, n_boot=0)
 
 
 # --- rho and the tables ------------------------------------------------------------------------
@@ -520,9 +580,18 @@ def stats_row(sha=STATS_SHA, approved="A, B"):
     return f"| 2027-01-02 | 2 | Statistics code, {sha} | y | {approved} | none |\n"
 
 
-def changelog(sha, approved="A, B", stats=stats_row()):
+PRIMARY = "src/iomt/analysis/primary_test.py"
+PRIMARY_CODE = "# the primary test of the synthetic repository\n"
+PRIMARY_SHA = hashlib.sha256(PRIMARY_CODE.encode()).hexdigest()
+
+
+def primary_row(sha=PRIMARY_SHA, approved="A, B"):
+    return f"| 2027-01-02 | 2 | Primary test code, {sha} | y | {approved} | none |\n"
+
+
+def changelog(sha, approved="A, B", stats=stats_row(), primary=primary_row()):
     return ("| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
-            f"| 2027-01-02 | 2 | A10 splice rule, {sha} | y | {approved} | none |\n" + stats)
+            f"| 2027-01-02 | 2 | A10 splice rule, {sha} | y | {approved} | none |\n" + stats + primary)
 
 
 @pytest.fixture
@@ -537,7 +606,7 @@ def repo(cfg, tmp_path, monkeypatch):
         t.to_csv(tmp_path / rel, index=False)
     (tmp_path / AUDIT).write_text("device_id,alarms\nbroker,10\n", encoding="utf-8")
     for rel, text in ((S.SPLICE, splice(0)), (S.SPLICE_RULE, RULE), ("protocol/CHANGELOG.md", changelog(RULE_SHA)),
-                      (STATS, STATS_CODE)):
+                      (STATS, STATS_CODE), (PRIMARY, PRIMARY_CODE)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_bytes(text.encode())
 
@@ -601,14 +670,17 @@ def test_run_stops_on_the_splice_check(repo, rel, content, message):
     assert not tables()
 
 
-@pytest.mark.parametrize("row, message", [
-    ("", "needs exactly one Statistics code row"),
-    (stats_row(approved="A"), "Statistics code row is not approved"),
-    (stats_row(sha="0" * 64), "Statistics code row must hold exactly one hash"),
+@pytest.mark.parametrize("rows, message", [
+    (dict(stats=""), "needs exactly one Statistics code row"),
+    (dict(stats=stats_row(approved="A")), "Statistics code row is not approved"),
+    (dict(stats=stats_row(sha="0" * 64)), "Statistics code row must hold exactly one hash"),
+    (dict(primary=""), "needs exactly one Primary test code row"),
+    (dict(primary=primary_row(approved="A")), "Primary test code row is not approved"),
+    (dict(primary=primary_row(sha="0" * 64)), "Primary test code row must hold exactly one hash"),
 ])
-def test_run_stops_without_a_signed_statistics_row_before_any_delay(repo, monkeypatch, row, message):
+def test_run_stops_without_a_signed_code_row_before_any_delay(repo, monkeypatch, rows, message):
     root, commit = repo
-    (root / "protocol/CHANGELOG.md").write_bytes(changelog(RULE_SHA, stats=row).encode())
+    (root / "protocol/CHANGELOG.md").write_bytes(changelog(RULE_SHA, **rows).encode())
     commit()
     monkeypatch.setattr(S.pd, "read_csv", lambda *a, **kw: pytest.fail("a table was read before the stop"))
     with pytest.raises(SystemExit, match=message):
