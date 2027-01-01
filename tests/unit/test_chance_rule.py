@@ -58,6 +58,11 @@ def test_only_the_k_39_onsets_of_the_listed_attacks_count():
     assert out[["attack_id", "n_onsets", "u"]].values.tolist() == [["x0", 2, .5]]
 
 
+def test_a_blank_placebo_delay_stops():
+    with pytest.raises(SystemExit, match="a placebo delay is blank"):
+        C.attack_values(r_rows([5.0]), onset_rows("a0", [1.0, np.nan]))
+
+
 def test_one_onset_is_a_segment_and_a_t():
     onsets = pd.concat([onset_rows("x0", [5.0], segment=0, t=[369]), onset_rows("x0", [20.0], segment=1, t=[369])])
     out = C.attack_values(r_rows([10.0]), onsets)

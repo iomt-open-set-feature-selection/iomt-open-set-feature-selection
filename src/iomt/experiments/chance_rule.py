@@ -67,6 +67,8 @@ def attack_values(r: pd.DataFrame, onsets: pd.DataFrame) -> pd.DataFrame:
     u is the share of onsets with a placebo delay below r, plus half the share equal to r. d = 0.5 - u. u and d are
     blank for an attack without an onset."""
     full = onsets[onsets.k == K.K_FULL]
+    if full.delay_mean_s.isna().any():      # a blank is never below r, so d would be too high
+        raise SystemExit(f"{SEED_MEAN}: a placebo delay is blank")
     q = {attack: g.delay_mean_s.to_numpy(float) for attack, g in full.groupby("attack_id")}
     u = np.array([np.mean((q[a] < x - TIE_S) + .5 * (np.abs(q[a] - x) <= TIE_S)) if a in q else np.nan
                   for a, x in zip(r.attack_id, r.r)])
