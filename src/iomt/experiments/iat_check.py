@@ -7,8 +7,8 @@ cell comes from the committed stats_rq1.csv. The check is descriptive: there is 
 
 The command checks these points before it reads a stream. The delay command can run. The "IAT check code," row of
 this file has both signatures. delay.csv and stats_rq1.csv are committed and current: delay.csv was made from the per-k
-tables at HEAD. stats_rq1.csv was made from the inputs and stats.py at HEAD. iat_check.csv does not exist, and
-iat_check_rho.csv is not committed.
+tables at HEAD. stats_rq1.csv was made from the inputs, stats.py and primary_test.py at HEAD. iat_check.csv does
+not exist, and iat_check_rho.csv is not committed.
 If one point fails, the command stops.
 
 Passes and delay checkpoints go to results/raw/iat_check, so a stopped run resumes at the same commit.
@@ -38,6 +38,7 @@ SELECTOR, SELECTOR_INDEX = "lgbm_importance_without_iat", 26     # A10 part o
 DETECTOR = "conformal_e"
 MODULE = "src/iomt/experiments/iat_check.py"
 STATS = "src/iomt/analysis/stats.py"
+PRIMARY = "src/iomt/analysis/primary_test.py"
 DELAY_CSV = "results/aggregated/delay.csv"
 RHO_OUT = "results/aggregated/iat_check_rho.csv"
 OUT = "results/aggregated/iat_check.csv"
@@ -91,7 +92,7 @@ def guard() -> dict:
     made = rq1.git_sha.iloc[0]
     if made not in K._git("rev-list", rev).split():
         raise SystemExit(f"{RQ1_CSV}: git_sha {made} is not a commit in the history of HEAD")
-    other = [path.split("/")[-1] for path in (*S.INPUTS, STATS) if K._head(made, path) != K._head(rev, path)]
+    other = [path.split("/")[-1] for path in (*S.INPUTS, STATS, PRIMARY) if K._head(made, path) != K._head(rev, path)]
     if other:
         raise SystemExit(f"{RQ1_CSV} was not made from {' and '.join(other)} at HEAD: do not repeat a run, see RUNBOOK.md")
     _primary_row(rq1)

@@ -29,12 +29,12 @@ def vers():
 def table(rule):
     """19 strong cells, one weak (not testable), one at the edge, 9 untested. Holm values worked by hand.
 
-    rule "old": the real p enters Holm; "new": p = 1 for a cell that is not testable; "B": new, and 1 if untested."""
+    rule "old": the real p enters Holm; "new" and "B": p = 1 for a cell that is not testable. B has no n_devices."""
     nan = np.full(9, np.nan)
     p = np.r_[np.full(19, 2 / 2 ** 31), 2 / 2 ** 10, 20 / 4096, nan]
     min_p = np.r_[np.full(19, 2 / 2 ** 31), 2 / 2 ** 10, 2 / 2 ** 12, nan]
     weak, edge = (11 * 2 / 2 ** 10, 10 * 20 / 4096) if rule == "old" else (1.0, 11 * 20 / 4096)
-    holm = np.r_[np.full(19, 30 * 2 / 2 ** 31), weak, edge, np.ones(9) if rule == "B" else nan]
+    holm = np.r_[np.full(19, 30 * 2 / 2 ** 31), weak, edge, nan]
     testable = min_p <= 0.05 / 30
     out = pd.DataFrame({"n": [31] * 19 + [10, 12] + [4] * 9, "hl_rho": 1.5, "ci_low": np.nan, "ci_high": np.nan,
                         "p_diff": p, "min_p_diff": min_p, "testable_diff": testable, "p_diff_holm": holm,
@@ -71,12 +71,11 @@ def test_floats_have_a_relative_tolerance_and_counts_are_exact():
     assert classes(a, change(a, "hl_rho", 0, np.nan), NEW) == {("hl_rho", 0): "unexplained"}
 
 
-def test_the_holm_and_untested_classes():
-    got = classes(table("old"), table("B"), OLD)
+def test_the_holm_class():
     want = {("p_diff_holm", 19): C.HOLM, ("p_diff_holm", 20): C.HOLM, ("reject_diff", 20): C.HOLM,
             ("claim", 20): C.HOLM}
-    assert got == want | {("p_diff_holm", k): C.UNTESTED for k in range(21, 30)}
-    assert classes(table("new"), table("B"), NEW) == {("p_diff_holm", k): C.UNTESTED for k in range(21, 30)}
+    assert classes(table("old"), table("B"), OLD) == want
+    assert classes(table("new"), table("B"), NEW) == {}
 
 
 def test_the_new_versions_of_a_never_get_the_holm_class():
@@ -111,30 +110,24 @@ def test_a_wrong_claim_of_b_is_not_covered_by_the_holm_class():
     assert got["reject_diff", 20] == C.HOLM and got["claim", 20] == C.UNEXPLAINED
 
 
-def test_a_blank_against_a_number_other_than_1_is_unexplained():
-    assert classes(table("new"), change(table("B"), "p_diff_holm", 25, 0.5), NEW)["p_diff_holm", 25] == C.UNEXPLAINED
+def test_a_blank_against_a_number_is_unexplained():
+    assert classes(table("new"), change(table("B"), "p_diff_holm", 25, 1.0), NEW)["p_diff_holm", 25] == C.UNEXPLAINED
     a = table("new")                       # a tested cell with a blank Holm value is not an untested cell
     assert classes(change(a, "p_diff_holm", 0, np.nan), change(table("B"), "p_diff_holm", 0, 1.0),
                    NEW)["p_diff_holm", 0] == C.UNEXPLAINED
 
 
-def test_the_interval_classes():
-    a, b = table("new"), table("new")
-    short = change(change(b, "ci_low", 25, 0.9), "ci_high", 25, 1.1)
-    assert set(classes(a, short, NEW).values()) == {C.UNEXPLAINED}              # no expected interval
-    own = a.assign(short_ci_low=np.nan, short_ci_high=np.nan)
-    own.loc[("mi", 25), ["short_ci_low", "short_ci_high"]] = 0.9, 1.1
-    assert classes(own, short, NEW) == {("ci_low", 25): C.SHORT, ("ci_high", 25): C.SHORT}
-    assert classes(own, change(short, "ci_high", 25, 1.2), NEW) == {
-        ("ci_low", 25): C.SHORT, ("ci_high", 25): C.UNEXPLAINED}
+def test_the_one_device_class():
+    a, b = table("new"), table("B")
     long = change(change(b, "ci_low", 0, 0.9), "ci_high", 0, 1.1)
     assert set(classes(a, long, NEW).values()) == {C.UNEXPLAINED}
-    zero = change(change(change(a, "ci_low", 0, 1.5), "ci_high", 0, 1.5), "n_devices", 0, 1)
-    b = b.drop(columns="n_devices")                 # B has no such column
-    assert classes(zero, b, NEW) == {("ci_low", 0): C.ONE_DEVICE, ("ci_high", 0): C.ONE_DEVICE}
-    assert set(classes(change(zero, "n_devices", 0, 2), b, NEW).values()) == {C.UNEXPLAINED}
-    assert classes(change(zero, "ci_high", 0, 1.6), b, NEW)[("ci_high", 0)] == C.UNEXPLAINED
-    assert set(classes(zero, b, ("A_before", "A_after")).values()) == {C.UNEXPLAINED}
+    zero = change(change(change(a, "ci_low", 0, 1.5), "ci_high", 0, 1.5), "n_devices", 0, 1)     # as A_before
+    one = {("ci_low", 0): C.ONE_DEVICE, ("ci_high", 0): C.ONE_DEVICE}
+    assert classes(zero, b, OLD) == one                   # B has no n_devices column
+    assert classes(zero, change(a, "n_devices", 0, 1), ("A_before", "A_after")) == one
+    assert set(classes(zero, b, NEW).values()) == {C.UNEXPLAINED}          # A_after has the one-device rule
+    assert set(classes(change(zero, "n_devices", 0, 2), b, OLD).values()) == {C.UNEXPLAINED}
+    assert classes(change(zero, "ci_high", 0, 1.6), b, OLD)[("ci_high", 0)] == C.UNEXPLAINED
 
 
 def test_a_column_on_one_side_only_must_be_known():
@@ -207,13 +200,6 @@ def test_the_other_claims():
     assert claim(True, True, True, True) == "small difference, not attributed to the features; inside the margin"
 
 
-def test_b_gets_its_own_column_names():
-    rho = pd.DataFrame({"device_id": ["d", "e"], "censored_k": [True, True], "censored_39": [True, False]})
-    out = C.b_pairs(rho)
-    assert list(out.device) == ["d", "e"] and list(out.cens_k) == [True, True]
-    assert list(out.both_censored) == [True, False]
-
-
 def test_a_stopped_run_keeps_each_finished_unit(tmp_path):
     done = []
 
@@ -238,7 +224,7 @@ def test_a_stopped_run_keeps_each_finished_unit(tmp_path):
 
 
 def test_each_reason_to_fail():
-    ok = {"counts": {"A_after|B|p_diff_holm|" + C.UNTESTED: [3, 0.0, ""]}, "seen": dict.fromkeys(C.REQUIRED, 1)}
+    ok = {"counts": {"A_before|B|p_diff_holm|" + C.HOLM: [3, 0.0, ""]}, "seen": dict.fromkeys(C.REQUIRED, 1)}
     hand = [{"case": "c", "version": "B", "quantity": "n", "ok": True}]
     late = {"quantity": "d_k", "class": C.UNEXPLAINED, "x": 1, "y": 2}
     holm = late | {"class": C.HOLM}
@@ -405,19 +391,33 @@ def test_a_wrong_hand_case_value_is_reported(vers, cfg, monkeypatch):
 def test_check_sources_stops_on_another_changed_file(monkeypatch):
     monkeypatch.setattr(C.K, "_git", lambda *a: C.A_PATH)
     C.check_sources()
+    monkeypatch.setattr(C.K, "_git", lambda *a: f"{C.A_PATH}\n{C.B_PATH}")
+    C.check_sources()
     monkeypatch.setattr(C.K, "_git", lambda *a: f"{C.A_PATH}\nsrc/iomt/protocol.py")
     with pytest.raises(SystemExit, match="src/iomt/protocol.py"):
         C.check_sources()
+    monkeypatch.setattr(C.K, "_git", lambda *a: a[-1])
+    with pytest.raises(SystemExit, match="is not the version at"):
+        C.check_sources()
 
 
-def test_the_interval_of_b_below_five_attacks_is_the_one_a_would_give(vers, cfg):
-    cells = [dict(ratios=[1.1, 1.3, 0.8, 1.7]), dict(ratios=[1.2, 1.5])]
+def test_low_and_high_zeros_are_compared_apart(vers, cfg):
+    """A swap of the two margins must show."""
+    rho = C.cells_to_rho([dict(ratios=[1.25] * 13)], cfg)
+    b = C.b_table(vers["B"], rho, cfg)
+    swapped = b.rename(columns={"equiv_zeros_low": "equiv_zeros_high", "equiv_zeros_high": "equiv_zeros_low"})
+    found = C.compare(b, swapped[b.columns], ("A_after", "B"))
+    assert {r["quantity"] for r in found if r["class"] == C.UNEXPLAINED} == {"equiv_zeros_low", "equiv_zeros_high"}
+
+
+def test_a_after_and_b_give_no_interval_below_five_attacks(vers, cfg):
+    cells = [dict(ratios=[1.1, 1.3, 0.8, 1.7]), dict(ratios=list(1.1 + 0.1 * np.arange(12)))]
     out = C.tables(vers, C.cells_to_rho(cells, cfg), cfg, 200)
     a, b = out["A_after"], out["B"]
-    of_ci = lambda y: {key: c for key, c in classes(a, y, NEW).items() if key[0].startswith("ci_")}
-    assert of_ci(b) == {(q, k): C.SHORT for q in ("ci_low", "ci_high") for k in (30, 24)}
-    wrong = change(b, "ci_high", 30, b.ci_high.iloc[0] * 1.001)                 # the planted interval
-    assert of_ci(wrong)["ci_high", 30] == C.UNEXPLAINED
+    of_ci = lambda y: {key for key in classes(a, y, NEW) if key[0].startswith("ci_")}
+    assert b[["ci_low", "ci_high"]].iloc[0].isna().all() and b[["ci_low", "ci_high"]].iloc[1].notna().all()
+    assert of_ci(b) == set()
+    assert of_ci(change(b, "ci_high", 24, b.ci_high.iloc[1] * 1.001)) == {("ci_high", 24)}       # a planted interval
 
 
 @pytest.fixture(scope="module")
@@ -463,7 +463,7 @@ def test_the_columns_that_no_pair_compares(vers, cfg, corner):
     read = {"detector", "family", "selector", "k", "diff_result", "tost_result", "tost_zeros_low", "tost_zeros_high",
             "tost_ties_low", "tost_ties_high", "hl_ci_low", "hl_ci_high"}     # keys, or read for another column
     a = {C.A_NAMES.get(c, C.a_name(c)) for c in set(vers["A_after"].primary(rho, cfg, 0)) - read}
-    b = set(vers["B"].primary(C.b_pairs(rho), cfg)) - read - {"ci_low", "ci_high"}
+    b = {C.A_NAMES.get(c, C.a_name(c)) for c in set(vers["B"].primary(rho, cfg, n_boot=0)) - read}
     assert (a - compared, b - compared) == (set(C.NOT_COMPARED["A_after"]), set(C.NOT_COMPARED["B"]))
 
 
@@ -476,7 +476,7 @@ def test_the_seeds_setting_reaches_the_floor_and_the_limit_of_the_ceiling(vers, 
         C.merge(seen, C.empty() | {"seen": C.ceilings_in(rho["B"])})
     t = pd.concat(rows)
     exact, low = t.ceiling == 1.25, t.ceiling < 1.25
-    by_floor = low & (t.observable_s / t.d_39 >= 1.25)
+    by_floor = low & (t.observable_s / t.delay_39_s >= 1.25)
     assert not t.low_ceiling[exact].any() and t.low_ceiling[low].all()
     assert exact.any() and by_floor.any() and (low & ~by_floor).any() and not low.all()
     assert seen["seen"] == dict(zip(C.CEILINGS, (exact.sum(), low.sum(), by_floor.sum())))
@@ -509,7 +509,7 @@ def test_the_versions_refuse_or_accept_each_fault(bad):
     every, a = ["A_before", "A_after", "B"], ["A_before", "A_after"]
     assert accepted == {
         "no fault": every, "missing seed": [], "duplicate row": [], "no k = 39 arm": [],
-        "one arm missing at one k": ["B"], "two censoring values": [], "delay later than the censoring value": every,
+        "one arm missing at one k": [], "two censoring values": [], "delay later than the censoring value": every,
         "duplicate attack in a cell": a, "grid that is not 30 cells": a}
 
 
@@ -522,8 +522,7 @@ def test_an_accepted_fault_shows_the_quantities_that_differ(bad):
     assert plain["A_before/A_after"].count("(") == 1
     late = shown["delay later than the censoring value"]
     assert late["A_before/A_after"].count("(") == 1
-    for pair in ("A_before/B", "A_after/B"):
-        assert "d_k (696.0 against 736.0)" in late[pair] and "cens_k (True against False)" in late[pair]
+    assert late["A_before/B"] == late["A_after/B"] == "equal"           # every version counts the late delay as a miss
     assert not any(d["class"] for d in bad["grid that is not 30 cells"][1]["A_before/A_after"])
     assert bad["missing seed"][1] == bad["one arm missing at one k"][1] == {}
     assert list(bad["duplicate attack in a cell"][1]) == ["A_before/A_after"]

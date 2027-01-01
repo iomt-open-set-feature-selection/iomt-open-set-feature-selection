@@ -96,6 +96,7 @@ ROW = ("| 2027-01-02 | 2 | IAT check code, src/iomt/experiments/iat_check.py (A1
 HEAD = "| Date | Version | Change | Why | Approved by | Invalidates |\n|---|---|---|---|---|---|\n"
 RQ1_TAGS = {"protocol_sha256": P.sha256(), "plan_sha256": W.PLAN, "a10_sha256": W.A10}
 STATS = "src/iomt/analysis/stats.py"
+PRIMARY = "src/iomt/analysis/primary_test.py"
 
 
 def put(root, path, text):
@@ -126,6 +127,7 @@ def built(tmp_path_factory):
         D.run(W.test_cfg(), jobs=1)
     edit_csv(root, D.ATTACKS_CSV, lambda t: t.assign(capture_id="cap_" + t.attack_id), committed=False)
     put(root, STATS, "# stats.py of the world\n")     # in the commit that makes stats_rq1.csv
+    put(root, PRIMARY, "# primary_test.py of the world\n")
     W.git(root, "add", "src")
     W.commit(root)
     cell = {"detector": "conformal_e", "selector": "mi", "family": "recon", "k": 6, "analysis": "primary",
@@ -249,6 +251,8 @@ GUARDS = {
                                            "stats_rq1.csv was not made from attacks.csv at HEAD"),
     "statistics of an older stats.py": (lambda r: module_changed(r, STATS),
                                         "stats_rq1.csv was not made from stats.py at HEAD"),
+    "statistics of an older primary_test.py": (lambda r: module_changed(r, PRIMARY),
+                                               "stats_rq1.csv was not made from primary_test.py at HEAD"),
     "statistics of an unknown commit": (column("results/aggregated/stats_rq1.csv", "git_sha", "h" * 40),
                                         "stats_rq1.csv: git_sha h{40} is not a commit in the history of HEAD"),
     "statistics of a commit without its SHA": (column("results/aggregated/stats_rq1.csv", "git_sha", "HEAD"),
