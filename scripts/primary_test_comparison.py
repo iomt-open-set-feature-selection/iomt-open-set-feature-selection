@@ -117,7 +117,9 @@ def versions() -> dict:
 def check_sources() -> None:
     """Both A versions import protocol and run_length_k from this tree, so only stats.py may differ.
 
-    primary_test.py may differ too: no A version imports it."""
+    No A version imports primary_test.py. That file must be the pinned version of B."""
+    if K._git("rev-parse", f"HEAD:{B_PATH}") != K._git("rev-parse", f"{B_SHA}:{B_PATH}"):
+        raise SystemExit(f"{B_PATH} at HEAD is not the version at {B_SHA[:7]}")
     for sha in filter(None, (A_BEFORE, A_AFTER)):
         other = set(K._git("diff", "--name-only", sha, "HEAD", "--", "src", "protocol/protocol.yaml").split())
         if other - {A_PATH, B_PATH}:
@@ -150,8 +152,8 @@ def a_name(column: str) -> str:
 def common(t) -> pd.DataFrame:
     """The columns of a table of 30 cells under common names. A and B use the same names."""
     out = t[[c for c in A_NAMES if c in t.columns]].rename(columns=A_NAMES)
-    out["n_zero_equiv"] = t.tost_zeros_low + t.tost_zeros_high
-    out["n_tied_equiv"] = t[["tost_ties_low", "tost_ties_high"]].max(axis=1)
+    for column in ("tost_zeros_low", "tost_zeros_high", "tost_ties_low", "tost_ties_high"):
+        out[a_name(column)] = t[column]
     for column in t.columns:
         if column.startswith(("p_", "min_p_")):
             out[a_name(column)] = t[column]
@@ -322,9 +324,11 @@ def hand_cases() -> list:
                           p_equiv=erfc(math.sqrt(11 / 2)) / 2, testable_equiv=True, reject_equiv=True,
                           claim="inside the margin")}}),
         ("6 thirteen pairs at 1.25", one([1.25] * 13), 0,
-         {"all": {0: dict(n_zero_equiv=13, p_equiv=1.0, testable_equiv=False, reject_equiv=False)}}),
+         {"all": {0: dict(equiv_zeros_low=0, equiv_zeros_high=13, p_equiv=1.0, testable_equiv=False,
+                          reject_equiv=False)}}),
         ("6 thirteen pairs at 0.8", one([0.8] * 13), 0,
-         {"all": {0: dict(n_zero_equiv=13, p_equiv=1.0, testable_equiv=False, reject_equiv=False)}}),
+         {"all": {0: dict(equiv_zeros_low=13, equiv_zeros_high=0, p_equiv=1.0, testable_equiv=False,
+                          reject_equiv=False)}}),
         ("7 logs ln2 x (1, 2, 4)", one([2.0, 4.0, 16.0]), 0,
          {"all": {0: dict(hl_rho=2 ** 2.25, p_diff=nan, p_equiv=nan)}}),
         ("8 censoring", one(2.0 + 0.1 * np.arange(14), num=(0, 1, 2), den=(0, 3)), 0,

@@ -396,6 +396,18 @@ def test_check_sources_stops_on_another_changed_file(monkeypatch):
     monkeypatch.setattr(C.K, "_git", lambda *a: f"{C.A_PATH}\nsrc/iomt/protocol.py")
     with pytest.raises(SystemExit, match="src/iomt/protocol.py"):
         C.check_sources()
+    monkeypatch.setattr(C.K, "_git", lambda *a: a[-1])
+    with pytest.raises(SystemExit, match="is not the version at"):
+        C.check_sources()
+
+
+def test_low_and_high_zeros_are_compared_apart(vers, cfg):
+    """A swap of the two margins must show."""
+    rho = C.cells_to_rho([dict(ratios=[1.25] * 13)], cfg)
+    b = C.b_table(vers["B"], rho, cfg)
+    swapped = b.rename(columns={"equiv_zeros_low": "equiv_zeros_high", "equiv_zeros_high": "equiv_zeros_low"})
+    found = C.compare(b, swapped[b.columns], ("A_after", "B"))
+    assert {r["quantity"] for r in found if r["class"] == C.UNEXPLAINED} == {"equiv_zeros_low", "equiv_zeros_high"}
 
 
 def test_a_after_and_b_give_no_interval_below_five_attacks(vers, cfg):
