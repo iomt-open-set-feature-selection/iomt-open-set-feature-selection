@@ -251,7 +251,8 @@ def test_part_l_by_hand():
     assert empty.n_attacks == 0 and np.isnan(empty.real_found) and pd.isna(empty.onsets_kept_min)
 
 
-@pytest.mark.parametrize("case", ["one seed", "one attack", "blank alarm_share", "blank share_le_real"])
+@pytest.mark.parametrize("case", ["one seed", "one attack", "one seed two times", "blank alarm_share",
+                                  "blank share_le_real"])
 def test_part_l_stops_on_an_incomplete_placebo_table(case):
     delays, placebo, placebo_rho, rho = part_l_inputs()
     first = (placebo.attack_id == "x1") & (placebo.family == "recon") & (placebo.k == 39)
@@ -259,8 +260,9 @@ def test_part_l_stops_on_an_incomplete_placebo_table(case):
         placebo.loc[first & (placebo.seed == 1), case.split()[1]] = NAN
         message = "a placebo share is blank"
     else:
-        placebo = placebo[~(first & (placebo.seed == 1) if case == "one seed" else first)]
-        message = "does not have a row for each attack, arm and seed"
+        two = placebo[first & (placebo.seed == 0)] if case.endswith("two times") else None      # hides the lost seed
+        placebo = pd.concat([placebo[~(first if case == "one attack" else first & (placebo.seed == 1))], two])
+        message = "does not have one row for each attack, arm and seed"
     with pytest.raises(SystemExit, match=message):
         C.part_l(delays, placebo, placebo_rho, rho, P.load())
 
@@ -433,6 +435,8 @@ def test_the_command_line_passes_file_lost(monkeypatch):
     monkeypatch.setattr(C, "run", lambda cfg, file_lost: got.append(file_lost))
     C.main(["run"])
     C.main(["run", "--file-lost"])
+    with pytest.raises(SystemExit):
+        C.main(["run", "--f"])      # no short form
     assert got == [False, True]
 
 

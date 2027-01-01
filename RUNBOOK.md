@@ -310,7 +310,7 @@ Stops and recovery:
 - `without --file-lost`: the file is correct. Run the command without this option.
 - `is not committed at HEAD and unchanged` for another file: commit the file that the message names.
 - `more than one commit`, `is not the one of delay.csv` or `same number of onsets`: do not continue. The files are not from one run.
-- `does not have a row for each attack`, `a placebo share is blank` or `a placebo delay is blank`: do not continue. The placebo files are not complete.
+- `does not have one row for each attack`, `a placebo share is blank` or `a placebo delay is blank`: do not continue. The placebo files are not complete.
 - `writing the tables failed`, or a stopped run: close the program that holds a table open. Run the command again.
 - `chance_rule.csv exists`: the step is done. A repeat needs a new dated amendment.
 

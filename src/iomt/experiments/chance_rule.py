@@ -106,8 +106,8 @@ def part_l(delays, placebo, placebo_rho, rho, cfg) -> pd.DataFrame:
     unit = ["attack_id", "selector", "k"]
     low = [t[(t.detector == S.PRIMARY_DETECTOR) & (t.family == S.PRIMARY_FAMILY)] for t in (delays, placebo)]
     keys = [*unit, "seed"]      # a mean would leave out a missing seed or a blank share without a message
-    if len(low[0][keys].merge(low[1][keys], on=keys)) != len(low[0]):
-        raise SystemExit(f"{PLACEBO_CSV} does not have a row for each attack, arm and seed of {SI.DELAY_CSV}")
+    if low[1].duplicated(keys).any() or len(low[0][keys].merge(low[1][keys], on=keys)) != len(low[0]):
+        raise SystemExit(f"{PLACEBO_CSV} does not have one row for each attack, arm and seed of {SI.DELAY_CSV}")
     if low[1][low[1].n_onsets > 0][["alarm_share", "share_le_real"]].isna().any(axis=None):
         raise SystemExit(f"{PLACEBO_CSV}: a placebo share is blank")
     found = low[0].groupby(unit).detected_within_horizon.mean()
@@ -201,7 +201,8 @@ def run(cfg, file_lost: bool = False) -> None:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Is detection with 39 features better than chance? (A13)")
+    ap = argparse.ArgumentParser(description="Is detection with 39 features better than chance? (A13)",
+                                 allow_abbrev=False)
     ap.add_argument("cmd", choices=["run"])
     ap.add_argument("--file-lost", action="store_true", help="the seed-mean file is lost: write no chance claim")
     run(P.load(), ap.parse_args(argv).file_lost)
