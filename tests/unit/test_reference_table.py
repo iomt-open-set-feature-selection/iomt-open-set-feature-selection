@@ -18,7 +18,7 @@ from iomt.experiments import stats_inputs as SI
 from iomt.validity import run_length_k as K
 
 INDEX = {"draw_01": 5, "number_only": 25}
-ROW_NAMES = {RT.MODULE: "Reference table code", SI.STATS: "Statistics code"}
+ROW_NAMES = {RT.MODULE: "Reference table code", SI.STATS: "Statistics code", SI.PRIMARY: "Primary test code"}
 CELL = ["n_admitted", "n_censored_both", "n", "ratio_median"]
 COUNTS = ["n_draws_smaller", "n_draws_with_value"]
 TAGS = ["protocol_sha256", "plan_sha256", "a10_sha256", "git_sha"]
@@ -202,6 +202,7 @@ def built(tmp_path_factory):
         D.run(W.test_cfg(), jobs=1, folder=root / D.REFERENCE_RAW, selector_index=INDEX)
     commit(root)
     put(root, SI.STATS, "# stats.py of the world\n")
+    put(root, SI.PRIMARY, "# primary_test.py of the world\n")
     put(root, RT.MODULE, Path(RT.__file__).read_text(encoding="utf-8"))
     changelog(root)
     stats_rho(root)
