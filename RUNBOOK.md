@@ -55,12 +55,12 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 
 ### Rules
 
-- Do not commit while step 4, 8, 9 or 10 runs.
+- Do not commit while step 4, 8, 8g, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
 - After step 4 starts, each change to analysis code needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after. New code that A10 or a signed row plans needs a row with its commit, but no defect. The statistics code has its own row (step 8b).
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
 - Do not open a file that step 8 writes before A and B sign the row of the statistics code (step 8b). This includes the files in `results/raw/delay/`. `git show`, `git diff` and a pull request page also show the delays. After you commit the delay tables, push nothing from the run branch until this row is signed.
-- Use the same machine and the same Python environment for steps 4, 8, 9 and 10.
+- Use the same machine and the same Python environment for steps 4, 8, 8g, 9 and 10.
 - The steps here have their own numbers. Steps 9 to 11 here are step 11 of A10.
 
 ### Run day
@@ -85,7 +85,8 @@ Do not use a GPU for these runs. A GPU forest gives other numbers, and gate 5 is
 5. If A10 keeps the RQ1 prediction: B writes the estimator code, A reviews it, and B commits it. A CHANGELOG row of its own gives its commit SHA. A10 names this row.
 6. Add three rows to `protocol/CHANGELOG.md`. The Change cells start with `A10 splice rule,`, `A10,` and `A10 harm rules,`. They give the SHA-256 of the splice rule file, of A10 and of `protocol/harm_rules.md`. Each cell has only one hash. Get each hash with `python -c "from iomt import protocol as P; print(P.sha256('../protocol/<file>'))"`.
 7. A and B sign the rows. The "Approved by" cell has pull request numbers, for example `A, B (A: PR #8; B: PR #8)`. The rows for the saved passes and the resume of `run_length_k` also need this form. Their Change cells must not start with `A9,` or `A10,`.
-8. Commit all files. Merge the A10 pull request (PR #8).
+8. For the evidence analysis (step 8g), add a row that starts with `A10 evidence rules,`. It gives the SHA-256 of `protocol/evidence_rules.md`. A and B sign it before step 4 starts. A later signature is too late for this analysis.
+9. Commit all files. Merge the A10 pull request (PR #8).
 
 Check the signature on `main` after PR #8 is merged. `check_ready` alone does not read A10, so run all three checks:
 
@@ -97,6 +98,12 @@ After the rankings and the pin are merged, also check the pin:
 
 ```
 python -c "from iomt.validity import run_length_k as K; K.check_ready(K._git('rev-parse', 'HEAD'), True); print('pinned')"
+```
+
+If the evidence analysis runs, also check its row. Do this before step 4:
+
+```
+python -c "from iomt.analysis import evidence as E; from iomt.validity import run_length_k as K; rev = K._git('rev-parse', 'HEAD'); K._signed_sha(rev, K._head(rev, E.RULES), E.ROW); print('evidence rules signed')"
 ```
 
 The harm row can also come later, in its own pull request, but before any harm count and by 31 December 2026. If it is not signed by then, do not run step 11. The delays do not wait.
@@ -154,7 +161,7 @@ python -m iomt.validity.run_length_k run --jobs N
 
 Commit: `results/aggregated/run_length_k.csv` and `results/aggregated/run_length_k_pairs.csv`.
 
-Then copy `results/raw/run_length_k/` to a safe place. Git ignores this folder. Steps 5, 6, 8 and 10 read it.
+Then copy `results/raw/run_length_k/` to a safe place. Git ignores this folder. Steps 5, 6, 8, 8g and 10 read it.
 
 Then make the list of the pass hashes. Run this command from the repo root in Git Bash. You commit the list in step 5.
 
@@ -255,7 +262,7 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 ### Step 8b. Statistics
 
 1. The statistics code is reviewed and tested on a synthetic `delay.csv`.
-2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit, and says which results were already open. Do not put this row on the run branch.
+2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit and the SHA-256 of `src/iomt/analysis/stats.py`. It says which results were already open. Do not put this row on the run branch.
 3. A and B sign the row. Merge the pull request with a merge commit.
 4. When step 8 is finished, merge `main` into the run branch.
 5. Now you can open and push the delay tables. Run:
@@ -267,6 +274,59 @@ python -m iomt.analysis.stats
 Commit: `stats_*.csv` in `results/aggregated/`.
 
 The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
+
+### Step 8g. Evidence analysis
+
+This analysis is secondary. `protocol/evidence_rules.md` gives its rules.
+
+Before this step:
+
+- A and B signed the row `A10 evidence rules,` before step 4 started. The commit of the saved passes holds this row.
+- Step 8b is done. The run branch has the code of this step and `stats.py`.
+- The row `Statistics code,` also gives the SHA-256 of `src/iomt/analysis/stats.py`. A and B signed it.
+- A row of its own gives the commit and the SHA-256 of `src/iomt/analysis/evidence.py`. Its Change cell starts with `Evidence code,`. A and B signed it. The program does not check this row.
+
+```
+python -m iomt.analysis.evidence --jobs N
+```
+
+`--jobs N` runs the passes in N processes. The default is 4. N does not change the tables.
+
+Commit: `evidence_attacks.csv`, `evidence_tests.csv` and `evidence_sensitivity.csv` in `results/aggregated/`. Commit them before you open them. The program stops a second run only after this commit.
+
+A claim of a loss above 20% stays in the results section only. Print the known limit beside it (`protocol/evidence_rules.md`, sections 5 and 10).
+
+A repeat needs a new dated amendment, also after a full reset.
+
+Stops and recovery, before the run starts (`guard`):
+
+- `is not committed at HEAD`, or `uncommitted or untracked`: restore a file that an earlier step committed, with `git checkout -- <file>`. Do not commit a changed result table.
+- `assume-unchanged or skip-worktree`: remove this flag with `git update-index`.
+- `evidence_rules.md missing at HEAD`, or `stats.py missing at HEAD`: merge `main` into the run branch.
+- `row is not approved` or `needs exactly one ... row`, not for `A10 evidence rules`: A and B correct and sign the row. For `Statistics code`, do this on `main`. Then merge `main` into the run branch.
+- The same messages for `A10 evidence rules`: restore the row that the commit of the saved passes holds.
+- If that commit holds no signed `A10 evidence rules` row, leave this analysis out (rules, section 1).
+- `must hold exactly one hash`, evidence rules: restore the signed rules file. Do not sign a new hash after step 4 starts.
+- `must hold exactly one hash`, statistics code: restore the signed `stats.py`. A change to it needs a new signature.
+- A different message about A9, A10, the protocol or the rankings: restore the signed files. Do not make a new hash or a new pin. A change needs the full reset.
+- `is at HEAD: a repeat needs a new dated amendment`: this analysis ran before. Outside a full reset, do not remove the tables.
+
+Stops and recovery, the signature at the saved passes (`require_signed_before_passes`):
+
+- `the commit of the saved passes`: if the rules file or its row changed after step 4, restore the signed ones.
+- If the row was not signed at that commit, do not run this step. Leave this analysis out (rules, section 1).
+
+Stops and recovery, the splice check (`rejected_captures`):
+
+- `the M9 splice check is not committed`: commit the JSON of step 3. If step 3 did not run, A and B decide.
+- A message about the `A10 splice rule` row: restore the signed rule, or get the signature of A and B.
+- `not made under this protocol`, `not exactly the groups` or `without a counted recon attack`: A and B decide. Do not edit the JSON.
+
+To resume:
+
+- A stopped run: run the command again at the same commit. It does not repeat the passes in `results/raw/evidence/`.
+- After a new commit, all passes run again.
+- `writing the tables failed`: close the program that holds the table open. Run the command again.
 
 ### Step 9. Reference subsets
 
@@ -322,13 +382,13 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
 
 1. A and B agree to the reset.
 2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again. After a result is visible, this row alone is not sufficient: repeat the run only if the code or the data had a defect, write a new dated amendment that gives the reason, and report both results in the paper (A10, "New run").
-3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table and the delay tables from the commit and from disk:
+3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table, the delay tables and the evidence tables from the commit and from disk:
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv" "results/aggregated/evidence_*.csv"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.
-5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints) and `results/raw/reference_subsets/` (the reference passes).
+5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints), `results/raw/evidence/` (the evidence checkpoints) and `results/raw/reference_subsets/` (the reference passes).
 6. Commit the removals, the CHANGELOG and A10.
 7. Start again at step 2. Do not restore an old copy of the passes.

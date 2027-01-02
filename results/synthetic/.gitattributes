@@ -1,0 +1,2 @@
+# Keep the bytes (CRLF): B compares these tables with the output of official.py, and checks their SHA-256.
+*.csv -text

@@ -1,0 +1,11 @@
+check,value,setting,rule,bar,pass
+"false loss above 20%, 46 null",0.003,null AR nosig,<=,0.06,True
+"false loss above 20%, 6 retain",0.009,retain .8 at 120,<=,0.06,True
+"false keeps above 80%, 6 retain",0.0225,retain .8 at 120 het.2,<=,0.06,True
+"any false trend, 37 null",0.0145,null effect varies by capture.2,<=,0.06,True
+"any false selector, 37 null",0.009,null effect varies by capture.2,<=,0.06,True
+"any false cell, 37 null",0.002,null effect varies by capture.2,<=,0.06,True
+"any false trend, 9 adverse (no bar)",0.098,null at 60 global-.03 grows3,report,,
+loss above 20% found,0.8175,x2 at 120,>=,0.75,True
+trend found,0.8585,x2 at 120,>=,0.8,True
+"wrong direction, settings with a loss",0.0,x1.25 at 120,<=,0.01,True
