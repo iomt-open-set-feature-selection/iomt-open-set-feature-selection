@@ -55,12 +55,12 @@ The code of step 3 and of steps 5 to 11 comes in other pull requests. A command 
 
 ### Rules
 
-- Do not commit while step 4, 8, 9 or 10 runs.
+- Do not commit while step 4, 8, 8c, 8d, 8e, 9 or 10 runs.
 - Do not change A10 after step 4 starts. If A10 changes, you must repeat the full run. After step 5, do the full reset first (see the end of this section).
 - After step 4 starts, each change to analysis code needs a row in `protocol/CHANGELOG.md`. The row gives the defect, the results that were already visible, and the result before and after. New code that A10 or a signed row plans needs a row with its commit, but no defect. The statistics code has its own row (step 8b).
 - Do not open `run_length_k.csv`, `run_length_k_pairs.csv` or the CSV files in `results/raw/run_length_k/` before the commits of step 5: the blind file and, if A10 keeps the RQ1 prediction, the prediction output. They hold the audit ratios. A10 keeps them blind until then. You can commit the tables without opening them. `git show`, `git diff` and a pull request page also show the audit ratios. Push the two tables only after the commit of the blind file and, if A10 keeps the RQ1 prediction, after the commit of the prediction output.
 - Do not open a file that step 8 writes before A and B sign the row of the statistics code (step 8b). This includes the files in `results/raw/delay/`. `git show`, `git diff` and a pull request page also show the delays. After you commit the delay tables, push nothing from the run branch until this row is signed.
-- Use the same machine and the same Python environment for steps 4, 8, 9 and 10.
+- Use the same machine and the same Python environment for steps 4, 8, 8c, 8d, 8e, 9 and 10.
 - The steps here have their own numbers. Steps 9 to 11 here are step 11 of A10.
 
 ### Run day
@@ -255,7 +255,9 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 ### Step 8b. Statistics
 
 1. The statistics code is reviewed and tested on a synthetic `delay.csv`.
-2. The last commit of its pull request adds a CHANGELOG row. The row gives the SHA of the last code commit, and says which results were already open. Do not put this row on the run branch.
+2. The last commit of its pull request adds a CHANGELOG row. Its Change cell starts with `Statistics code,`. Use exactly one such row. The row gives the SHA of the last code commit, and says which results were already open. The Change cell gives one SHA-256, that of `src/iomt/analysis/stats.py`. Do not put this row on the run branch.
+   - If this file changes later, replace the hash in that row. A and B then sign the row again.
+   - Record the change in a separate row. Its Change cell must not start with `Statistics code,`.
 3. A and B sign the row. Merge the pull request with a merge commit.
 4. When step 8 is finished, merge `main` into the run branch.
 5. Now you can open and push the delay tables. Run:
@@ -264,9 +266,150 @@ Then copy `results/raw/delay/` and the three tables to a safe place. Post the SH
 python -m iomt.analysis.stats
 ```
 
-Commit: `stats_*.csv` in `results/aggregated/`.
+Commit: `stats_*.csv` in `results/aggregated/`. After this commit, do not edit `src/iomt/analysis/stats.py` or `src/iomt/analysis/primary_test.py`. Wait until the last step of A10 is finished. The later steps stop if one of these files changed.
 
-The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
+Stops and recovery:
+
+- `delay.csv was not made from run_length_k.csv at HEAD: do not repeat a run, see RUNBOOK.md`: a per-k table changed after step 8.
+  - The message can also name `run_length_k_pairs.csv`.
+  - Do not run step 8 again. Find the commit that changed the table.
+  - If the change was a mistake, restore the table that the message names: `git checkout <git_sha of delay.csv> -- results/aggregated/<table>`. Commit. Then run this step again.
+  - If the code or the data had a defect, write a new dated amendment first (A10, "New run"). Then do the full reset.
+- `is not a commit in the history of HEAD`: `delay.csv` comes from another branch. Go to the branch on which step 8 ran.
+- The message names the `Statistics code` row: the row is missing, is not signed, or has another hash. Correct the row as in items 2 and 3.
+- The message names the `Primary test code` row: handle it in the same way as the `Statistics code` row.
+
+The IAT run (A10 part o) also comes after step 8. See step 8c.
+
+### Step 8c. IAT check
+
+The `IAT check code,` row in `protocol/CHANGELOG.md` must be signed. It gives the SHA-256 of `src/iomt/experiments/iat_check.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
+
+Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`.
+
+```
+python -m iomt.experiments.iat_check run
+```
+
+Commit: `iat_check.csv` and `iat_check_rho.csv` in `results/aggregated/`.
+
+Then copy `results/raw/iat_check/` to a safe place. Git ignores this folder.
+
+Stops and recovery:
+
+- A stopped run: run the command again at the same commit.
+- `results/aggregated/stats_rq1.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
+  - The message can also name `run_length_k_pairs.csv`, `attacks.csv`, `stats.py` or `primary_test.py`.
+  - Do not run step 8b again. Find the commit that changed the file.
+  - If the change was a mistake, restore the file that the message names, not `stats_rq1.csv`: `git checkout <git_sha of stats_rq1.csv> -- <path of the file>`. Commit. Then run this step again.
+  - If you restore `stats.py` or `primary_test.py`, its signed row must hold the hash of the restored file.
+  - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
+- `delay.csv was not made from run_length_k.csv at HEAD`: do the recovery of step 8b. Then run this step again.
+- `iat_check.csv exists or iat_check_rho.csv is committed: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
+
+### Step 8d. Contiguous check
+
+Run this step only if the CHANGELOG row for the decision on A9 section 8(e) says yes. The Change cell of that row must not start with `Contiguous check code,`.
+
+The `Contiguous check code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/contiguous_check.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
+
+Run this step after you commit `stats_*.csv`. Use the machine and the environment of step 4. First run `run_length_k reproduce`. Do not commit while this step runs.
+
+```
+python -m iomt.experiments.contiguous_check run --jobs N
+```
+
+The command computes 155 passes and their delays again, with the contiguous calibration. It saves them in `results/raw/contiguous_check/`. Choose N as in step 4. Without `--jobs`, N is 4.
+
+Commit: `contiguous_check.csv` and `contiguous_check_rho.csv` in `results/aggregated/`.
+
+Then copy `results/raw/contiguous_check/` to a safe place. Git ignores this folder.
+
+Stops and recovery:
+
+- A stopped run: run the command again at the same commit. It does not repeat the saved passes or delays. After a new commit, it computes all of them again.
+- A message about the `Contiguous check code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
+- `is not committed at HEAD`: commit the file that the message names.
+- `versions differ from requirements.txt`: use the Python environment of step 4.
+- `stats_rq1.csv: not exactly one primary row for each selector and k`: a row or a column is missing or double. Restore the file from the commit of step 8b. Commit. Then run this step again.
+- `results/aggregated/stats_rho.csv was not made from delay.csv at HEAD: do not repeat a run, see RUNBOOK.md`: an input or the statistics code changed after step 8b.
+  - The message can also name `run_length_k_pairs.csv`, `attacks.csv`, `stats.py` or `primary_test.py`.
+  - Do not run step 8b again. Find the commit that changed the file.
+  - If the change was a mistake, restore the file that the message names, not `stats_rho.csv`: `git checkout <git_sha of stats_rho.csv> -- <path of the file>`. Commit. Then run this step again.
+  - If you restore `stats.py` or `primary_test.py`, its signed row must hold the hash of the restored file.
+  - If the code or the data had a defect, write a new dated amendment first. Then repeat the run. The paper reports both results (A10, "New run").
+- `stats_rq1.csv and results/aggregated/stats_rho.csv are not from one commit`: restore both files from the commit of step 8b. Commit. Then run this step again.
+- `delay.csv was not made from run_length_k.csv at HEAD`: do the recovery of step 8b. Then run this step again.
+- `the pass has another calibration than contiguous`: delete `results/raw/contiguous_check/`. Then run the command again.
+- `pass ... failed`, or `a worker process stopped`: do as in step 4.
+- `BrokenProcessPool`: a process stopped while it computed delays. Use a smaller N. Then run the command again.
+- `contiguous_check.csv exists`, or `is at HEAD: a repeat needs a new dated amendment`: the check ran before. Do not delete the tables. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
+
+### Step 8e. Closed-set accuracy
+
+The `Closed-set accuracy code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/closed_set_accuracy.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
+
+Run this step after you commit `stats_*.csv`. It needs the parsed packets (`IOMT_INTERIM`). Do not commit while this step runs.
+
+```
+python -m iomt.experiments.closed_set_accuracy run
+```
+
+Commit: `closed_set_accuracy.csv` and `closed_set_accuracy_correlation.csv` in `results/aggregated/`.
+
+Write "at least" before a flagged median, and note below the table: "Blink_Camera and Singcall have no benign test windows."
+
+Give the count `n_k_at_least` or `n_k_same_attacks_at_least` beside its Spearman value when the count is above 0.
+
+Stops and recovery:
+
+- A stopped run: run the command again at the same commit. It does not repeat the saved fits in `results/raw/closed_set_accuracy/`.
+- A message about the `Closed-set accuracy code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
+- `was not made from ... at HEAD: do not repeat a run, see RUNBOOK.md`: do the recovery of step 8d for this message. Then run this step again.
+- `attacker frames do not match the index`, or `an attacker window is empty`: the packets are not those of the index. Use the packets of the handoff.
+- `train and test rows do not have the same labels`: do not continue. A class has no rows.
+- `exists`, or `is at HEAD: a repeat needs a new dated amendment`: the command ran before. Do not delete the table. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
+
+### Step 8f. Deployment Pareto
+
+Commit all changes. The latency command stops if `src`, `protocol` or an input folder has uncommitted files.
+
+Then measure the latency. Use the machine that A10 section f names, on mains power. Close all other programs.
+
+```
+python -m iomt.experiments.latency
+```
+
+Commit: `results/aggregated/latency.csv`.
+
+The `Deployment Pareto code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/deployment_pareto.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too. `on_front` uses each median as it is, so with a flagged median the front can change. Run the next command after you commit `stats_*.csv`.
+
+```
+python -m iomt.experiments.deployment_pareto run
+```
+
+Commit: `results/aggregated/deployment_pareto.csv`.
+
+In the paper, write "at least" before a median with a True `median_at_least` or `median_39_at_least` value.
+
+Stops and recovery:
+
+- A message about the `Deployment Pareto code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
+- `was not made from ... at HEAD: do not repeat a run, see RUNBOOK.md`: do the recovery of step 8d for this message. Then run this step again.
+- `changed since the commit of latency.csv: time it again`: the timed code changed. Measure the latency again and commit the new table.
+- `latency.csv: not the machine of A10`: measure the latency on the machine of A10.
+- Another message about `latency.csv`: measure the latency again without options. Commit the new table.
+- `exists`, or `is at HEAD: a repeat needs a new dated amendment`: the command ran before. Do not delete the table. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
 
 ### Step 9. Reference subsets
 
@@ -276,7 +419,7 @@ Run this step only if the CHANGELOG row for part m says so.
 python -m iomt.experiments.reference_subsets run
 ```
 
-Commit: nothing. The output is in `results/raw/reference_subsets/`.
+Commit: nothing. The output is in `results/raw/reference_subsets/`. Copy this folder to a safe place. Git ignores it.
 
 Stops and recovery:
 
@@ -298,6 +441,34 @@ Stops and recovery:
 - `more than one commit`: a commit came before step 9 was complete. Run step 9 again to the end. Then run step 10.
 - `made with other tags`: a table of step 8 is from an older A10, plan or protocol. Do the full reset.
 - A stopped run: run the command again.
+
+### Step 10b. Reference table
+
+Run this step only if part m runs (the CHANGELOG row for part m).
+
+The `Reference table code,` row in `protocol/CHANGELOG.md` must be signed. Its Change cell starts with these words. It gives one SHA-256, that of `src/iomt/experiments/reference_table.py`. The `Statistics code,` row and the `Primary test code,` row must be signed too.
+
+Run this step after you commit `stats_*.csv` and `delay_reference.csv`. Do not run step 9 again after step 10.
+
+```
+python -m iomt.experiments.reference_table run
+```
+
+Commit: `results/aggregated/reference_subsets.csv`.
+
+The column `n_draws_equal` counts the draws with the same rounded median rho as the selector.
+
+Stops and recovery:
+
+- A message about the `Reference table code` row: the row is missing, is not signed, or has another hash. Correct the row. A and B then sign it.
+- A message about the `Statistics code` row: correct the row as in step 8b, items 2 and 3.
+- A message about the `Primary test code` row: handle it in the same way as the `Statistics code` row.
+- `was not made from ... at HEAD: do not repeat a run, see RUNBOOK.md`: do the recovery of step 8d for this message. Use the table that the message names.
+- `the pass is not in the history of delay_reference.csv`: step 9 ran again after step 10. Restore the copy of the passes that step 10 used.
+- `the saved pass is not usable`: a file of the passes changed. Restore the copy of the passes that step 10 used.
+- `the k = 39 delays of delay_reference.csv differ from those of delay.csv`: do not continue. The two delay runs do not agree.
+- `exists`, or `is at HEAD: a repeat needs a new dated amendment`: the command ran before. Do not delete the table. Do not run the command again without that amendment.
+- `writing the tables failed`: close the program that holds the table open. Do not commit. Run the command again.
 
 ### Step 11. Harm points
 
@@ -322,13 +493,18 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
 
 1. A and B agree to the reset.
 2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again. After a result is visible, this row alone is not sufficient: repeat the run only if the code or the data had a defect, write a new dated amendment that gives the reason, and report both results in the paper (A10, "New run").
-3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table and the delay tables from the commit and from disk:
+3. Remove these files from the commit and from disk with the command below:
+   - the blind file and the second-half file
+   - the per-k tables and the list of pass hashes
+   - the quantile table
+   - the delay tables, the statistics tables, the IAT check tables and the tables `contiguous_check*.csv`
+   - the tables of steps 8e and 10b, and `deployment_pareto.csv`. Keep `latency.csv`: it does not use a result.
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/stats_*.csv" "results/aggregated/iat_check*.csv" "results/aggregated/contiguous_check*.csv" "results/aggregated/closed_set_accuracy*.csv" "results/aggregated/deployment_pareto.csv" "results/aggregated/reference_subsets.csv" "results/aggregated/score_quantiles.csv"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.
-5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints) and `results/raw/reference_subsets/` (the reference passes).
+5. Delete these folders: `results/raw/rq6_self_audit/`, `results/raw/run_length_k/` (the passes), `results/raw/delay/`, `results/raw/delay_reference/` (the delay checkpoints), `results/raw/iat_check/`, `results/raw/contiguous_check/`, `results/raw/closed_set_accuracy/` and `results/raw/reference_subsets/` (the reference passes).
 6. Commit the removals, the CHANGELOG and A10.
 7. Start again at step 2. Do not restore an old copy of the passes.
