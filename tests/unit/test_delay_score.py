@@ -184,6 +184,12 @@ def test_false_alarm_rule(cfg, hand, arp, broker, allowed):
     assert got.distance == pytest.approx(far)
 
 
+def test_two_ratios_that_are_equally_far_from_1_tie():
+    """25 and 64 alarms against 40: the scores decide, not the last digits of the logarithm."""
+    a, b = S.distance({"arp_spoofing": 25 / 40}), S.distance({"arp_spoofing": 64 / 40})
+    assert a == b == pytest.approx(log(1.6)) and S.distance({"arp_spoofing": 1.0, "malformed_mqtt": 0.0}) == inf
+
+
 def test_score_refuses_what_it_cannot_compare(cfg, hand):
     full = case(cfg, (100, 200, 50), (40, 60, 35), full=True)
     with pytest.raises(ValueError):

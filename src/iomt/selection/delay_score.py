@@ -214,6 +214,11 @@ def steps(x: float) -> int:
     return int(np.floor(np.round(x / STEP, 9) + 0.5))
 
 
+def distance(ratio: dict) -> float:
+    """The largest |log ratio|, to 12 decimals: 25 and 64 alarms against 40 are equally far from 1."""
+    return max(round(abs(log(r)), 12) if r else inf for r in ratio.values())
+
+
 def score(one: Measure, full: Measure, practice: Practice, cfg) -> Score:
     """The first two scores and the false alarm rule of a set. full is the measure of all 39 features."""
     if one.seeds != full.seeds or len(full.features) != len(features_for(cfg)):
@@ -230,4 +235,4 @@ def score(one: Measure, full: Measure, practice: Practice, cfg) -> Score:
         ratio[family] = ours / base
         allowed = allowed and K.in_band(ours, base, band)
     return Score(steps(max(value.values())), steps(float(np.mean(list(value.values())))), value, ratio, allowed,
-                 max(abs(log(r)) if r else inf for r in ratio.values()))
+                 distance(ratio))

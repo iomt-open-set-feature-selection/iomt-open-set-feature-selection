@@ -20,7 +20,6 @@ import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
-from math import inf, log
 from multiprocessing import get_context
 
 import numpy as np
@@ -80,7 +79,9 @@ def guard(exam: str, repeat: bool, cfg) -> dict:
     if repeat:
         for path in mine:
             K.require_committed(rev, path)
-    elif any(path.exists() or K._head(rev, path.relative_to(K.REPO_ROOT).as_posix()) is not None for path in mine):
+    # on disk, only the choice counts: it is written last, so a run that stopped between the tables can finish
+    elif table_path(exam, "choice").exists() or any(
+            K._head(rev, path.relative_to(K.REPO_ROOT).as_posix()) is not None for path in mine):
         raise SystemExit(f"a result for the exam family {exam} exists already: A14 allows one search")
     if exam != FIRST:
         for name in TABLES:
@@ -213,6 +214,8 @@ class ThirdScore:
     def __init__(self, data: dict, practice: S.Practice, tags: dict, folder):
         self.data, self.tags, self.folder, self.have = data, tags, folder, {}
         self.family = {a: v["family"] for a, v in practice.attacks.items()}
+        # by device: kl_score keeps its last fits, so each device is fitted once
+        self.order = sorted(data, key=lambda a: (practice.attacks[a]["device_id"], a))
 
     def values(self, features: tuple) -> dict:
         """attack -> KL_score with seed 0."""
@@ -222,8 +225,7 @@ class ThirdScore:
             saved = D.read_checkpoint(path, self.tags)
             if not saved or saved[0]["features"] != list(features):
                 from iomt.info.kl import kl_score
-                found = {a: float(kl_score(dev, x, features, (0,))) for a, (dev, x) in
-                         sorted(self.data.items(), key=lambda item: (self.family[item[0]], item[0]))}
+                found = {a: float(kl_score(*self.data[a], features, (0,))) for a in self.order}
                 saved = [{"features": list(features), "kl": found}]
                 D.write_checkpoint(path, self.tags, saved)
             self.have[features] = saved[0]["kl"]
@@ -274,7 +276,7 @@ def read_sets(table: pd.DataFrame, families) -> list:
     for r in table[table.seed == 0].to_dict("records"):
         ratio = {f: float(r[f"false_alarm_ratio_{f}"]) for f in families}
         score = S.Score(round(r["first_score"] / S.STEP), round(r["second_score"] / S.STEP), {}, ratio,
-                        bool(r["allowed"]), max(abs(log(x)) if x else inf for x in ratio.values()))
+                        bool(r["allowed"]), S.distance(ratio))
         out.append(Q.Scored(tuple(r["features"].split(";")), score, r["source"], int(r["step"]),
                             None if pd.isna(r["kl_score"]) else float(r["kl_score"])))
     return out
@@ -374,22 +376,39 @@ def run(exam: str, jobs: int, cfg) -> None:
     report("wrote " + ", ".join(table_path(exam, name).name for name in TABLES))
 
 
+def fresh_scores(saved: list, finals: list, full: S.Measure, measure, kl, practice, cfg) -> list:
+    """The saved rows of the sets in finals, with the scores of this computer in place of the saved ones."""
+    names, everything = {f.features for f in finals}, tuple(sorted(practice.attacks))
+    return [Q.Scored(s.features, S.score(measure([(s.features, 0)])[0], full, practice, cfg), s.source, s.step,
+                     None if s.kl is None else float(kl(s.features, everything))) for s in saved if s.features in names]
+
+
 def repeat(exam: str, jobs: int, cfg) -> None:
-    """Measure the sets of the final choice again on this computer and compare the result with the committed tables."""
+    """Measure the sets of the final choice again on this computer and compare the result with the committed tables:
+    the choice, the final table, and the rows of these sets in the saved list."""
     tags, practice, measurer, kl = start(exam, True, jobs, cfg)
     committed = {name: D.committed_csv(tags["git_sha"], table_path(exam, name).relative_to(K.REPO_ROOT).as_posix())
                  for name in TABLES}
+    for name in ("path", "final", "choice"):
+        for tag in ("protocol_sha256", "a14_sha256", "code_sha256"):
+            if set(committed[name][tag]) != {tags[tag]}:
+                raise SystemExit(f"{table_path(exam, name).name}: its {tag} is not the signed one")
     rows = read_sets(committed["sets"], sorted({a["family"] for a in practice.attacks.values()}))
     with measurer as measure:
-        check_gate5(measure([(tuple(features_for(cfg)), 0)])[0])
-        final, choice, _ = decide(exam, [s for s in rows if s.source != "random"],
-                                  [s for s in rows if s.source == "random"], measure, kl, practice, cfg)
-    bad = [f"{name}: {c}" for name, new in (("choice", choice), ("final", final))
-           for c in same_table(new, committed[name], new.columns)]
+        full = measure([(tuple(features_for(cfg)), 0)])[0]
+        check_gate5(full)
+        final, choice, finals = decide(exam, [s for s in rows if s.source != "random"],
+                                       [s for s in rows if s.source == "random"], measure, kl, practice, cfg)
+        sets = sets_table(exam, fresh_scores(rows, finals, full, measure, kl, practice, cfg), finals, measure,
+                          practice, cfg, tags["git_sha"]).drop(columns="git_sha")
+    listed = committed["sets"][committed["sets"].features.isin(sets.features)]
+    bad = [f"{name}: {c}" for name, new, old in (("choice", choice, committed["choice"]),
+                                                 ("final", final, committed["final"]), ("sets", sets, listed))
+           for c in same_table(new, old, new.columns)]
     if bad:
         raise SystemExit("NOT the same as the committed result, so the exam does not start. It differs in: "
                          + ", ".join(bad))
-    print(f"exam family {exam}: the same S* and B*, and the same final table")
+    print(f"exam family {exam}: the same S* and B*, the same final table and the same scores of these sets")
 
 
 def main(argv=None):

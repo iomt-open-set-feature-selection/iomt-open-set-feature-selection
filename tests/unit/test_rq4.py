@@ -2,7 +2,6 @@
 import hashlib
 import sys
 import types
-from math import log
 
 import numpy as np
 import pandas as pd
@@ -105,10 +104,19 @@ def test_recon_is_first_and_each_search_runs_once(repo, cfg):
     assert rq4.guard("arp_spoofing", False, cfg) and rq4.guard("recon", True, cfg)
     for name in rq4.TABLES:
         rq4.table_path("recon", name).unlink()
+    for name in rq4.TABLES[1:]:                                                 # one table in the commit is enough
+        W.git(repo, "rm", "-q", f"results/aggregated/rq4_{name}__exam-recon.csv")
+    W.git(repo, "commit", "-q", "-m", "x")
     with pytest.raises(SystemExit, match="exists already"):                     # deleted on disk, still in the commit
         rq4.guard("recon", False, cfg)
     with pytest.raises(SystemExit, match="not an attack family"):
         rq4.guard("reconn", False, cfg)
+
+
+def test_a_run_that_stopped_between_the_tables_can_finish(repo, cfg):
+    write_result(repo, "recon")
+    rq4.table_path("recon", "choice").unlink()                                  # it is written last
+    assert rq4.guard("recon", False, cfg)
 
 
 def test_gate_5_thresholds_must_be_reproduced(monkeypatch):
@@ -180,6 +188,16 @@ def test_kl_score_is_the_smallest_family_mean(tmp_path, kl_module):
     assert again(("IAT",), ("a1", "a2", "m")) == 4.0
 
 
+def test_kl_scores_device_by_device(tmp_path, monkeypatch, kl_module):
+    """The signed kl_score keeps its last 5 fits only, so mixed devices would fit each of them again."""
+    asked = []
+    monkeypatch.setattr(sys.modules["iomt.info.kl"], "kl_score", lambda dev, x, s, seeds: asked.append(dev) or 1.0)
+    device = {"a1": "y", "a2": "x", "a3": "y", "m1": "x"}
+    practice = S.Practice("recon", {a: {"family": "arp_spoofing", "device_id": d} for a, d in device.items()}, {}, {})
+    rq4.ThirdScore({a: (d, None) for a, d in device.items()}, practice, TAGS, tmp_path)(("IAT",), tuple(device))
+    assert asked == ["x", "x", "y", "y"]
+
+
 def test_kl_uses_the_windows_of_the_index_and_no_exam_attack(tmp_path, monkeypatch, cfg, kl_module):
     monkeypatch.setattr(load, "PROCESSED", tmp_path)
     feats = features_for(cfg)
@@ -227,18 +245,23 @@ def fake_measure(practice, features, seed, cfg, calib):
 
 
 @pytest.fixture
-def program(tmp_path, monkeypatch):
+def fakes(monkeypatch):
+    """Made-up practice data, measures and KL values. The guard and the gate 5 check stay real."""
     def practice(rev, exam, cfg):
         names = [f for f in K.families(cfg) if f != exam]
         return S.Practice(exam, {f"{f}{i}": {"family": f, "device_id": d} for f, d in zip(names, ("x", "broker"))
                                  for i in (1, 2)}, {}, {})
-    monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(S, "load_practice", practice)
     monkeypatch.setattr(S, "measure", fake_measure)
-    monkeypatch.setattr(rq4, "guard", lambda exam, repeat, cfg: dict(TAGS))
-    monkeypatch.setattr(rq4, "check_gate5", lambda full: None)
     monkeypatch.setattr(rq4, "load_kl", lambda rev, practice, cfg: {})
     monkeypatch.setattr(rq4.ThirdScore, "values", lambda self, s: {a: number("kl", s, a) for a in self.family})
+
+
+@pytest.fixture
+def program(tmp_path, monkeypatch, fakes):
+    monkeypatch.setattr(K, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(rq4, "guard", lambda exam, repeat, cfg: dict(TAGS))
+    monkeypatch.setattr(rq4, "check_gate5", lambda full: None)
     monkeypatch.setattr(D, "committed_csv", lambda rev, path: pd.read_csv(tmp_path / path))
 
 
@@ -261,14 +284,103 @@ def test_run_and_repeat_for_recon(program, cfg, capsys):
         assert set(sets[sets.features == r.s_star].seed) == {0, 1, 2, 3, 4}
     assert (final.groupby(["k", "group"]).size().loc[:, "search"] == 5).all()
     assert path.k.max() == 12 and set(path.git_sha) == {"g"}
+    # KL_score: the smallest family mean, and higher is better in a tie
+    tied, final_tied = zero[zero.kl_score.notna()], final[final.kl_score.notna()]
+    assert len(tied) and len(final_tied)
+    for r in tied.itertuples():
+        assert r.kl_score == pytest.approx(made_up_kl(r.features, ("arp_spoofing1", "arp_spoofing2", "malformed_mqtt1",
+                                                                   "malformed_mqtt2")))
+    for r in final_tied.itertuples():
+        assert r.kl_score == pytest.approx(made_up_kl(r.features, r.matched.split(";")))
+    for _, group in final_tied.groupby(["k", "group", "first_score", "second_score"]):
+        if group.chosen.any():
+            assert group.kl_score[group.chosen].item() == group.kl_score.max()
 
     rq4.repeat("recon", 1, cfg)
     assert "the same S* and B*" in capsys.readouterr().out
-    # another S* in the committed table: the repeat must stop
-    choice.loc[0, "s_star"] = choice.b_star[0]
-    choice.to_csv(rq4.table_path("recon", "choice"), index=False)
-    with pytest.raises(SystemExit, match="NOT the same.*choice: s_star"):
+
+
+def made_up_kl(features, attacks):
+    values = {}
+    for a in attacks:
+        values.setdefault(a[:-1], []).append(number("kl", tuple(features.split(";")), a))
+    return min(np.mean(v) for v in values.values())
+
+
+def other_star(tables):
+    tables["choice"].loc[0, "s_star"] = tables["choice"].b_star[0]
+
+
+def other_final(tables):
+    tables["final"].loc[3, "n_matched"] += 1
+
+
+def other_scores(tables):
+    """Every score of seed 0 a step higher: the order of the sets stays, so the choice and the final table stay."""
+    zero = tables["sets"].seed == 0
+    tables["sets"].loc[zero, "first_score"] += 0.05
+
+
+def other_kl(tables):
+    tables["sets"]["kl_score"] += 1
+
+
+def other_seed(tables):
+    tables["sets"].loc[tables["sets"].seed == 3, "second_score"] += 0.05
+
+
+def other_code(tables):
+    tables["choice"]["code_sha256"] = "old"
+
+
+def other_plan(tables):
+    tables["final"]["a14_sha256"] = "old"
+
+
+@pytest.mark.parametrize("change, message", [
+    (other_star, "choice: s_star"), (other_final, "final: n_matched"), (other_scores, "in: sets: first_score$"),
+    (other_kl, "in: sets: kl_score$"), (other_seed, "in: sets: second_score$"), (other_code, "code_sha256 is not"),
+    (other_plan, "a14_sha256 is not")])
+def test_repeat_stops_if_a_committed_table_is_different(program, cfg, change, message):
+    rq4.run("recon", 1, cfg)
+    tables = {name: pd.read_csv(rq4.table_path("recon", name)) for name in rq4.TABLES}
+    change(tables)
+    for name, table in tables.items():
+        table.to_csv(rq4.table_path("recon", name), index=False)
+    with pytest.raises(SystemExit, match=message):
         rq4.repeat("recon", 1, cfg)
+
+
+def gate5(root, h):
+    path = root / rq4.GATE5
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"device_id": ["x", "broker"], "detector": S.DETECTOR, "threshold_mode": "calibrated",
+                  "threshold": [1.0, h]}).to_csv(path, index=False)
+    save(root)
+
+
+def test_the_whole_order_with_the_real_guard(repo, fakes, cfg, monkeypatch):
+    """Recon, its repeat, then the next family. The made-up measures have the threshold 1."""
+    monkeypatch.setattr(K, "GATE5_COMMIT", "HEAD")
+    gate5(repo, 1.01)
+    for command in (rq4.run, rq4.repeat):
+        with pytest.raises(SystemExit, match="not that of gate 5|not committed"):
+            command("recon", 1, cfg)
+    assert not rq4.table_path("recon", "sets").exists()
+    gate5(repo, 1.0)
+    with pytest.raises(SystemExit, match="not committed"):
+        rq4.run("arp_spoofing", 1, cfg)
+    rq4.run("recon", 1, cfg)
+    with pytest.raises(SystemExit, match="exists already"):
+        rq4.run("recon", 1, cfg)
+    save(repo)
+    rq4.repeat("recon", 1, cfg)
+    gate5(repo, 1.01)
+    with pytest.raises(SystemExit, match="not that of gate 5"):
+        rq4.repeat("recon", 1, cfg)
+    gate5(repo, 1.0)
+    rq4.run("arp_spoofing", 1, cfg)
+    assert rq4.table_path("arp_spoofing", "choice").exists()
 
 
 def test_the_other_families_have_no_random_sets(program, cfg):
@@ -303,7 +415,7 @@ def test_a_stopped_run_ends_with_the_same_tables(program, cfg, monkeypatch, tmp_
 
 def test_the_saved_list_gives_the_scores_back(cfg):
     ratio = {"arp_spoofing": 1.1, "malformed_mqtt": 0.5}
-    s = Q.Scored(("IAT", "Number"), S.Score(-7, 3, {}, ratio, False, abs(log(0.5))), "selector", 4, 1 / 3)
+    s = Q.Scored(("IAT", "Number"), S.Score(-7, 3, {}, ratio, False, S.distance(ratio)), "selector", 4, 1 / 3)
     practice = S.Practice("recon", {f: {"family": f, "device_id": "x"} for f in ratio}, {}, {})
     table = rq4.sets_table("recon", [s], [], None, practice, cfg, "g")
     assert rq4.read_sets(table, sorted(ratio)) == [s]
