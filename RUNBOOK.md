@@ -242,7 +242,13 @@ The statistics code does not have to be ready. If its row is not signed, run thi
 python -m iomt.experiments.delay run
 ```
 
-Commit: `delay.csv`, `delay_placebo.csv` and `delay_placebo_rho.csv` in `results/aggregated/`.
+Then make the hash record of the placebo file (A13 section 3). Run this command from the repo root in Git Bash, before you do anything else with the file. The command shows no value.
+
+```
+sha256sum results/raw/delay/placebo_onsets_seed_mean.csv > results/aggregated/placebo_onsets_seed_mean.sha256
+```
+
+Commit: `delay.csv`, `delay_placebo.csv`, `delay_placebo_rho.csv` and `placebo_onsets_seed_mean.sha256` in `results/aggregated/`. Put the four files in one commit: step 8h does not accept a record of a later commit.
 
 Stops and recovery:
 
@@ -267,6 +273,46 @@ python -m iomt.analysis.stats
 Commit: `stats_*.csv` in `results/aggregated/`.
 
 The IAT run (A10 part o) also comes after step 8. Its command comes with its code.
+
+### Step 8h. Chance rule (A13)
+
+Run this step after step 8b. Before it, check these points:
+
+1. A and B signed the `A13,` row and the `Chance rule code,` row. The two rows are on the run branch.
+2. The `stats_*.csv` files of step 8b are committed.
+3. The placebo file agrees with its record. Run this command from the repo root in Git Bash. It shows no value.
+
+```
+sha256sum -c results/aggregated/placebo_onsets_seed_mean.sha256
+```
+
+If the result is not `OK`, restore `results/raw/delay/` from the safe copy and check again. The command stops while the file is missing or different.
+
+Never copy or rename a result table inside the repository.
+
+```
+python -m iomt.experiments.chance_rule run
+```
+
+Only if no copy of the file with the recorded hash exists, run this command. It makes no chance claim (A13 section 3), and this result is final.
+
+```
+python -m iomt.experiments.chance_rule run --file-lost
+```
+
+Commit: `chance_part_l.csv`, `chance_rule_attacks.csv` and `chance_rule.csv` in `results/aggregated/`.
+
+Stops and recovery:
+
+- A message about the `A13,` row or the `Chance rule code,` row: the row is missing or not signed, or the file changed after the signature. Restore the signed file, or sign a new row.
+- `placebo_onsets_seed_mean.sha256 is not committed at HEAD`, `is not the sha256sum line` or `is not the record of commit`: restore the record from the commit of step 8. If that commit has no record, do not run this step. A and B then decide.
+- `restore the file`: copy `results/raw/delay/` back from the safe copy. Then run the command again.
+- `without --file-lost`: the file is correct. Run the command without this option.
+- `is not committed at HEAD and unchanged` for another file: commit the file that the message names.
+- `more than one commit`, `is not the one of delay.csv` or `same number of onsets`: do not continue. The files are not from one run.
+- `does not have one row for each attack`, `a placebo share is blank` or `a placebo delay is blank`: do not continue. The placebo files are not complete.
+- `writing the tables failed`, or a stopped run: close the program that holds a table open. Run the command again.
+- `chance_rule.csv exists`: the step is done. A repeat needs a new dated amendment.
 
 ### Step 9. Reference subsets
 
@@ -322,10 +368,10 @@ Use the full reset to repeat the run after step 5. Without it, steps 4 and 5 ref
 
 1. A and B agree to the reset.
 2. Add one row to `protocol/CHANGELOG.md`. It records why. Its Change cell must not start with `A9,` or `A10,`. If A10 changes, also put the new SHA-256 in the `A10,` row. A and B sign again. After a result is visible, this row alone is not sufficient: repeat the run only if the code or the data had a defect, write a new dated amendment that gives the reason, and report both results in the paper (A10, "New run").
-3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table and the delay tables from the commit and from disk:
+3. Remove the blind file, the second-half file, the per-k tables, the list of pass hashes, the quantile table, the delay tables, the hash record of the placebo file and the chance tables from the commit and from disk:
 
 ```
-git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv"
+git rm -f --ignore-unmatch "results/aggregated/rq6_*.csv" "results/aggregated/run_length_k*.csv" "results/aggregated/run_length_k_passes.sha256" "results/aggregated/delay*.csv" "results/aggregated/score_quantiles.csv" "results/aggregated/chance_*.csv" "results/aggregated/placebo_onsets_seed_mean.sha256"
 ```
 
 4. If one of these files is still on disk, delete it. It was not committed.
