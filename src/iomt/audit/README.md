@@ -4,7 +4,7 @@ Checks the data before anyone trusts a delay number. These outputs form contribu
 
 | Planned file | Does | Output |
 |---|---|---|
-| `leakage.py` | Audits the released CSVs: duplicate rows across splits, identifier-like columns, constant columns, label-correlated artefacts | `results/audit/leakage.json` + a one-page summary |
+| No module (A10 section k) | Confirms where the code uses the released CSVs; checked by `tests/unit/test_released_csv_use.py` | `results/audit/leakage.md` |
 | `splice_classifier.py` | Tests, per attack capture, whether the end of Benign_train can be told from the attack stream before the first attacker packet; ranks the mean AUC among 19 placebo splices and reports power | `results/audit/splice_classifier.json` |
 | `autocorr.py` | Measures within-stream autocorrelation on benign windows per device; picks the block size | `results/audit/block_size.json` |
 
