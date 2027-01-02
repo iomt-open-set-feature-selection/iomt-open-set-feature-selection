@@ -309,12 +309,19 @@ python -m iomt.experiments.harm_points
 
 Commit: `harm_streams.csv` and `harm_families.csv` in `results/aggregated/`.
 
+The `h2_reused_starts` columns count connections that start again with the same 4-tuple and sequence number. H2 can read their data as retransmissions, so report these counts beside H2. The counts are not exact. A late SYN copy adds one, and an incomplete capture can hide a start.
+
 Stops and recovery:
 
 - A message about the `A10 harm rules,` row: the row is missing or not signed, or the rules changed after the signature. Restore the signed rules, or sign a new row.
 - `truncated capture file`: get a complete copy of the capture.
 - `attack_inventory.json is stale`, or `rebuild the inventory`: run `python -m iomt.streams.attack_inventory`. Commit. Then run again.
 - `onsets differ`: do not continue. The harm onsets and the delay onsets do not agree.
+- Only `harm_streams.csv` exists after a stop: make no commit. Run the command again.
+- `Permission denied` or `Access is denied`: close the program that holds the file. Then run the command again.
+- `on disk differs from this run`: do not delete the table. Restore the commit and the captures of the stopped run. Then run the command again. If the table still differs, stop. A repeat needs a new dated amendment.
+- `exists: the extraction runs once`: do not delete the tables. A repeat needs a new dated amendment.
+- `more than 1000000 streams to port 1883`: stop and tell B. A code change needs a review and a CHANGELOG row.
 
 ### Full reset
 
